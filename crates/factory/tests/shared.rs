@@ -231,6 +231,48 @@ fn hidden_text_is_removed_like_go() {
     });
 }
 
+/// 사례 초안의 `source`(PR 주소)와 `repo`에 든 비밀값을 각각 가린다.
+#[test]
+fn a_draft_masks_the_source_and_the_repo() {
+    let task = Task {
+        id: "T-1".into(),
+        title: "제목".into(),
+        body: "본문".into(),
+        status: Status::Review,
+        priority: 0,
+        milestone: String::new(),
+        blocked_by: Vec::new(),
+        url: String::new(),
+        author: String::new(),
+        bug: false,
+    };
+    let secrets = [
+        ("IN_URL".to_string(), "planted-in-url".to_string()),
+        ("IN_REPO".to_string(), "planted-in-repo".to_string()),
+    ];
+    let draft = replay::draft(
+        &Masker::new(&secrets.into_iter().collect::<Secrets>()),
+        &replay::Rejected {
+            repo: "https://example.com/planted-in-repo.git",
+            base_sha: "abc123",
+            url: "https://example.com/pull/1?t=planted-in-url",
+            task: &task,
+            feedback: &[],
+        },
+    );
+    assert!(
+        draft.case.contains("https://example.com/pull/1?t=***"),
+        "{}",
+        draft.case
+    );
+    assert!(
+        draft.case.contains("https://example.com/***.git"),
+        "{}",
+        draft.case
+    );
+    assert!(!draft.case.contains("planted-in-"), "{}", draft.case);
+}
+
 /// 초안에 적을 레포 주소에서 비밀번호를 지운 꼴과, 지울 수 없는 주소의 오류가 Go와 같다.
 #[test]
 fn repo_url_credentials_are_removed_like_go() {

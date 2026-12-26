@@ -709,6 +709,23 @@ refresh_setup_on: [deps.txt]
     passed(w.run_verify(&cx()));
 }
 
+/// 검증 명령이 홈 폴더에 남긴 것은 다음 검증에 남지 않는다.
+#[test]
+fn the_verify_home_is_emptied_for_each_verification() {
+    let config = "verify:\n  - test ! -e $HOME/left\n  - touch $HOME/left\n";
+    let lab = Lab::new(&[(CONFIG_PATH, config), ("app.txt", "a\n")]);
+    let runner = WithHome {
+        after: |_: &Path| {},
+    };
+    let w = Workspace::prepare(&cx(), &runner, &lab.repo, &lab.root, "h", false);
+    let mut w = w.unwrap();
+    passed(w.run_setup(&cx()));
+    write(w.tree.join("app.txt"), "b\n");
+    collect(&w);
+    passed(w.run_verify(&cx()));
+    passed(w.run_verify(&cx()));
+}
+
 /// 준비 명령이 다시 쓴 선언 파일을 에이전트의 폴더에 쓸 때 심어 둔 링크를 따라가지 않는다.
 /// Go `TestReplaceFile_DoesNotWriteThroughSymlinks`.
 #[test]

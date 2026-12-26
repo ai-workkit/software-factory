@@ -11,10 +11,10 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use factory::config::{Env, ProjectConfig};
 use factory::core::{Feedback, Outcome, Status, Task};
@@ -32,7 +32,7 @@ use factory::pipeline::{
 };
 use factory::roles::{
     Agent, AgentAnswer, AgentError, Cancel, ChangeRequest, Context, Created, Memory, Notifier,
-    Publisher, RoleError, RunRecord, Tracker,
+    Phase, Publisher, Ran, RoleError, RunRecord, Runner, RunnerError, Tracker,
 };
 use gocompat::gofmt::duration;
 use jiff::Timestamp;
@@ -1649,6 +1649,136 @@ fn a_timed_out_run_is_verified_but_not_published() {
     }
 }
 
+/// 검증 단계에서 받은 명령을 모으고 `Host`로 돌린다.
+struct Watched(Arc<Mutex<Vec<String>>>);
+
+impl Runner for Watched {
+    fn run(
+        &self,
+        cx: &Cancel,
+        dir: &Path,
+        phase: Phase,
+        argv: &[String],
+        stdin: &str,
+    ) -> Result<Ran, RunnerError> {
+        if phase == Phase::Verify {
+            self.0.lock().unwrap().push(argv.join(" "));
+        }
+        let host = Host {
+            drop: Vec::new(),
+            agent_keep: Vec::new(),
+            offline: false,
+        };
+        host.run(cx, dir, phase, argv, stdin)
+    }
+}
+
+/// 시간 상한 뒤에도 보호 경로, 범위, 비밀값에 걸린 변경으로는 검증 명령을 돌리지 않는다.
+/// 첫 사례는 걸리지 않은 변경이라 검증 명령이 불리는 것이 보인다.
+#[test]
+fn a_timed_out_run_does_not_verify_a_refused_change() {
+    for (file, body, refused) in [
+        ("hello.txt", "ok\n", ""),
+        (
+            ".github/workflows/ci.yml",
+            "on: push\n",
+            "보호 경로를 바꿈: .github/workflows/ci.yml",
+        ),
+        ("other.txt", "밖\n", "일감이 정한 범위 밖을 바꿈: other.txt"),
+        (
+            "hello.txt",
+            "ok planted-secret\n",
+            "비밀값이 들어 있음: KEY",
+        ),
+    ] {
+        let lab = Lab::plain();
+        lab.edit(|t| {
+            t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: `hello.txt`, `.github/`\n")
+        });
+        let verified = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&verified);
+        let agent = Bot::new(move |cx, dir, _, _| {
+            // 에이전트 앞의 기준선 검증은 세지 않는다
+            seen.lock().unwrap().clear();
+            write(dir.join("hello.txt"), "ok\n");
+            write(dir.join(file), body);
+            let why = cx.sleep(Duration::from_secs(600)).unwrap_err();
+            let answer = AgentAnswer::default();
+            Err(AgentError::Stopped { why, answer })
+        });
+        let mut d = lab.deps(&agent, &[("KEY", "planted-secret")]);
+        d.runner = Arc::new(Watched(Arc::clone(&verified)));
+        d.max_duration = Duration::from_secs(8);
+        let why = ended(&d, Outcome::Escalated);
+        let ran = verified.lock().unwrap().len();
+        if refused.is_empty() {
+            assert!(why.ends_with("시간 초과 뒤 검증: 통과"), "{why}");
+            assert_eq!(ran, 2, "{why}");
+        } else {
+            let want = format!("시간 초과 뒤 검증: 실패 ({refused})");
+            assert!(why.ends_with(&want), "{why}");
+            assert_eq!(ran, 0, "{why}");
+        }
+    }
+}
+
+/// 올린 일감 하나를 `review`에 두고 수정 요청을 반영할 에이전트를 끼운다.
+fn published_then(lab: &Lab, d: &mut Deps, agent: Arc<Bot>) {
+    ended(d, Outcome::Published);
+    assert_eq!(lab.status(), Status::Review);
+    d.agent = agent;
+    lab.ask("고쳐 주세요");
+}
+
+/// 그림자 병합 판정은 처음 올릴 때만 적는다.
+#[test]
+fn a_rework_does_not_record_the_shadow_merge_again() {
+    let lab = Lab::plain();
+    let mut d = lab.deps(&writes("ok\n"), &[]);
+    d.shadow_merge = true;
+    published_then(&lab, &mut d, writes("ok 다시\n"));
+    let r = polled(&d).remove("T-1").unwrap();
+    assert_eq!(r.outcome, Some(Outcome::Published), "{r:?}");
+    assert_eq!(lab.journal("SELECT count(*) FROM shadow_merges"), ["1"]);
+}
+
+/// 재작업 중에 사용량 한도에 걸린 일감은 `ready`로 되돌리지 않는다.
+#[test]
+fn a_usage_limit_during_rework_leaves_the_task_in_review() {
+    let lab = Lab::plain();
+    let mut d = lab.deps(&writes("ok\n"), &[]);
+    let limited = Bot::new(|_, _, _, _| {
+        Err(AgentError::UsageLimit {
+            line: "limit reached".into(),
+            answer: AgentAnswer::default(),
+        })
+    });
+    published_then(&lab, &mut d, limited);
+    polled(&d);
+    assert_eq!(lab.status(), Status::Review);
+    assert_eq!(lab.end(), ["published||1", "interrupted|usage_limit|0"]);
+}
+
+/// 끝나지 않은 실행이 있는 일감은 수정 요청이 와도 새로 고치지 않는다.
+#[test]
+fn a_task_with_an_unfinished_run_is_not_reworked() {
+    let lab = Lab::plain();
+    let mut d = lab.deps(&writes("ok\n"), &[]);
+    let agent = writes("ok 다시\n");
+    published_then(&lab, &mut d, Arc::clone(&agent));
+    // 올린 뒤 검토 요청을 열지 못해 재작업 실행이 열린 채 남는다
+    *lab.world.open_error.lock().unwrap() = Some("연결 실패".into());
+    polled(&d);
+    assert_eq!(lab.end(), ["published||1", "||0"]);
+    assert_eq!((lab.status(), agent.prompts().len()), (Status::Review, 1));
+
+    lab.ask("또 고쳐 주세요");
+    polled(&d);
+    assert_eq!(agent.prompts().len(), 1);
+    assert_eq!(lab.end(), ["published||1", "||0"]);
+    assert_eq!(lab.world.asked.lock().unwrap().len(), 1, "요청을 조회함");
+}
+
 /// 올린 뒤의 실패는 실행을 열어 둔다. 올린 커밋이 저널에 있어 다시 올리지 않고 이어 갈 수 있다.
 #[test]
 fn a_failure_after_push_leaves_the_run_open() {
@@ -2826,6 +2956,94 @@ fn bad_commands_are_refused_before_anything_opens() {
     let want = "오류: invalid value \"둘\" for flag -j: parse error";
     assert!(said.code == 1 && said.err.contains(want), "{said:?}");
     assert!(!project.started());
+}
+
+/// 터미널이 끊기는 것(`SIGHUP`)도 `SIGINT`, `SIGTERM`처럼 받아 정리하고 끝낸다.
+#[test]
+fn every_stop_signal_leaves_the_run_to_be_resumed() {
+    use rustix::process::{kill_process, Pid, Signal};
+    for signal in [Signal::HUP, Signal::INT, Signal::TERM] {
+        let project = Project::new("agent.sh", WRITE_OK);
+        let started = project.dir.0.join("agent-started");
+        let script = format!(
+            "[ \"$1\" = --version ] && echo v1 && exit\ncat >/dev/null\ntouch '{}'\nexec sleep 60",
+            started.display()
+        );
+        executable(&project.dir.0.join("bin/agent.sh"), &script);
+        let mut command = project.command(&["run", "T-1"]);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !started.try_exists().unwrap() {
+            let waiting = child.try_wait().unwrap().is_none() && Instant::now() < deadline;
+            assert!(waiting, "에이전트가 시작하지 않음");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        kill_process(Pid::from_child(&child), signal).unwrap();
+        let out = child.wait_with_output().unwrap();
+        // 신호에 바로 죽으면 종료 코드가 없다
+        assert_eq!(out.status.code(), Some(1), "{signal:?}: {out:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            err.contains("멈춤 (다음 실행에서 이어 감)"),
+            "{signal:?}: {err}"
+        );
+    }
+}
+
+/// 읽기만 하는 명령은 저널이 없는 프로젝트에 저널을 만들지 않는다. `doctor`를 뺀 다섯은 상태 폴더도 만들지 않는다.
+/// `doctor`는 상태 폴더에 쓸 수 있는지 보려고 폴더를 만든다.
+#[test]
+fn read_only_commands_create_no_journal() {
+    let dir = Dir::new();
+    let home = dir.0.join("ours");
+    lay_out(&home, "agent.sh", WRITE_OK);
+    let config = read(home.join("factory.yaml"));
+    let (_, rest) = config.split_once('\n').unwrap();
+    let github = format!("repo: {{url: \"https://github.com/o/r.git\", base: main}}\n{rest}")
+        .replace(
+            "publisher: {kind: local}",
+            "publisher: {kind: github, reviewers: [lee]}",
+        )
+        .replace(
+            "tracker: {kind: localmd}",
+            "tracker: {kind: localmd, owner: o, repo: r}",
+        );
+    write(home.join("github.yaml"), &github);
+    write(dir.0.join("digest.yaml"), "notifier: {kind: log}\n");
+    let state = home.join(".factory");
+    let call = |at: &Path, args: &[&str]| {
+        let mut command = factory(at);
+        command.env("GITHUB_TOKEN", "dummy-github-token");
+        Said::of(command.args(args).output().unwrap())
+    };
+    for (at, args, want) in [
+        (&home, &["list"][..], "T-1\t"),
+        (&home, &["status"], "검토"),
+        (&home, &["stats"], "0"),
+        (
+            &dir.0,
+            &["-C", ".", "digest", "-since", "1d"],
+            "보내지 않았습니다",
+        ),
+        (
+            &home,
+            &["-c", "github.yaml", "replay", "extract"],
+            "꺼낼 PR이 없습니다",
+        ),
+    ] {
+        let said = call(at, args);
+        assert_eq!(said.code, 0, "{args:?}: {said:?}");
+        assert!(said.out.contains(want), "{args:?}: {said:?}");
+        assert!(!state.try_exists().unwrap(), "{args:?}: 상태 폴더를 만듦");
+    }
+    let said = call(&home, &["doctor"]);
+    assert_eq!(said.code, 0, "{said:?}");
+    assert!(state.try_exists().unwrap());
+    assert!(
+        !state.join("journal.db").try_exists().unwrap(),
+        "doctor가 저널을 만듦"
+    );
 }
 
 /// 요청 줄을 모으는 이 컴퓨터의 신호 수신기다.

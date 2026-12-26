@@ -320,6 +320,50 @@ fn bad_arguments_and_missing_journals_change_nothing() {
     assert!(!p.state().exists());
 }
 
+/// 프로젝트가 있는 폴더를 `-C`로 줘도 판정과 비율은 돌리지 않는다. 여러 프로젝트에 같은 판정이 적히지 않는다.
+#[test]
+fn judge_and_rate_refuse_a_folder_of_projects() {
+    let p = Project::new("");
+    let config = fs::read_to_string(p.0 .0.join("factory.yaml")).unwrap();
+    let folder = Dir::new();
+    let journals = ["a", "b"].map(|name| {
+        let home = folder.0.join(name);
+        write(&home.join("factory.yaml"), &config);
+        fs::create_dir_all(home.join(".factory")).unwrap();
+        let journal = home.join(".factory/journal.db");
+        go_journal(&journal, RUNS);
+        let adopt = ["-c", "factory.yaml", "journal", "adopt"];
+        let said = run(&home, env!("CARGO_BIN_EXE_factory"), &adopt);
+        assert_eq!(said.code, 0, "{said:?}");
+        journal
+    });
+    for args in [
+        &[
+            "-C",
+            ".",
+            "findings",
+            "judge",
+            "-verdict",
+            "confirmed",
+            "a-key",
+        ][..],
+        &["-C", ".", "findings", "rate", "work"],
+    ] {
+        let said = run(&folder.0, env!("CARGO_BIN_EXE_factory"), args);
+        assert_eq!(
+            (said.code, said.out.as_str()),
+            (1, ""),
+            "{args:?}: {said:?}"
+        );
+        let want = "findings judge와 findings rate는 -C와 함께 쓰지 않습니다";
+        assert!(said.err.contains(want), "{args:?}: {said:?}");
+    }
+    let tables = "SELECT name FROM sqlite_master WHERE name LIKE '%verdicts%'";
+    for journal in journals {
+        assert_eq!(dump(&journal, tables).len(), 0);
+    }
+}
+
 #[test]
 fn verdict_reason_is_masked() {
     let p = Project::new("");

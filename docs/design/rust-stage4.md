@@ -389,7 +389,7 @@ impl Reader { pub fn stats(&self, since: i64) -> …; pub fn digest(&self, since
 
 - `io::draft`를 더함. `init`의 설정 초안과 `replay extract`의 사례 초안을 쓰는 자리임. `cli`는 파일을 직접 열지 못함
 - 초안의 글 짓기와 레포 주소에서 비밀번호 지우기는 `judge::replay`, `package.json`의 scripts 읽기는 `judge::plan`에 둠. 초안의 글과 지운 주소는 공유 사례(`replay-draft.json`, `repo-url.json`)로 Go와 견줌
-- `doctor`는 저널을 만들지 않고, 있으면 열리는지만 봄. `digest`와 `replay extract`도 저널과 상태 폴더를 만들지 않음. Go는 셋 다 빈 저널을 만듦
+- `doctor`는 저널을 만들지 않고, 있으면 열리는지만 봄. 상태 폴더는 쓸 수 있는지 보려고 만듦. `digest`와 `replay extract`도 저널과 상태 폴더를 만들지 않음. Go는 셋 다 빈 저널을 만듦
 - `doctor`가 띄우는 컨테이너에는 임자 표를 붙이지 않음(Go와 같음). 잠금 없이 돌아서 표가 있으면 같은 프로젝트의 `poll`이 시작하며 지움
 - `doctor`의 셸 글 셋은 `&'static str`만 받는 함수 하나로 돌고 레포에서 온 이름은 인자로 넘김. `tests/boundary.rs`가 이 꼴을 지킴
 - `digest`의 가림은 늘 가리는 환경변수, 모든 프로젝트의 비밀값, `digest.yaml`의 웹훅 주소를 합쳐 만듦. 한 메시지에 여러 프로젝트의 글이 들어감
