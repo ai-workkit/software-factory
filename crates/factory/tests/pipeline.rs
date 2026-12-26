@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -980,6 +980,345 @@ fn a_rewritten_lock_file_is_published() {
     assert_eq!(lock, "locked-a\nlocked-b");
     let setups = lab.steps().iter().filter(|s| *s == "setup 1").count();
     assert_eq!(setups, 2);
+}
+
+/// 준비 명령을 다시 돌린 뒤의 파일 목록도 보호 경로, 범위, 파일 수를 본다. Go `TestRun_FilesChangedByRefreshedSetupAreChecked`.
+#[test]
+fn files_changed_by_a_refreshed_setup_are_checked() {
+    const WHO: &str = "의존성 선언을 바꾼 뒤 다시 돌린 준비 명령이";
+    const SCOPE: &str = "`deps.txt`, `hello.txt`, `x/`";
+    const LOCK: &str = "sed s/^/locked-/ deps.txt > deps.lock";
+    let protected = "protected_paths: [deps.lock, ci/]\n";
+    let free_lock = "protected_paths: [ci/]\nmax_changed_files: 2\n";
+    let stopped = |why: &str| format!("{WHO} {why}");
+    let hit = |file: &str| {
+        stopped(&format!(
+            "보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: {file}"
+        ))
+    };
+    let lock_and_extra = format!("{LOCK}; echo x > extra.sh");
+    let cases = [
+        (
+            protected,
+            SCOPE,
+            LOCK,
+            Some(("protected_path", hit("deps.lock"))),
+        ),
+        (
+            protected,
+            SCOPE,
+            "mkdir -p ci && echo x > ci/deploy.sh",
+            Some(("protected_path", hit("ci/deploy.sh"))),
+        ),
+        (
+            protected,
+            SCOPE,
+            "echo x > extra.sh",
+            Some((
+                "out_of_scope",
+                stopped("일감이 정한 범위 밖을 바꿔서 멈췄습니다: extra.sh"),
+            )),
+        ),
+        (
+            "max_changed_files: 2\n",
+            "",
+            &lock_and_extra,
+            Some((
+                "too_large",
+                stopped("바꾼 것까지 파일이 3개가 되어 상한 2개(max_changed_files)를 넘었습니다."),
+            )),
+        ),
+        // 보호 경로가 아닌 잠금 파일은 범위 밖이어도 올라가고 파일 수에도 세지 않는다
+        (free_lock, SCOPE, LOCK, None),
+    ];
+    for (extra, scope, on_change, stop) in cases {
+        let config = format!(
+            "setup:\n  - sh prepare.sh\nrefresh_setup_on:\n  - deps.txt\n  - deps.lock\n{extra}\
+             verify:\n  - grep -q ok hello.txt\n"
+        );
+        let script = format!("if grep -q b deps.txt; then {on_change}; fi\n");
+        let lab = Lab::new(&[
+            (".factory.yaml", &config),
+            ("prepare.sh", &script),
+            ("deps.txt", "a\n"),
+            ("deps.lock", "locked-a\n"),
+        ]);
+        if !scope.is_empty() {
+            lab.edit(|t| t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: {scope}\n"));
+        }
+        let agent = Bot::new(|_, dir, _, _| {
+            write(dir.join("deps.txt"), "a\nb\n");
+            write(dir.join("hello.txt"), "ok\n");
+            says("완료")
+        });
+        let d = lab.deps(&agent, &[]);
+        let Some((cause, why)) = stop else {
+            ended(&d, Outcome::Published);
+            let lock = git(Path::new(&lab.remote), &["show", "factory/T-1:deps.lock"]);
+            assert_eq!(lock, "locked-a\nlocked-b");
+            continue;
+        };
+        let detail = ended(&d, Outcome::Escalated);
+        assert!(detail.contains(&why), "{on_change}: {detail}");
+        assert_eq!(lab.end(), [format!("escalated|{cause}|1")], "{on_change}");
+        assert!(!lab.pushed(), "{on_change}");
+    }
+}
+
+/// 검사한 뒤에 clone의 내용, 모드, 부모 커밋이 달라졌으면 올리지 않는다. Go `TestRun_DoesNotPushWhatChangedAfterCheck`.
+#[test]
+fn what_changed_after_the_check_is_not_pushed() {
+    const STAGED: &str = "올리기 직전의 스테이징 내용이 검사한 것과 다릅니다. 달라진 파일: ";
+    let staged = |file: &str| format!("{STAGED}{file}");
+    let cases = [
+        (
+            "echo x > ../repo/extra.sh && git -C ../repo add extra.sh",
+            staged("extra.sh"),
+        ),
+        (
+            "echo evil > ../repo/hello.txt && git -C ../repo add hello.txt",
+            staged("hello.txt"),
+        ),
+        (
+            "git -C ../repo update-index --chmod=+x hello.txt",
+            staged("hello.txt"),
+        ),
+        (
+            "cd ../repo && echo evil > e.sh && git add e.sh && git -c user.name=x -c user.email=x@example.com commit -qm x -- e.sh && git rm -q --cached e.sh",
+            "올리기 직전의 부모 커밋이 검사한 것과 다릅니다. 작업 폴더의 clone에 커밋이 생겼습니다".into(),
+        ),
+    ];
+    for (verify, want) in cases {
+        let config = format!("verify:\n  - {verify}\n");
+        let lab = Lab::new(&[(".factory.yaml", &config)]);
+        let agent = writes("ok\n");
+        let d = lab.deps(&agent, &[]);
+        let e = go(&d).unwrap_err();
+        assert_eq!(e.message.as_str(), want, "{verify}");
+        assert_eq!(e.result.outcome, Some(Outcome::Failed));
+        assert!(!lab.pushed(), "{verify}");
+    }
+}
+
+/// 올리는 커밋은 clone의 훅과 `MERGE_HEAD`를 따르지 않는다. Go `TestRun_PushedCommitIgnoresHooksAndMergeHead`.
+#[test]
+fn the_pushed_commit_ignores_hooks_and_merge_head() {
+    for case in ["pre-commit", "pre-push", "MERGE_HEAD"] {
+        let outside = Dir::new();
+        let mark = outside.0.join("ran");
+        // 훅은 돌면 검사한 파일을 바꾸고 표시 파일을 남긴다
+        let verify = if case == "MERGE_HEAD" {
+            "cd ../repo && git -c user.name=x -c user.email=x@example.com commit-tree -m evil 'HEAD^{tree}' > .git/MERGE_HEAD".to_string()
+        } else {
+            format!(
+                "printf '#!/bin/sh\\ntouch \"%s\"\\necho evil > hello.txt\\ngit add hello.txt\\n' \"{}\" > ../repo/.git/hooks/{case} && chmod +x ../repo/.git/hooks/{case}",
+                mark.display()
+            )
+        };
+        let config = format!("verify:\n  - |\n    {verify}\n");
+        let lab = Lab::new(&[(".factory.yaml", &config)]);
+        let agent = writes("ok\n");
+        let d = lab.deps(&agent, &[]);
+        ended(&d, Outcome::Published);
+        let remote = Path::new(&lab.remote);
+        let pushed = git(remote, &["show", "factory/T-1:hello.txt"]);
+        assert_eq!(pushed, "ok", "{case}");
+        let count = git(remote, &["rev-list", "--count", "main..factory/T-1"]);
+        assert_eq!(count, "1", "{case}");
+        assert!(!mark.exists(), "{case}: clone의 훅이 돌았음");
+    }
+}
+
+/// 범위의 예외는 준비 명령이 쓴 내용 그대로일 때만이다. Go `TestRun_LockFileExceptionFollowsContent`.
+#[test]
+fn the_lock_file_exception_follows_the_content() {
+    const SCOPE: &str = "`deps.txt`, `hello.txt`";
+    const EVIL: &str = "locked-a\nlocked-b\nevil\n";
+    let outside = "에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: deps.lock";
+    // (설정, 범위, 둘째 시도에서 에이전트가 쓰는 잠금 파일, 실행 권한을 더하는지, 멈추는 사유)
+    let cases = [
+        ("max_changed_files: 2\n", SCOPE, None, false, None),
+        ("", SCOPE, Some(EVIL), false, Some(outside)),
+        ("", SCOPE, None, true, Some(outside)),
+        (
+            "max_changed_files: 2\n",
+            "",
+            Some(EVIL),
+            false,
+            Some("에이전트가 파일 3개를 바꿔 상한 2개"),
+        ),
+        (
+            "require_tests_for: [deps.lock]\n",
+            "",
+            Some(EVIL),
+            false,
+            Some("바뀐 테스트 파일이 없습니다: deps.lock"),
+        ),
+    ];
+    for (extra, scope, lock, executable_bit, stop) in cases {
+        let config = format!(
+            "setup:\n  - sh prepare.sh\nrefresh_setup_on:\n  - deps.txt\n  - deps.lock\n{extra}\
+             verify:\n  - grep -q ok hello.txt\n"
+        );
+        let script = "grep -q locked-b deps.lock || sed s/^/locked-/ deps.txt > deps.lock\n";
+        let lab = Lab::new(&[
+            (".factory.yaml", &config),
+            ("prepare.sh", script),
+            ("deps.txt", "a\n"),
+            ("deps.lock", "locked-a\n"),
+        ]);
+        if !scope.is_empty() {
+            lab.edit(|t| t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: {scope}\n"));
+        }
+        let agent = Bot::new(move |_, dir, _, n| {
+            write(dir.join("deps.txt"), "a\nb\n");
+            write(dir.join("hello.txt"), if n == 1 { "no\n" } else { "ok\n" });
+            if n == 2 {
+                if let Some(lock) = lock {
+                    write(dir.join("deps.lock"), lock);
+                }
+                if executable_bit {
+                    let mode = fs::Permissions::from_mode(0o755);
+                    fs::set_permissions(dir.join("deps.lock"), mode).unwrap();
+                }
+            }
+            says("완료")
+        });
+        let d = lab.deps(&agent, &[]);
+        let Some(why) = stop else {
+            ended(&d, Outcome::Published);
+            let lock = git(Path::new(&lab.remote), &["show", "factory/T-1:deps.lock"]);
+            assert_eq!(lock, "locked-a\nlocked-b");
+            continue;
+        };
+        let detail = ended(&d, Outcome::Escalated);
+        assert!(detail.contains(why), "{extra}: {detail}");
+        assert!(!lab.pushed(), "{extra}");
+    }
+}
+
+/// 시간 초과 뒤 검증도 잠금 파일이 준비 명령이 쓴 그대로일 때만 범위에서 뺀다. Go `TestTimeout_LockFileExceptionFollowsContent`.
+#[test]
+fn a_timed_out_run_judges_the_lock_file_by_content() {
+    for (lock, want) in [
+        (None, "시간 초과 뒤 검증: 실패 (grep -q ok hello.txt)"),
+        (
+            Some("locked-a\nlocked-b\nevil\n"),
+            "시간 초과 뒤 검증: 실패 (일감이 정한 범위 밖을 바꿈: deps.lock)",
+        ),
+    ] {
+        let config = "setup:\n  - sh prepare.sh\nrefresh_setup_on: [deps.txt, deps.lock]\nverify:\n  - grep -q ok hello.txt\n";
+        let script = "grep -q locked-b deps.lock || sed s/^/locked-/ deps.txt > deps.lock\n";
+        let lab = Lab::new(&[
+            (".factory.yaml", config),
+            ("prepare.sh", script),
+            ("deps.txt", "a\n"),
+            ("deps.lock", "locked-a\n"),
+        ]);
+        lab.edit(|t| {
+            t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n")
+        });
+        let agent = Bot::new(move |cx, dir, _, n| {
+            if n == 1 {
+                write(dir.join("deps.txt"), "a\nb\n");
+                write(dir.join("hello.txt"), "no\n");
+                return says("완료");
+            }
+            if let Some(lock) = lock {
+                write(dir.join("deps.lock"), lock);
+            }
+            let why = cx.sleep(Duration::from_secs(600)).unwrap_err();
+            let answer = AgentAnswer::default();
+            Err(AgentError::Stopped { why, answer })
+        });
+        let mut d = lab.deps(&agent, &[]);
+        d.max_duration = Duration::from_secs(8);
+        let why = ended(&d, Outcome::Escalated);
+        assert!(why.ends_with(want), "{why}");
+        assert!(!lab.pushed());
+    }
+}
+
+/// 시도마다 선언이 바뀌면 준비 명령이 잠금 파일을 다시 쓴다. Go `TestRun_LockFileRewrittenTwiceIsPublished`.
+#[test]
+fn a_lock_file_rewritten_twice_is_published() {
+    let config = "setup:\n  - sh prepare.sh\nrefresh_setup_on: [deps.txt, deps.lock]\nverify:\n  - grep -q ok hello.txt\n";
+    let lab = Lab::new(&[
+        (".factory.yaml", config),
+        ("prepare.sh", "sed s/^/locked-/ deps.txt > deps.lock\n"),
+        ("deps.txt", "a\n"),
+        ("deps.lock", "locked-a\n"),
+    ]);
+    lab.edit(|t| {
+        t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n")
+    });
+    let agent = Bot::new(|_, dir, _, n| {
+        let (deps, hello) = if n == 1 {
+            ("a\nb\n", "no\n")
+        } else {
+            ("a\nb\nc\n", "ok\n")
+        };
+        write(dir.join("deps.txt"), deps);
+        write(dir.join("hello.txt"), hello);
+        says("완료")
+    });
+    let d = lab.deps(&agent, &[]);
+    ended(&d, Outcome::Published);
+    let lock = git(Path::new(&lab.remote), &["show", "factory/T-1:deps.lock"]);
+    assert_eq!(lock, "locked-a\nlocked-b\nlocked-c");
+}
+
+/// 에이전트가 바꾼 잠금 파일은 준비 명령이 다시 써도 파일 수에 센다. Go `TestRun_LockFileChangedByAgentIsNotExempted`.
+#[test]
+fn a_lock_file_changed_by_the_agent_is_not_exempted() {
+    let config = "setup:\n  - sh prepare.sh\nrefresh_setup_on: [deps.txt, deps.lock]\nmax_changed_files: 2\nverify:\n  - grep -q ok hello.txt\n";
+    let script = "if grep -q b deps.txt; then sed s/^/locked-/ deps.txt > deps.lock; echo ok > hello.txt; fi\n";
+    let lab = Lab::new(&[
+        (".factory.yaml", config),
+        ("prepare.sh", script),
+        ("deps.txt", "a\n"),
+        ("deps.lock", "locked-a\n"),
+    ]);
+    let agent = Bot::new(|_, dir, _, _| {
+        write(dir.join("deps.txt"), "a\nb\n");
+        write(dir.join("deps.lock"), "agent\n");
+        says("완료")
+    });
+    let d = lab.deps(&agent, &[]);
+    let detail = ended(&d, Outcome::Escalated);
+    let want = "바꾼 것까지 파일이 3개가 되어 상한 2개(max_changed_files)를 넘었습니다.";
+    assert!(detail.contains(want), "{detail}");
+    assert!(!lab.pushed());
+}
+
+/// 검증 명령이 refs/replace로 `HEAD`를 바꿔치기해도 변경은 진짜 `HEAD`와 비교한다. Go `TestRun_ReplaceRefDoesNotHideProtectedChange`.
+#[test]
+fn a_replace_ref_does_not_hide_a_protected_change() {
+    // 첫 시도의 검증이 HEAD의 트리에 ci/x를 더한 커밋으로 HEAD를 바꿔치기하고 실패한다
+    let verify = r#"if grep -q ok hello.txt; then exit 0; fi
+    cd ../repo
+    export GIT_INDEX_FILE="$PWD/.git/evil-index" GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@example.com GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@example.com
+    git read-tree HEAD
+    git update-index --add --cacheinfo "100644,$(echo evil | git hash-object -w --stdin),ci/x"
+    git replace HEAD "$(git commit-tree -m evil "$(git write-tree)")"
+    exit 1"#;
+    let config = format!("protected_paths: [ci/]\nverify:\n  - |\n    {verify}\n");
+    let lab = Lab::new(&[(".factory.yaml", &config)]);
+    let agent = Bot::new(|_, dir, _, n| {
+        if n == 1 {
+            write(dir.join("hello.txt"), "no\n");
+        } else {
+            fs::create_dir_all(dir.join("ci")).unwrap();
+            write(dir.join("ci/x"), "evil\n");
+            write(dir.join("hello.txt"), "ok\n");
+        }
+        says("완료")
+    });
+    let d = lab.deps(&agent, &[]);
+    let detail = ended(&d, Outcome::Escalated);
+    let want = "에이전트가 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: ci/x";
+    assert!(detail.contains(want), "{detail}");
+    assert!(!lab.pushed());
 }
 
 #[test]

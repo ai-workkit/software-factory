@@ -11,7 +11,8 @@
 //! 검증은 시도마다 새로 만드는 폴더에서 돈다. 그 폴더에는 올릴 내용(`clean`)과 준비 명령이 만든 것만 들어가고,
 //! 에이전트가 올릴 내용 밖에 남긴 것은 들어가지 않는다.
 
-use std::collections::{HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::{self, DirEntry, OpenOptions, Permissions};
@@ -124,6 +125,11 @@ fn git_error(cx: &Cancel, e: CallError) -> WorkspaceError {
         },
         (None, CallError::Failed { message, .. }) => WorkspaceError::Failed(message),
     }
+}
+
+/// 저장소의 훅과 바꿔치기 객체(`refs/replace`)를 끄는 git 인자다. host 방식의 검증 명령은 clone의 `.git`에 닿는다.
+fn no_hooks() -> [&'static OsStr; 3] {
+    ["--no-replace-objects", "-c", "core.hooksPath=/dev/null"].map(OsStr::new)
 }
 
 /// 판정이 읽는 diff의 표기(이름 바꾸기, `a/`와 `b/`, 색)를 이 컴퓨터의 git 설정에 맡기지 않는다.
@@ -240,6 +246,10 @@ pub struct Workspace<'a> {
     /// 작업 브랜치와 `origin/<base>`의 갈림점. 이 일감의 변경은 여기서부터 센다.
     /// 재작업이나 이어 가기는 브랜치를 만든 때의 base라서, 그 뒤 base에 들어온 남의 변경이 섞이지 않는다
     fork_point: String,
+    /// 작업 폴더를 만들 때의 `HEAD`. 올리는 커밋의 부모다
+    head: RefCell<String>,
+    /// 마지막 `collect`가 스테이징한 내용의 트리. 올리는 커밋의 트리다
+    checked: RefCell<String>,
 }
 
 /// 점검의 작업 폴더와 clone 안의 브랜치 이름이다. `slug`는 점으로 시작하는 이름을 만들지 않고
@@ -331,6 +341,7 @@ impl<'a> Workspace<'a> {
         };
         git(cx, &clean, &["checkout", "--quiet", "-B", &branch, &from])?;
         let base_sha = git(cx, &clean, &["rev-parse", &base])?;
+        let head = git(cx, &clean, &["rev-parse", "HEAD"])?;
         let fork_point = git(cx, &clean, &["merge-base", "HEAD", &base]).map_err(|e| match e {
             WorkspaceError::Failed(why) => WorkspaceError::Failed(format!(
                 "작업 브랜치 {branch}와 {}의 갈림점을 찾지 못했습니다: {why}",
@@ -365,6 +376,8 @@ impl<'a> Workspace<'a> {
             threat_model,
             runner,
             fork_point,
+            head: RefCell::new(head),
+            checked: RefCell::default(),
         };
         copy_tree(&w.clean, &w.tree, &Copy::without_git())?;
         // 에이전트가 자기 변경을 git으로 볼 수 있게 사본에 새 저장소를 만든다. 이 뒤로 이 프로그램은 사본에서 git을 돌리지 않는다
@@ -390,7 +403,9 @@ impl<'a> Workspace<'a> {
             }
         }
         copy_tree(&self.tree, &self.clean, &Copy::without_git())?;
-        git(cx, &self.clean, &["add", "-A"])?;
+        self.git(cx, &["add", "-A"])?;
+        // 아래 검사가 읽는 내용을 트리로 남긴다. 검사 뒤에 도는 명령이 인덱스를 바꿔도 이것과 다르면 올리지 않는다
+        *self.checked.borrow_mut() = self.git(cx, &["write-tree"])?;
         // 하위 저장소로 스테이징된 것이 있으면 멈춘다. 그 안의 파일은 diff에 보이지 않고,
         // 다음 git 명령이 그 저장소의 설정(fsmonitor 등)을 이 컴퓨터에서 실행할 수 있다
         let raw = self.staged(cx, &["--raw", "--no-renames"])?;
@@ -409,8 +424,9 @@ impl<'a> Workspace<'a> {
                 "이름이 UTF-8이 아닌 파일이 바뀌어 올릴 수 없습니다: {name}"
             )));
         }
-        let since_head = ["diff", "--cached", "--name-only", "HEAD", "--"];
-        let changed = !git(cx, &self.clean, &since_head)?.is_empty();
+        let head = self.head.borrow().clone();
+        let since_head = ["diff", "--cached", "--name-only", &head, "--"];
+        let changed = !self.git(cx, &since_head)?.is_empty();
         Ok(Collected {
             diff,
             files,
@@ -427,7 +443,7 @@ impl<'a> Workspace<'a> {
     /// 갈림점 대비 스테이징된 변경이다.
     fn staged(&self, cx: &Cancel, options: &[&str]) -> Result<String> {
         let args = [&["diff", "--cached"], options, &[&self.fork_point, "--"]].concat();
-        git(cx, &self.clean, &args)
+        self.git(cx, &args)
     }
 
     /// `collect`가 스테이징한 변경에서 지우지 않은(더하거나 고친) 파일. 이름을 바꾼 파일은 새 이름만 들어간다.
@@ -467,7 +483,7 @@ impl<'a> Workspace<'a> {
         let options = ["diff", "--name-only", "--no-renames", "-z"];
         let base = self.origin_base();
         let args = [&options[..], &[sha, &base, "--"]].concat();
-        Ok(Some(names(&git(cx, &self.clean, &args)?)))
+        Ok(Some(names(&self.git(cx, &args)?)))
     }
 
     /// 에이전트가 삭제 표시로 알린 파일 하나를 `tree`에서 지운다. `collect` 전에 부른다.
@@ -603,6 +619,59 @@ impl<'a> Workspace<'a> {
         Ok(self.setup_key.as_ref() != Some(&key))
     }
 
+    /// `file`이 의존성 선언 파일(`refresh_setup_on`)인지다.
+    pub fn declares(&self, file: &str) -> bool {
+        let files = [file.to_string()];
+        !inside(&Rules::new(&self.config.refresh_setup_on), &files).is_empty()
+    }
+
+    /// `files`마다 스테이징된 모드와 blob이다. 스테이징된 목록에 없는(지워진) 파일은 빈 값이다.
+    pub fn entries(&self, cx: &Cancel, files: &[String]) -> Result<BTreeMap<String, String>> {
+        let mut entries: BTreeMap<String, String> =
+            files.iter().map(|f| (f.clone(), String::new())).collect();
+        // 경로를 주지 않은 ls-files는 전부를 적는다
+        if files.is_empty() {
+            return Ok(entries);
+        }
+        // 이름은 에이전트가 정한다. --literal-pathspecs 없이는 `:!`, `:(…)`로 시작하는 이름을 git이 경로 표기로 읽는다
+        let mut args = vec!["--literal-pathspecs", "ls-files", "--stage", "-z", "--"];
+        args.extend(files.iter().map(String::as_str));
+        for line in self.git(cx, &args)?.split('\0') {
+            if let Some((entry, name)) = line.split_once('\t') {
+                entries.insert(name.to_string(), entry.to_string());
+            }
+        }
+        Ok(entries)
+    }
+
+    /// `clean`에서 훅 없이 git을 돌린다.
+    fn git<S: AsRef<OsStr>>(&self, cx: &Cancel, args: &[S]) -> Result<String> {
+        let mut all: Vec<&OsStr> = no_hooks().to_vec();
+        all.extend(args.iter().map(AsRef::as_ref));
+        git(cx, &self.clean, &all)
+    }
+
+    /// 스테이징된 내용과 `HEAD`가 마지막으로 검사한 때와 같은지 본다.
+    fn check_staged(&self, cx: &Cancel) -> Result<()> {
+        let checked = self.checked.borrow().clone();
+        let tree = self.git(cx, &["write-tree"])?;
+        if tree != checked {
+            let options = ["diff-tree", "-r", "--no-renames", "--name-only", "-z"];
+            let out = self.git(cx, &[&options[..], &[&checked, &tree]].concat())?;
+            return Err(WorkspaceError::Failed(format!(
+                "올리기 직전의 스테이징 내용이 검사한 것과 다릅니다. 달라진 파일: {}",
+                names(&out).join(", ")
+            )));
+        }
+        if self.git(cx, &["rev-parse", "HEAD"])? != *self.head.borrow() {
+            return Err(WorkspaceError::Failed(
+                "올리기 직전의 부모 커밋이 검사한 것과 다릅니다. 작업 폴더의 clone에 커밋이 생겼습니다"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// `files` 가운데 의존성 선언 파일과, 그 내용을 대표하는 값이다. 선언 파일이 base와 같으면 값은 비어 있다.
     fn declared(&self, cx: &Cancel, files: &[String]) -> Result<(Vec<String>, String)> {
         let declared = inside(&Rules::new(&self.config.refresh_setup_on), files);
@@ -611,7 +680,7 @@ impl<'a> Workspace<'a> {
         }
         // 이름은 에이전트가 정한다. --literal-pathspecs 없이는 `:!`, `:(…)`로 시작하는 이름을 git이 경로 표기로 읽는다
         let options = ["--literal-pathspecs", "ls-files", "--stage", "-z", "--"];
-        let staged = git(cx, &self.clean, &[&options[..], &declared[..]].concat())?;
+        let staged = self.git(cx, &[&options[..], &declared[..]].concat())?;
         if let Some(line) = staged.split('\0').find(|l| l.starts_with("120000 ")) {
             return Err(WorkspaceError::Failed(format!(
                 "의존성 선언 파일이 심볼릭 링크입니다: {line}"
@@ -727,7 +796,7 @@ impl<'a> Workspace<'a> {
     fn export_base(&self, cx: &Cancel, dir: &Path) -> Result<()> {
         let index = self.clean.with_extension("index");
         let run = |args: &[&OsStr]| {
-            let ended = git::run_index(cx, &self.clean, &index, args);
+            let ended = git::run_index(cx, &self.clean, &index, &[&no_hooks(), args].concat());
             ended.map_err(|e| git_error(cx, e))
         };
         let exported = run(&["read-tree".as_ref(), self.origin_base().as_ref()])
@@ -773,7 +842,7 @@ impl<'a> Workspace<'a> {
         args.extend([OsStr::new("checkout-index"), OsStr::new("--force")]);
         args.extend([&dir, OsStr::new("--")]);
         args.extend(present.into_iter().map(OsStr::new));
-        git(cx, &self.clean, &args).map(drop)
+        self.git(cx, &args).map(drop)
     }
 
     /// 검증 명령을 하나씩 돌리고 첫 실패에서 멈춘다. 통과 여부는 이 프로그램이 받은 종료 코드로만 정한다.
@@ -783,7 +852,7 @@ impl<'a> Workspace<'a> {
         // clean의 작업 폴더에는 .gitignore에 걸려 올라가지 않는 파일도 있다. 스테이징된 것만 꺼낸다
         let dir = prefix(&self.verify_dir);
         let args: [&OsStr; 3] = ["checkout-index".as_ref(), "--all".as_ref(), &dir];
-        git(cx, &self.clean, &args)?;
+        self.git(cx, &args)?;
         self.verify(cx)
     }
 
@@ -809,13 +878,27 @@ impl<'a> Workspace<'a> {
         self.run_all(cx, &self.verify_dir, Phase::Verify, &self.config.verify)
     }
 
-    /// 스테이징된 변경을 커밋해 원격에 작업 브랜치로 올리고 그 커밋의 SHA를 돌려준다.
+    /// 마지막으로 검사한 트리와 부모로 커밋을 만들어 원격의 작업 브랜치에 올리고 그 SHA를 돌려준다.
+    /// 스테이징된 내용이나 `HEAD`가 그때와 다르면 올리지 않는다. `git commit`은 `MERGE_HEAD` 같은 clone의 상태를 따라
+    /// 부모를 더하고 훅을 돌리므로 쓰지 않는다.
     pub fn commit_and_push(&self, cx: &Cancel, message: &Masked) -> Result<String> {
-        let commit = ["commit", "--quiet", "-m", message.as_str()];
-        git(cx, &self.clean, &commit)?;
-        let sha = git(cx, &self.clean, &["rev-parse", "HEAD"])?;
-        let push = ["push", "--quiet", "--", "origin", &self.branch];
-        git(cx, &self.clean, &push)?;
+        self.check_staged(cx)?;
+        let checked = self.checked.borrow().clone();
+        let parent = self.head.borrow().clone();
+        let commit = [
+            "commit-tree",
+            &checked,
+            "-p",
+            &parent,
+            "-m",
+            message.as_str(),
+        ];
+        let sha = self.git(cx, &commit)?;
+        let refspec = format!("{sha}:refs/heads/{}", self.branch);
+        self.git(cx, &["push", "--quiet", "--", "origin", &refspec])?;
+        // clone의 브랜치도 올린 커밋으로 옮긴다. 다음 collect는 여기서부터 바뀐 것을 본다
+        self.git(cx, &["update-ref", "HEAD", &sha])?;
+        *self.head.borrow_mut() = sha.clone();
         Ok(sha)
     }
 }
