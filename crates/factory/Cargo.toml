@@ -41,6 +41,8 @@ caseless = "0.2"
 [dev-dependencies]
 # 재생 대조가 두 구현의 저널을 견준다
 parity = { path = "../parity" }
+# 연결이 늦는 서버를 만들려고 받기 대기열을 줄인다
+rustix = { version = "1", features = ["net"] }
 # 테스트가 저널에 남은 글을 표에서 바로 읽는다
 rusqlite = { version = "0.44", features = ["bundled"] }
 

@@ -967,6 +967,39 @@ fn a_request_ends_at_its_limit() {
     assert_eq!(limits.map(|d| d.as_secs()), [60, 10, 30, 10]);
 }
 
+/// 연결만 늦는 서버는 요청 상한까지 기다리지 않고 연결 상한에서 그만둔다.
+/// 리눅스에서만 돈다. macOS는 답 없는 loopback 연결을 연결 상한보다 먼저(약 8초) 포기해 상한이 있는지 가리지 못한다.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_slow_connection_ends_at_the_connect_limit() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    // 받지 않는 대기열을 채우면 그 뒤의 연결 요청에는 답이 없다
+    rustix::net::listen(&listener, 1).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut queued = Vec::new();
+    let full =
+        (0..16).any(
+            |_| match TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+                Ok(stream) => {
+                    queued.push(stream);
+                    false
+                }
+                Err(e) => e.kind() == std::io::ErrorKind::TimedOut,
+            },
+        );
+    assert!(full, "대기열을 채우지 못함: {}", queued.len());
+
+    let client = Client::new(Duration::from_secs(40)).unwrap();
+    let started = Instant::now();
+    let sent = client.send(&Cancel::new(), get(&format!("http://{addr}/")));
+    let e = error(sent.map(|_| ()));
+    let waited = started.elapsed();
+    assert!(matches!(e, RoleError::Transport(_)), "{e}");
+    let limit = http::CONNECT_TIMEOUT;
+    assert!(waited >= limit - Duration::from_secs(1), "{waited:?}: {e}");
+    assert!(waited < limit + Duration::from_secs(15), "{waited:?}: {e}");
+}
+
 /// 본문이 중간에 끊기면 짧은 본문을 온전한 것으로 주지 않는다.
 #[test]
 fn a_cut_body_is_an_error() {

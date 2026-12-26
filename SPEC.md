@@ -1032,7 +1032,8 @@ Docker Runner는 명령마다 새 컨테이너를 씀.
 - 저널의 `factory_version`과 `factory version`은 `rs-<커밋>`임. 작업 트리가 더러웠으면 `-dirty`가 붙음
 - 설정 검사와 `lock`을 지난 뒤에 저널을 엶. Go는 저널을 먼저 열어서, 설정이 틀려도 빈 저널을 만듦
 - 명령과 그 인자는 프로젝트를 열기 전에 봄. Go는 설정과 저널을 연 뒤에 봄
-- `list`, `status`, `stats`는 상태 폴더와 저널을 만들지 않음. 저널이 없으면 빈 저널로 봄. Go는 만듦
+- `list`, `status`, `stats`, `digest`, `replay extract`는 상태 폴더와 저널을 만들지 않음. 저널이 없으면 빈 저널로 봄. Go는 만듦
+- `doctor`는 저널을 만들지 않고 있으면 열리는지만 봄. Go는 만듦. 상태 폴더는 쓸 수 있는지 보려고 만듦
 - `poll`이 도는 중에 멈추라는 신호를 받으면 다음 일감과 다음 재작업을 열지 않음. Go는 일감마다 실행을 연 뒤 멈춰, 열린 실행이 남은 일감 수만큼 생김
 - 다른 `factory`가 상태 폴더를 잠갔거나 Go가 쓰는 저널이라 돌지 못한 `poll`은 살아 있음 신호를 보내지 않음
 - `agent.limit_patterns`와 `agent.transient_patterns`는 Rust `regex`로 읽음. 틀린 정규식의 까닭 글이 Go와 다르고, `\B`는 유니코드 글자를 봄. `\b`, `\d`, `\s`, `\w`는 Go처럼 ASCII만 봄
