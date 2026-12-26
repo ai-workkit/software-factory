@@ -34,7 +34,11 @@ impl Deps {
             ""
         };
         let message = self.mask(&format!("{}{mark}\n\nTask: {}", task.title, task.id));
-        let sha = match ws.commit_and_push(cx, &message) {
+        // 검사한 목록과 스테이징된 목록이 다르면 올리지 않는다. host 방식에서는 검증 명령이 인덱스에 닿을 수 있다
+        let pushed = ws
+            .check_staged(cx, &change.files)
+            .and_then(|()| ws.commit_and_push(cx, &message));
+        let sha = match pushed {
             Ok(sha) => sha,
             Err(e) => {
                 let why = e.to_string();

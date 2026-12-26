@@ -982,6 +982,105 @@ fn a_rewritten_lock_file_is_published() {
     assert_eq!(setups, 2);
 }
 
+/// 준비 명령을 다시 돌린 뒤의 파일 목록도 보호 경로, 범위, 파일 수를 본다. Go `TestRun_FilesChangedByRefreshedSetupAreChecked`.
+#[test]
+fn files_changed_by_a_refreshed_setup_are_checked() {
+    const WHO: &str = "의존성 선언을 바꾼 뒤 다시 돌린 준비 명령이";
+    const SCOPE: &str = "`deps.txt`, `hello.txt`, `x/`";
+    const LOCK: &str = "sed s/^/locked-/ deps.txt > deps.lock";
+    let protected = "protected_paths: [deps.lock, ci/]\n";
+    let free_lock = "protected_paths: [ci/]\nmax_changed_files: 2\n";
+    let stopped = |why: &str| format!("{WHO} {why}");
+    let hit = |file: &str| {
+        stopped(&format!(
+            "보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: {file}"
+        ))
+    };
+    let lock_and_extra = format!("{LOCK}; echo x > extra.sh");
+    let cases = [
+        (
+            protected,
+            SCOPE,
+            LOCK,
+            Some(("protected_path", hit("deps.lock"))),
+        ),
+        (
+            protected,
+            SCOPE,
+            "mkdir -p ci && echo x > ci/deploy.sh",
+            Some(("protected_path", hit("ci/deploy.sh"))),
+        ),
+        (
+            protected,
+            SCOPE,
+            "echo x > extra.sh",
+            Some((
+                "out_of_scope",
+                stopped("일감이 정한 범위 밖을 바꿔서 멈췄습니다: extra.sh"),
+            )),
+        ),
+        (
+            "max_changed_files: 2\n",
+            "",
+            &lock_and_extra,
+            Some((
+                "too_large",
+                stopped("바꾼 것까지 파일이 3개가 되어 상한 2개(max_changed_files)를 넘었습니다."),
+            )),
+        ),
+        // 보호 경로가 아닌 잠금 파일은 범위 밖이어도 올라가고 파일 수에도 세지 않는다
+        (free_lock, SCOPE, LOCK, None),
+    ];
+    for (extra, scope, on_change, stop) in cases {
+        let config = format!(
+            "setup:\n  - sh prepare.sh\nrefresh_setup_on:\n  - deps.txt\n  - deps.lock\n{extra}\
+             verify:\n  - grep -q ok hello.txt\n"
+        );
+        let script = format!("if grep -q b deps.txt; then {on_change}; fi\n");
+        let lab = Lab::new(&[
+            (".factory.yaml", &config),
+            ("prepare.sh", &script),
+            ("deps.txt", "a\n"),
+            ("deps.lock", "locked-a\n"),
+        ]);
+        if !scope.is_empty() {
+            lab.edit(|t| t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: {scope}\n"));
+        }
+        let agent = Bot::new(|_, dir, _, _| {
+            write(dir.join("deps.txt"), "a\nb\n");
+            write(dir.join("hello.txt"), "ok\n");
+            says("완료")
+        });
+        let d = lab.deps(&agent, &[]);
+        let Some((cause, why)) = stop else {
+            ended(&d, Outcome::Published);
+            let lock = git(Path::new(&lab.remote), &["show", "factory/T-1:deps.lock"]);
+            assert_eq!(lock, "locked-a\nlocked-b");
+            continue;
+        };
+        let detail = ended(&d, Outcome::Escalated);
+        assert!(detail.contains(&why), "{on_change}: {detail}");
+        assert_eq!(lab.end(), [format!("escalated|{cause}|1")], "{on_change}");
+        assert!(!lab.pushed(), "{on_change}");
+    }
+}
+
+/// 검사한 뒤에 스테이징 목록이 달라졌으면 올리지 않는다. Go `TestRun_DoesNotPushFilesStagedAfterCheck`.
+#[test]
+fn files_staged_after_the_check_are_not_pushed() {
+    let config = "verify:\n  - echo x > ../repo/extra.sh && git -C ../repo add extra.sh\n";
+    let lab = Lab::new(&[(".factory.yaml", config)]);
+    let agent = writes("ok\n");
+    let d = lab.deps(&agent, &[]);
+    let e = go(&d).unwrap_err();
+    assert_eq!(
+        e.message.as_str(),
+        "올리기 직전의 스테이징 목록이 검사한 목록과 다릅니다. 검사한 목록: hello.txt, 스테이징 목록: extra.sh, hello.txt"
+    );
+    assert_eq!(e.result.outcome, Some(Outcome::Failed));
+    assert!(!lab.pushed());
+}
+
 #[test]
 fn changes_out_of_scope_or_too_many_stop() {
     let config = format!("{VERIFY}max_changed_files: 1\n");

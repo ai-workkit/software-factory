@@ -201,6 +201,8 @@ pub(super) struct Change {
     /// 검토 요청 본문
     pub(super) body: String,
     pub(super) shadow: ShadowVerdict,
+    /// 검사를 마친 올릴 파일. 올리기 직전의 스테이징 목록과 같아야 한다
+    pub(super) files: Vec<String>,
 }
 
 /// 시도 하나의 결과다.
@@ -509,7 +511,7 @@ struct Making<'a> {
     ws: Option<Workspace<'a>>,
     /// 준비 명령까지 마쳤는지
     prepared: bool,
-    /// 준비 명령이 다시 써서 올릴 내용에 들어간 파일. 에이전트가 바꾼 것이 아니라 범위와 파일 수에서 뺀다
+    /// 준비 명령이 다시 써서 올릴 내용에 들어간 선언 파일. 에이전트가 바꾼 것이 아니라 범위와 파일 수에서 뺀다
     refreshed: Vec<String>,
     /// 리뷰가 고칠 점을 낸 시도마다 메모 하나
     reviews: Vec<Masked>,
@@ -825,7 +827,7 @@ impl<'a> Making<'a> {
                 detail: "에이전트가 파일을 바꾸지 않았습니다. 일감 설명을 보완해 주세요.".into(),
             }));
         }
-        self.check_change(&got)?;
+        self.check_change(&got, false)?;
         if let Some(retry) = self.check_tests(&got)? {
             return Ok(Tried::Again(retry));
         }
@@ -902,12 +904,19 @@ impl<'a> Making<'a> {
     }
 
     /// 다시 시키지 않고 사람에게 넘길 변경인지 본다: 보호 경로, 범위 밖, 파일 수, 비밀값.
-    fn check_change(&self, got: &Collected) -> Result<(), Exit> {
+    /// `after_setup`이면 준비 명령을 다시 돌린 뒤다. 그 앞에서 한 번 통과했으므로 걸린 것은 준비 명령이 바꾼 것이라 사유에 그렇게 적는다.
+    /// 보호 경로에는 선언 파일의 예외가 없다.
+    fn check_change(&self, got: &Collected, after_setup: bool) -> Result<(), Exit> {
         let ws = self.ws();
+        let who = if after_setup {
+            "의존성 선언을 바꾼 뒤 다시 돌린 준비 명령이"
+        } else {
+            "에이전트가"
+        };
         let hit = ws.protected_changes(&got.files);
         if !hit.is_empty() {
             let detail = format!(
-                "에이전트가 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: {}",
+                "{who} 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: {}",
                 hit.join(", ")
             );
             return Err(Exit::escalated(Cause::Protected, detail));
@@ -915,7 +924,7 @@ impl<'a> Making<'a> {
         let outside = self.outside(&got.files);
         if !outside.is_empty() {
             let detail = format!(
-                "에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: {}",
+                "{who} 일감이 정한 범위 밖을 바꿔서 멈췄습니다: {}",
                 outside.join(", ")
             );
             return Err(Exit::escalated(Cause::OutOfScope, detail));
@@ -925,7 +934,12 @@ impl<'a> Making<'a> {
             let counted = ws.counted(self.cx)?;
             let n = counted.iter().filter(|f| self.by_agent(f)).count();
             if i64::try_from(n).unwrap_or(i64::MAX) > max {
-                let detail = format!("에이전트가 파일 {n}개를 바꿔 상한 {max}개(max_changed_files)를 넘었습니다. 일감을 더 작게 나눠 주세요.");
+                let changed = if after_setup {
+                    format!("{who} 바꾼 것까지 파일이 {n}개가 되어")
+                } else {
+                    format!("에이전트가 파일 {n}개를 바꿔")
+                };
+                let detail = format!("{changed} 상한 {max}개(max_changed_files)를 넘었습니다. 일감을 더 작게 나눠 주세요.");
                 return Err(Exit::escalated(Cause::TooLarge, detail));
             }
         }
@@ -995,7 +1009,7 @@ impl<'a> Making<'a> {
     }
 
     /// 의존성 선언을 바꿨으면 검증 전에 그 선언으로 의존성을 다시 받는다. 검증은 네트워크가 닫혀 있다.
-    /// 준비 명령이 다시 쓴 잠금 파일이 들어갔을 수 있어 `got`을 바꾸고 비밀값을 다시 본다.
+    /// 준비 명령이 다시 쓴 잠금 파일과 만든 파일이 들어갔을 수 있어 `got`을 바꾸고 `check_change`를 다시 지난다.
     fn refresh(&mut self, got: &mut Collected) -> Result<Option<Retry>, Exit> {
         let started = (self.d.now)();
         let ws = self.ws.as_mut().expect("작업 폴더를 만들기 전이다");
@@ -1013,13 +1027,15 @@ impl<'a> Making<'a> {
             Refreshed::Done(again) => again,
         };
         self.step(step::SETUP, &started, true, "");
+        // 범위와 파일 수의 예외는 선언 파일뿐이다. 설치 스크립트가 만든 다른 파일은 그대로 검사한다
+        let ws = self.ws.as_ref().expect("작업 폴더를 만들기 전이다");
         for file in &again.files {
-            if !got.files.contains(file) && !self.refreshed.contains(file) {
+            if ws.declares(file) && !got.files.contains(file) && !self.refreshed.contains(file) {
                 self.refreshed.push(file.clone());
             }
         }
         *got = again;
-        self.check_secrets()?;
+        self.check_change(got, true)?;
         Ok(None)
     }
 
@@ -1289,7 +1305,12 @@ impl<'a> Making<'a> {
             reviewed: d.reviewer.is_some(),
             second_reviewed: reviewed.second_approved,
         });
-        Change { body, shadow }
+        let files = got.files.clone();
+        Change {
+            body,
+            shadow,
+            files,
+        }
     }
 
     /// 시간 상한을 넘긴 실행의 작업 폴더를 한 번 검증해 저널에 적고, 사람에게 보일 한 줄을 돌려준다.

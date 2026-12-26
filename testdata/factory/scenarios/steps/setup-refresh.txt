@@ -1,0 +1,43 @@
+# 선언을 바꾼 뒤 다시 돌린 준비 명령이 바꾼 파일도 보호 경로, 범위, 파일 수를 본다. 보호 경로가 아닌 잠금 파일만 범위 밖이어도 올라간다.
+sh printf 'setup:\n  - sh prepare.sh\nrefresh_setup_on: [deps.txt, deps.lock]\nprotected_paths: [deps.lock, ci/]\nverify:\n  - test -f hello.txt\n' > p/a/source/.factory.yaml
+sh printf 'mkdir -p deps && cp deps.txt deps/installed\nif grep -q b deps.txt; then sed s/^/locked-/ deps.txt > deps.lock; fi\n' > p/a/source/prepare.sh
+sh echo deps/ > p/a/source/.gitignore && echo a > p/a/source/deps.txt && echo locked-a > p/a/source/deps.lock && sh commit.sh a
+sh echo 'echo b >> deps.txt; echo ok > hello.txt; echo 완료' > p/a/act.sh
+sh sh task.sh a T-1 "보호 경로인 잠금 파일" high && printf '\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n' >> p/a/tasks/T-1.md
+factory 0 -c p/a/factory.yaml poll
+sees T-1: escalated
+sees 다시 돌린 준비 명령이 보호 경로를 바꿔서 멈췄습니다
+sql SELECT cause = 'protected_path' FROM runs ORDER BY id DESC LIMIT 1
+sh sed 's|^if .*|if grep -q b deps.txt; then mkdir -p ci \&\& echo x > ci/deploy.sh; fi|' p/a/source/prepare.sh > prepare.next && mv prepare.next p/a/source/prepare.sh && sh commit.sh a
+sh sh task.sh a T-2 "보호 경로의 새 파일" high && printf '\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n' >> p/a/tasks/T-2.md
+factory 0 -c p/a/factory.yaml poll
+sees T-2: escalated
+sees ci/deploy.sh
+sql SELECT cause = 'protected_path' FROM runs ORDER BY id DESC LIMIT 1
+sh sed 's|^if .*|if grep -q b deps.txt; then echo x > extra.sh; fi|' p/a/source/prepare.sh > prepare.next && mv prepare.next p/a/source/prepare.sh && sh commit.sh a
+sh sh task.sh a T-3 "범위 밖의 새 파일" high && printf '\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n' >> p/a/tasks/T-3.md
+factory 0 -c p/a/factory.yaml poll
+sees T-3: escalated
+sees 다시 돌린 준비 명령이 일감이 정한 범위 밖을 바꿔서 멈췄습니다: extra.sh
+sql SELECT cause = 'out_of_scope' FROM runs ORDER BY id DESC LIMIT 1
+sh echo 'max_changed_files: 2' >> p/a/source/.factory.yaml && sh commit.sh a
+sh sh task.sh a T-4 "파일 수 상한" high
+factory 0 -c p/a/factory.yaml poll
+sees T-4: escalated
+sees 바꾼 것까지 파일이 3개가 되어 상한 2개
+sql SELECT cause = 'too_large' FROM runs ORDER BY id DESC LIMIT 1
+sh test ! -e p/a/pushes.log
+# 보호 경로가 아닌 잠금 파일
+sh sed 's|deps.lock, ci/|ci/|' p/a/source/.factory.yaml > config.next && mv config.next p/a/source/.factory.yaml
+sh sed 's|^if .*|if grep -q b deps.txt; then sed s/^/locked-/ deps.txt > deps.lock; fi|' p/a/source/prepare.sh > prepare.next && mv prepare.next p/a/source/prepare.sh && sh commit.sh a
+sh sh task.sh a T-5 "잠금 파일" high && printf '\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n' >> p/a/tasks/T-5.md
+factory 0 -c p/a/factory.yaml poll
+sees T-5: published
+sh test "$(git -C p/a/remote.git show factory/T-5:deps.lock | tr '\n' ' ')" = "locked-a locked-b "
+# 검사한 뒤에 검증 명령이 clone의 인덱스에 더한 파일은 올리지 않는다
+sh printf 'verify:\n  - echo x > ../repo/late.sh && git -C ../repo add late.sh\n' > p/a/source/.factory.yaml && sh commit.sh a
+sh echo 'echo ok > hello.txt; echo 완료' > p/a/act.sh
+sh sh task.sh a T-6 "검사 뒤에 더한 파일" high
+factory 0 -c p/a/factory.yaml poll
+sees 올리기 직전의 스테이징 목록이 검사한 목록과 다릅니다
+sh test ! -e p/a/pushes.log

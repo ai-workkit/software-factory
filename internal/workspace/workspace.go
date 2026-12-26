@@ -928,7 +928,7 @@ func (w *Workspace) RefreshSetup(ctx context.Context, files []string) (r Refresh
 // declared는 files 중 의존성 선언 파일과, 그 내용을 대표하는 값을 돌려준다. 선언 파일이 base와 같으면 값은 비어 있다.
 func (w *Workspace) declared(ctx context.Context, files []string) (names []string, key string, err error) {
 	for _, f := range files {
-		if w.declares(f) {
+		if w.Declares(f) {
 			names = append(names, f)
 		}
 	}
@@ -962,7 +962,8 @@ func (w *Workspace) declared(ctx context.Context, files []string) (names []strin
 	return names, strings.Join(names, "\n") + "\n" + staged, nil // 지워진 파일은 staged에 없으므로 이름도 넣는다
 }
 
-func (w *Workspace) declares(file string) bool {
+// Declares는 file이 의존성 선언 파일(refresh_setup_on)인지다.
+func (w *Workspace) Declares(file string) bool {
 	return slices.ContainsFunc(w.refreshOn, func(rule string) bool { return protects(rule, file) })
 }
 
@@ -1055,7 +1056,7 @@ func readPlain(root, name string) (content []byte, perm fs.FileMode, err error) 
 func (w *Workspace) declaredNames(declared []string) []string {
 	names := slices.Clone(declared)
 	for name := range w.tracked {
-		if w.declares(name) && !slices.Contains(names, name) {
+		if w.Declares(name) && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
@@ -1274,6 +1275,19 @@ func (w *Workspace) verifyWith(ctx context.Context, fill func(prefix string) err
 		return false, "", "", err
 	}
 	return w.runAll(ctx, w.verifyDir, runner.PhaseVerify, w.Verify)
+}
+
+// CheckStaged는 스테이징된 파일 목록이 checked(Collect가 돌려준 목록 가운데 검사를 마친 것)와 같은지 본다.
+func (w *Workspace) CheckStaged(ctx context.Context, checked []string) error {
+	staged, err := w.stagedNames(ctx, "--no-renames")
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(staged, checked) {
+		return fmt.Errorf("올리기 직전의 스테이징 목록이 검사한 목록과 다릅니다. 검사한 목록: %s, 스테이징 목록: %s",
+			strings.Join(checked, ", "), strings.Join(staged, ", "))
+	}
+	return nil
 }
 
 // CommitAndPush는 스테이징된 변경을 커밋해 원격에 작업 브랜치로 올리고 그 커밋의 SHA를 돌려준다.

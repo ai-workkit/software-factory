@@ -305,7 +305,7 @@ type work struct {
 	headline string
 	detail   string
 	ws       *workspace.Workspace // 올릴 때와, 오류로 끝났으면 준비를 마친 작업 폴더
-	// refreshed는 준비 명령이 다시 써서 올릴 내용에 들어간 파일이다. 오류로 끝난 실행의 범위 검사에서 뺀다
+	// refreshed는 준비 명령이 다시 써서 올릴 내용에 들어간 선언 파일이다. 오류로 끝난 실행의 범위 검사에서 뺀다
 	refreshed []string
 	shadow    ShadowInput // 올릴 변경에서 기계로 센 값
 	body      string      // 검토 요청 본문
@@ -319,7 +319,7 @@ func halted(attempts int, outcome, cause, headline, detail string) work {
 func (d Deps) implement(ctx context.Context, task core.Task, run int64, human string) (w work, err error) {
 	var reviews []string              // 리뷰가 고칠 점을 낸 시도마다 하나. 어느 결과로 끝나든 실행 기록에 남긴다
 	var prepared *workspace.Workspace // 준비 명령까지 마친 작업 폴더
-	var refreshed []string            // 준비 명령이 다시 써서 올릴 내용에 들어간 파일. 범위 검사에서 뺀다
+	var refreshed []string            // 준비 명령이 다시 써서 올릴 내용에 들어간 선언 파일. 범위 검사에서 뺀다
 	mismatch := ""                    // 구현 에이전트의 마지막 답에 있던 문서 불일치 줄
 	defer func() {
 		w.notes = reviews
@@ -461,28 +461,10 @@ func (d Deps) implement(ctx context.Context, task core.Task, run int64, human st
 		if !changed {
 			return halted(attempt, core.OutcomeNoChange, core.CauseNoChange, "변경 없음", "에이전트가 파일을 바꾸지 않았습니다. 일감 설명을 보완해 주세요."), nil
 		}
-		if hit := ws.ProtectedChanges(files); len(hit) > 0 {
-			detail := "에이전트가 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: " + strings.Join(hit, ", ")
-			return halted(attempt, core.OutcomeEscalated, core.CauseProtected, headEscalate, detail), nil
-		}
-		if len(allowed) > 0 {
-			outside := slices.DeleteFunc(workspace.OutsidePaths(allowed, files), func(f string) bool { return slices.Contains(refreshed, f) })
-			if len(outside) > 0 {
-				detail := "에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: " + strings.Join(outside, ", ")
-				return halted(attempt, core.OutcomeEscalated, core.CauseOutOfScope, headEscalate, detail), nil
-			}
-		}
-		if ws.MaxFiles > 0 {
-			counted, err := ws.Counted(ctx)
-			if err != nil {
-				return work{attempts: attempt}, err
-			}
-			// 준비 명령이 다시 쓴 잠금 파일은 에이전트가 바꾼 것이 아니라서 세지 않는다.
-			n := len(slices.DeleteFunc(counted, func(f string) bool { return slices.Contains(refreshed, f) }))
-			if n > ws.MaxFiles {
-				detail := fmt.Sprintf("에이전트가 파일 %d개를 바꿔 상한 %d개(max_changed_files)를 넘었습니다. 일감을 더 작게 나눠 주세요.", n, ws.MaxFiles)
-				return halted(attempt, core.OutcomeEscalated, core.CauseTooLarge, headEscalate, detail), nil
-			}
+		if halt, stopped, err := d.pathCheck(ctx, attempt, ws, files, allowed, refreshed, false); err != nil {
+			return work{attempts: attempt}, err
+		} else if stopped {
+			return halt, nil
 		}
 		if halt, leaked, err := d.secretLeak(ctx, attempt, ws); err != nil {
 			return work{attempts: attempt}, err
@@ -527,12 +509,18 @@ func (d Deps) implement(ctx context.Context, task core.Task, run int64, human st
 				feedback = feedbackSetup(r.Failed, out)
 				continue
 			}
+			// 범위와 파일 수의 예외는 선언 파일뿐이다. 설치 스크립트가 만든 다른 파일은 그대로 검사한다
 			for _, f := range r.Files {
-				if !slices.Contains(files, f) && !slices.Contains(refreshed, f) {
+				if ws.Declares(f) && !slices.Contains(files, f) && !slices.Contains(refreshed, f) {
 					refreshed = append(refreshed, f)
 				}
 			}
-			diff, files = r.Diff, r.Files // 준비 명령이 다시 쓴 잠금 파일이 들어갔을 수 있다
+			diff, files = r.Diff, r.Files // 준비 명령이 다시 쓴 잠금 파일과 만든 파일이 들어갔을 수 있다
+			if halt, stopped, err := d.pathCheck(ctx, attempt, ws, files, allowed, refreshed, true); err != nil {
+				return work{attempts: attempt}, err
+			} else if stopped {
+				return halt, nil
+			}
 			if halt, leaked, err := d.secretLeak(ctx, attempt, ws); err != nil {
 				return work{attempts: attempt}, err
 			} else if leaked {
@@ -695,6 +683,44 @@ func (d Deps) implement(ctx context.Context, task core.Task, run int64, human st
 	return halted(d.MaxAttempts, core.OutcomeEscalated, exhausted, headEscalate, detail), nil
 }
 
+// pathCheck는 올릴 파일의 보호 경로, 범위, 파일 수를 보고 사람에게 넘길 결과를 돌려준다.
+// afterSetup이면 준비 명령을 다시 돌린 뒤다. 그 앞에서 한 번 통과했으므로 걸린 것은 준비 명령이 바꾼 것이라 사유에 그렇게 적는다.
+// refreshed는 준비 명령이 다시 써서 들어간 선언 파일이다. 범위와 파일 수에서만 빼고 보호 경로에는 예외가 없다.
+func (d Deps) pathCheck(ctx context.Context, attempt int, ws *workspace.Workspace, files, allowed, refreshed []string, afterSetup bool) (work, bool, error) {
+	who := "에이전트가"
+	if afterSetup {
+		who = "의존성 선언을 바꾼 뒤 다시 돌린 준비 명령이"
+	}
+	stop := func(cause, detail string) (work, bool, error) {
+		return halted(attempt, core.OutcomeEscalated, cause, headEscalate, detail), true, nil
+	}
+	if hit := ws.ProtectedChanges(files); len(hit) > 0 {
+		return stop(core.CauseProtected, who+" 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: "+strings.Join(hit, ", "))
+	}
+	if len(allowed) > 0 {
+		outside := slices.DeleteFunc(workspace.OutsidePaths(allowed, files), func(f string) bool { return slices.Contains(refreshed, f) })
+		if len(outside) > 0 {
+			return stop(core.CauseOutOfScope, who+" 일감이 정한 범위 밖을 바꿔서 멈췄습니다: "+strings.Join(outside, ", "))
+		}
+	}
+	if ws.MaxFiles > 0 {
+		counted, err := ws.Counted(ctx)
+		if err != nil {
+			return work{}, false, err
+		}
+		// 준비 명령이 다시 쓴 잠금 파일은 에이전트가 바꾼 것이 아니라서 세지 않는다.
+		n := len(slices.DeleteFunc(counted, func(f string) bool { return slices.Contains(refreshed, f) }))
+		if n > ws.MaxFiles {
+			changed := fmt.Sprintf("에이전트가 파일 %d개를 바꿔", n)
+			if afterSetup {
+				changed = fmt.Sprintf("%s 바꾼 것까지 파일이 %d개가 되어", who, n)
+			}
+			return stop(core.CauseTooLarge, fmt.Sprintf("%s 상한 %d개(max_changed_files)를 넘었습니다. 일감을 더 작게 나눠 주세요.", changed, ws.MaxFiles))
+		}
+	}
+	return work{}, false, nil
+}
+
 // mismatchNote는 에이전트가 보고한 문서 불일치 줄을 검토 요청 본문에 붙일 때 앞에 둔다.
 const mismatchNote = "에이전트가 마지막 답에 적은 문서 불일치입니다. 맞는지 확인해 주세요."
 
@@ -820,7 +846,12 @@ func (d Deps) publish(ctx context.Context, task core.Task, run int64, w work, re
 	if rework {
 		subject += " (수정 요청 반영)"
 	}
-	sha, err := w.ws.CommitAndPush(ctx, fmt.Sprintf("%s\n\nTask: %s", subject, task.ID))
+	// 검사한 목록과 스테이징된 목록이 다르면 올리지 않는다. host 방식에서는 검증 명령이 인덱스에 닿을 수 있다
+	var sha string
+	err := w.ws.CheckStaged(ctx, w.shadow.Files)
+	if err == nil {
+		sha, err = w.ws.CommitAndPush(ctx, fmt.Sprintf("%s\n\nTask: %s", subject, task.ID))
+	}
 	if err != nil {
 		d.step(run, w.attempts, journal.StepPush, started, false, err.Error())
 		if ctx.Err() != nil {

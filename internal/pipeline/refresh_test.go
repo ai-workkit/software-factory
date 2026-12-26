@@ -146,3 +146,82 @@ func TestRun_SecretInRewrittenLockFileStops(t *testing.T) {
 		t.Fatalf("결과 = %+v, 오류 = %v, 검토 요청 %d개", res, err, len(f.opened))
 	}
 }
+
+// 준비 명령을 다시 돌린 뒤의 파일 목록도 보호 경로, 범위, 파일 수를 본다. 선언이 바뀐 뒤에만 도는 줄이 파일을 만든다.
+func TestRun_FilesChangedByRefreshedSetupAreChecked(t *testing.T) {
+	t.Parallel()
+	const scope = "`deps.txt`, `hello.txt`, `x/`"
+	const lock = "sed s/^/locked-/ deps.txt > deps.lock\n"
+	const who = "의존성 선언을 바꾼 뒤 다시 돌린 준비 명령이"
+	protected := "protected_paths: [deps.lock, ci/]\n"
+	cases := []struct {
+		name, config, scope, onChange string
+		cause, detail                 string // 빈 값이면 올라가야 한다
+	}{
+		{"보호 경로인 잠금 파일", protected, scope, lock,
+			core.CauseProtected, who + " 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: deps.lock"},
+		{"보호 경로의 새 파일", protected, scope, "mkdir -p ci && echo x > ci/deploy.sh\n",
+			core.CauseProtected, who + " 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: ci/deploy.sh"},
+		{"범위 밖의 새 파일", protected, scope, "echo x > extra.sh\n",
+			core.CauseOutOfScope, who + " 일감이 정한 범위 밖을 바꿔서 멈췄습니다: extra.sh"},
+		{"파일 수 상한", "max_changed_files: 2\n", "", lock + "echo x > extra.sh\n",
+			core.CauseTooLarge, who + " 바꾼 것까지 파일이 3개가 되어 상한 2개(max_changed_files)를 넘었습니다."},
+		// 보호 경로가 아닌 잠금 파일은 범위 밖이어도 올라가고 파일 수에도 세지 않는다
+		{"잠금 파일", "protected_paths: [ci/]\nmax_changed_files: 2\n", scope, lock, "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			task := ready("T-1")
+			if c.scope != "" {
+				task = scoped("T-1", c.scope)
+			}
+			d, f := setup(t, task)
+			script := "mkdir -p deps && cp deps.txt deps/installed\nif grep -q b deps.txt; then\n" + c.onChange + "fi\n"
+			for name, body := range map[string]string{"prepare.sh": script, "deps.txt": "a\n", "deps.lock": "locked-a\n"} {
+				if err := os.WriteFile(filepath.Join(f.origin, name), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			commitConfig(t, f.origin, "setup:\n  - sh prepare.sh\nrefresh_setup_on:\n  - deps.txt\n  - deps.lock\n"+c.config+
+				"verify:\n  - grep -q b deps/installed\n  - grep -q ok hello.txt\n", "deps/\n")
+			d.Agent = depsAgent(f, [2]string{"a\nb\n", "ok\n"})
+
+			res, err := Run(context.Background(), d, "T-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.cause == "" {
+				if res.Outcome != core.OutcomePublished {
+					t.Fatalf("결과 = %+v", res)
+				}
+				if got := git(t, f.origin, "show", "factory/T-1:deps.lock"); got != "locked-a\nlocked-b" {
+					t.Errorf("올라간 잠금 파일 = %q", got)
+				}
+				return
+			}
+			if res.Outcome != core.OutcomeEscalated || !strings.Contains(res.Detail, c.detail) {
+				t.Fatalf("결과 = %+v\n사유에 있어야 하는 글: %q", res, c.detail)
+			}
+			if got := causes(t, d); len(got) != 1 || got[0].Cause != c.cause {
+				t.Errorf("원인 = %+v, %s여야 함", got, c.cause)
+			}
+			noPush(t, f)
+		})
+	}
+}
+
+// 검사한 뒤에 스테이징 목록이 달라졌으면 올리지 않는다. host 방식의 검증 명령은 clone의 인덱스에 닿는다.
+func TestRun_DoesNotPushFilesStagedAfterCheck(t *testing.T) {
+	t.Parallel()
+	d, f := setup(t, ready("T-1"))
+	commitConfig(t, f.origin, "verify:\n  - echo x > ../repo/extra.sh && git -C ../repo add extra.sh\n", "")
+	d.Agent = writer(f, "ok\n")
+
+	res, err := Run(context.Background(), d, "T-1")
+	want := "올리기 직전의 스테이징 목록이 검사한 목록과 다릅니다. 검사한 목록: hello.txt, 스테이징 목록: extra.sh, hello.txt"
+	if err == nil || err.Error() != want || res.Outcome != core.OutcomeFailed {
+		t.Fatalf("결과 = %+v, 오류 = %v", res, err)
+	}
+	noPush(t, f)
+}

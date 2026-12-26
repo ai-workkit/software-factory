@@ -603,6 +603,26 @@ impl<'a> Workspace<'a> {
         Ok(self.setup_key.as_ref() != Some(&key))
     }
 
+    /// `file`이 의존성 선언 파일(`refresh_setup_on`)인지다.
+    pub fn declares(&self, file: &str) -> bool {
+        let files = [file.to_string()];
+        !inside(&Rules::new(&self.config.refresh_setup_on), &files).is_empty()
+    }
+
+    /// 스테이징된 파일 목록이 `checked`(`Collected::files` 가운데 검사를 마친 것)와 같은지 본다.
+    pub fn check_staged(&self, cx: &Cancel, checked: &[String]) -> Result<()> {
+        let options = ["--name-only", "-z", "--no-renames"];
+        let staged = names(&self.staged(cx, &options)?);
+        if staged == checked {
+            return Ok(());
+        }
+        Err(WorkspaceError::Failed(format!(
+            "올리기 직전의 스테이징 목록이 검사한 목록과 다릅니다. 검사한 목록: {}, 스테이징 목록: {}",
+            checked.join(", "),
+            staged.join(", ")
+        )))
+    }
+
     /// `files` 가운데 의존성 선언 파일과, 그 내용을 대표하는 값이다. 선언 파일이 base와 같으면 값은 비어 있다.
     fn declared(&self, cx: &Cancel, files: &[String]) -> Result<(Vec<String>, String)> {
         let declared = inside(&Rules::new(&self.config.refresh_setup_on), files);
