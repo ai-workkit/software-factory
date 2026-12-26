@@ -52,7 +52,11 @@ func (d Deps) checkTimedOut(ctx context.Context, task core.Task, w work) (ok boo
 		return false, "보호 경로를 바꿈: " + strings.Join(hit, ", ")
 	}
 	if allowed := AllowedPaths(task.Body); len(allowed) > 0 {
-		outside := slices.DeleteFunc(workspace.OutsidePaths(allowed, files), func(f string) bool { return slices.Contains(w.refreshed, f) })
+		refreshed, err := w.written.unchanged(ctx, ws, files)
+		if err != nil {
+			return false, "변경을 모으지 못함: " + err.Error()
+		}
+		outside := slices.DeleteFunc(workspace.OutsidePaths(allowed, files), func(f string) bool { return slices.Contains(refreshed, f) })
 		if len(outside) > 0 {
 			return false, "일감이 정한 범위 밖을 바꿈: " + strings.Join(outside, ", ")
 		}

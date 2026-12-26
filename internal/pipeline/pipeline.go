@@ -305,11 +305,11 @@ type work struct {
 	headline string
 	detail   string
 	ws       *workspace.Workspace // 올릴 때와, 오류로 끝났으면 준비를 마친 작업 폴더
-	// refreshed는 준비 명령이 다시 써서 올릴 내용에 들어간 선언 파일이다. 오류로 끝난 실행의 범위 검사에서 뺀다
-	refreshed []string
-	shadow    ShadowInput // 올릴 변경에서 기계로 센 값
-	body      string      // 검토 요청 본문
-	notes     []string    // 실행 기록에 남길 메모 (runNote)
+	// written은 준비 명령이 쓴 선언 파일이다. 오류로 끝난 실행의 범위 검사가 읽는다
+	written setupWrites
+	shadow  ShadowInput // 올릴 변경에서 기계로 센 값
+	body    string      // 검토 요청 본문
+	notes   []string    // 실행 기록에 남길 메모 (runNote)
 }
 
 func halted(attempts int, outcome, cause, headline, detail string) work {
@@ -319,7 +319,7 @@ func halted(attempts int, outcome, cause, headline, detail string) work {
 func (d Deps) implement(ctx context.Context, task core.Task, run int64, human string) (w work, err error) {
 	var reviews []string              // 리뷰가 고칠 점을 낸 시도마다 하나. 어느 결과로 끝나든 실행 기록에 남긴다
 	var prepared *workspace.Workspace // 준비 명령까지 마친 작업 폴더
-	var refreshed []string            // 준비 명령이 다시 써서 올릴 내용에 들어간 선언 파일. 범위 검사에서 뺀다
+	written := setupWrites{}          // 준비 명령이 쓴 선언 파일. 그 내용 그대로면 범위와 파일 수에서 뺀다
 	mismatch := ""                    // 구현 에이전트의 마지막 답에 있던 문서 불일치 줄
 	defer func() {
 		w.notes = reviews
@@ -327,7 +327,7 @@ func (d Deps) implement(ctx context.Context, task core.Task, run int64, human st
 			w.notes = append(w.notes, d.runNote(noteMismatch, mismatch))
 		}
 		if err != nil {
-			w.ws, w.refreshed = prepared, refreshed // 시간 초과 뒤 검증이 읽는다
+			w.ws, w.written = prepared, written // 시간 초과 뒤 검증이 읽는다
 		}
 	}()
 	ws, err := workspace.Prepare(ctx, d.Runner, d.RepoURL, d.Base, d.WorkRoot, task.ID, human != "")
@@ -461,6 +461,10 @@ func (d Deps) implement(ctx context.Context, task core.Task, run int64, human st
 		if !changed {
 			return halted(attempt, core.OutcomeNoChange, core.CauseNoChange, "변경 없음", "에이전트가 파일을 바꾸지 않았습니다. 일감 설명을 보완해 주세요."), nil
 		}
+		refreshed, err := written.unchanged(ctx, ws, files)
+		if err != nil {
+			return work{attempts: attempt}, err
+		}
 		if halt, stopped, err := d.pathCheck(ctx, attempt, ws, files, allowed, refreshed, false); err != nil {
 			return work{attempts: attempt}, err
 		} else if stopped {
@@ -497,6 +501,10 @@ func (d Deps) implement(ctx context.Context, task core.Task, run int64, human st
 		}
 
 		// 의존성 선언을 바꿨으면 검증 전에 그 선언으로 의존성을 다시 받는다. 검증은 네트워크가 닫혀 있다.
+		before, err := ws.Entries(ctx, files)
+		if err != nil {
+			return work{attempts: attempt}, err
+		}
 		started = d.Now()
 		if r, err := ws.RefreshSetup(ctx, files); err != nil {
 			return work{attempts: attempt}, err
@@ -510,10 +518,13 @@ func (d Deps) implement(ctx context.Context, task core.Task, run int64, human st
 				continue
 			}
 			// 범위와 파일 수의 예외는 선언 파일뿐이다. 설치 스크립트가 만든 다른 파일은 그대로 검사한다
-			for _, f := range r.Files {
-				if ws.Declares(f) && !slices.Contains(files, f) && !slices.Contains(refreshed, f) {
-					refreshed = append(refreshed, f)
-				}
+			after, err := ws.Entries(ctx, r.Files)
+			if err != nil {
+				return work{attempts: attempt}, err
+			}
+			written.record(ws, before, after)
+			if refreshed, err = written.unchanged(ctx, ws, r.Files); err != nil {
+				return work{attempts: attempt}, err
 			}
 			diff, files = r.Diff, r.Files // 준비 명령이 다시 쓴 잠금 파일과 만든 파일이 들어갔을 수 있다
 			if halt, stopped, err := d.pathCheck(ctx, attempt, ws, files, allowed, refreshed, true); err != nil {
@@ -685,7 +696,7 @@ func (d Deps) implement(ctx context.Context, task core.Task, run int64, human st
 
 // pathCheck는 올릴 파일의 보호 경로, 범위, 파일 수를 보고 사람에게 넘길 결과를 돌려준다.
 // afterSetup이면 준비 명령을 다시 돌린 뒤다. 그 앞에서 한 번 통과했으므로 걸린 것은 준비 명령이 바꾼 것이라 사유에 그렇게 적는다.
-// refreshed는 준비 명령이 다시 써서 들어간 선언 파일이다. 범위와 파일 수에서만 빼고 보호 경로에는 예외가 없다.
+// refreshed는 준비 명령이 쓴 내용 그대로인 선언 파일이다. 범위와 파일 수에서만 빼고 보호 경로에는 예외가 없다.
 func (d Deps) pathCheck(ctx context.Context, attempt int, ws *workspace.Workspace, files, allowed, refreshed []string, afterSetup bool) (work, bool, error) {
 	who := "에이전트가"
 	if afterSetup {
@@ -708,7 +719,7 @@ func (d Deps) pathCheck(ctx context.Context, attempt int, ws *workspace.Workspac
 		if err != nil {
 			return work{}, false, err
 		}
-		// 준비 명령이 다시 쓴 잠금 파일은 에이전트가 바꾼 것이 아니라서 세지 않는다.
+		// 준비 명령이 쓴 그대로인 잠금 파일은 에이전트가 바꾼 것이 아니라서 세지 않는다.
 		n := len(slices.DeleteFunc(counted, func(f string) bool { return slices.Contains(refreshed, f) }))
 		if n > ws.MaxFiles {
 			changed := fmt.Sprintf("에이전트가 파일 %d개를 바꿔", n)
@@ -719,6 +730,35 @@ func (d Deps) pathCheck(ctx context.Context, attempt int, ws *workspace.Workspac
 		}
 	}
 	return work{}, false, nil
+}
+
+// setupWrites는 준비 명령이 쓴 선언 파일마다 그때 스테이징된 모드와 blob이다.
+type setupWrites map[string]string
+
+// record는 준비 명령을 다시 돌리기 앞뒤의 스테이징 내용(before, after)에서 준비 명령이 쓴 선언 파일을 적는다.
+// 에이전트가 바꿔 올릴 내용에 이미 있던 파일은 준비 명령이 다시 써도 적지 않는다. 앞서 준비 명령이 쓴 그대로였던 것만 새 내용으로 바꾼다.
+func (s setupWrites) record(ws *workspace.Workspace, before, after map[string]string) {
+	for f, entry := range after {
+		old, had := before[f]
+		if ws.Declares(f) && (!had || old != entry && s.is(f, old)) {
+			s[f] = entry
+		}
+	}
+}
+
+func (s setupWrites) is(file, entry string) bool {
+	recorded, ok := s[file]
+	return ok && recorded == entry
+}
+
+// unchanged는 files 가운데 지금 스테이징된 모드와 blob이 준비 명령이 쓴 그대로인 파일이다.
+func (s setupWrites) unchanged(ctx context.Context, ws *workspace.Workspace, files []string) ([]string, error) {
+	recorded := slices.DeleteFunc(slices.Clone(files), func(f string) bool { _, ok := s[f]; return !ok })
+	entries, err := ws.Entries(ctx, recorded)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(recorded, func(f string) bool { return !s.is(f, entries[f]) }), nil
 }
 
 // mismatchNote는 에이전트가 보고한 문서 불일치 줄을 검토 요청 본문에 붙일 때 앞에 둔다.
@@ -846,12 +886,7 @@ func (d Deps) publish(ctx context.Context, task core.Task, run int64, w work, re
 	if rework {
 		subject += " (수정 요청 반영)"
 	}
-	// 검사한 목록과 스테이징된 목록이 다르면 올리지 않는다. host 방식에서는 검증 명령이 인덱스에 닿을 수 있다
-	var sha string
-	err := w.ws.CheckStaged(ctx, w.shadow.Files)
-	if err == nil {
-		sha, err = w.ws.CommitAndPush(ctx, fmt.Sprintf("%s\n\nTask: %s", subject, task.ID))
-	}
+	sha, err := w.ws.CommitAndPush(ctx, fmt.Sprintf("%s\n\nTask: %s", subject, task.ID))
 	if err != nil {
 		d.step(run, w.attempts, journal.StepPush, started, false, err.Error())
 		if ctx.Err() != nil {

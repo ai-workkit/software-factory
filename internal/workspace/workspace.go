@@ -121,6 +121,8 @@ type Workspace struct {
 	// 작업 브랜치와 origin/<Base>의 갈림점(merge-base). 이 일감의 변경은 여기서부터 센다.
 	// 새 일감은 origin/<Base>와 같다. 재작업이나 이어 가기는 브랜치를 만든 때의 base라서, 그 뒤 base에 들어온 남의 변경이 섞이지 않는다
 	forkPoint string
+	head      string // 작업 폴더를 만들 때의 HEAD. 올리는 커밋의 부모다
+	checked   string // 마지막 Collect가 스테이징한 내용의 트리. 올리는 커밋의 트리다
 	// Required는 대상 레포가 정한 일감 설명의 필수 절 제목이다(required_sections)
 	Required []string
 }
@@ -201,6 +203,9 @@ func prepare(ctx context.Context, r runner.Runner, repoURL, base, top, branch st
 		return nil, err
 	}
 	w.BaseSHA = sha
+	if w.head, err = gitx.Run(ctx, w.Clean, "rev-parse", "HEAD"); err != nil {
+		return nil, err
+	}
 	fork, err := gitx.Run(ctx, w.Clean, "merge-base", "HEAD", "origin/"+base)
 	if err != nil {
 		return nil, fmt.Errorf("작업 브랜치 %s와 %s의 갈림점을 찾지 못했습니다: %w", w.Branch, base, err)
@@ -503,12 +508,16 @@ func (w *Workspace) Collect(ctx context.Context) (diff string, files []string, c
 	if err := copyTree(w.Tree, w.Clean, copyOptions{skipGit: true}); err != nil {
 		return "", nil, false, err
 	}
-	if _, err := gitx.Run(ctx, w.Clean, "add", "-A"); err != nil {
+	if _, err := w.git(ctx, "add", "-A"); err != nil {
+		return "", nil, false, err
+	}
+	// 아래 검사가 읽는 내용을 트리로 남긴다. 검사 뒤에 도는 명령이 인덱스를 바꿔도 이것과 다르면 올리지 않는다
+	if w.checked, err = w.git(ctx, "write-tree"); err != nil {
 		return "", nil, false, err
 	}
 	// 하위 저장소로 스테이징된 것이 있으면 멈춘다. 그 안의 파일은 diff에 보이지 않고,
 	// 다음 git 명령이 그 저장소의 설정(fsmonitor 등)을 이 컴퓨터에서 실행할 수 있다.
-	raw, err := gitx.Run(ctx, w.Clean, "diff", "--cached", "--raw", "--no-renames", w.forkPoint)
+	raw, err := w.git(ctx, "diff", "--cached", "--raw", "--no-renames", w.forkPoint)
 	if err != nil {
 		return "", nil, false, err
 	}
@@ -522,7 +531,7 @@ func (w *Workspace) Collect(ctx context.Context) (diff string, files []string, c
 	}
 	// -z 없이는 git이 ASCII가 아닌 경로를 따옴표와 8진수로 바꿔 적어서 보호 경로와 비교할 수 없다.
 	// --no-renames 없이는 이름을 바꾼 파일의 원래 경로가 빠져서, 보호 파일을 밖으로 옮긴 것을 못 본다.
-	names, err := gitx.Run(ctx, w.Clean, "diff", "--cached", "--name-only", "--no-renames", "-z", w.forkPoint)
+	names, err := w.git(ctx, "diff", "--cached", "--name-only", "--no-renames", "-z", w.forkPoint)
 	if err != nil {
 		return "", nil, false, err
 	}
@@ -531,7 +540,7 @@ func (w *Workspace) Collect(ctx context.Context) (diff string, files []string, c
 			files = append(files, name)
 		}
 	}
-	staged, err := gitx.Run(ctx, w.Clean, "diff", "--cached", "--name-only", "HEAD")
+	staged, err := w.git(ctx, "diff", "--cached", "--name-only", w.head)
 	if err != nil {
 		return "", nil, false, err
 	}
@@ -546,10 +555,10 @@ func (w *Workspace) ChangedSince(ctx context.Context, sha string) (files []strin
 	if !commitID.MatchString(sha) {
 		return nil, false, nil
 	}
-	if _, err := gitx.Run(ctx, w.Clean, "rev-parse", "--verify", "--quiet", sha+"^{commit}"); err != nil {
+	if _, err := w.git(ctx, "rev-parse", "--verify", "--quiet", sha+"^{commit}"); err != nil {
 		return nil, false, ctx.Err()
 	}
-	out, err := gitx.Run(ctx, w.Clean, "diff", "--name-only", "--no-renames", "-z", sha, "origin/"+w.Base)
+	out, err := w.git(ctx, "diff", "--name-only", "--no-renames", "-z", sha, "origin/"+w.Base)
 	if err != nil {
 		return nil, false, err
 	}
@@ -693,7 +702,7 @@ func (w *Workspace) StagedText(ctx context.Context) (string, error) {
 func (w *Workspace) stagedDiff(ctx context.Context, opts ...string) (string, error) {
 	args := append([]string{"diff", "--cached", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/",
 		"--no-color", "--no-ext-diff", "--no-textconv"}, opts...)
-	return gitx.Run(ctx, w.Clean, append(args, w.forkPoint)...)
+	return w.git(ctx, append(args, w.forkPoint)...)
 }
 
 // Kept는 Collect가 스테이징한 변경에서 지우지 않은(더하거나 고친) 파일이다. 이름을 바꾼 파일은 새 이름만 들어간다.
@@ -711,7 +720,7 @@ func (w *Workspace) Counted(ctx context.Context) ([]string, error) {
 // stagedNames는 갈림점 대비 스테이징된 변경의 파일 이름이다. -z 없이는 ASCII가 아닌 경로가 따옴표로 바뀐다.
 func (w *Workspace) stagedNames(ctx context.Context, opts ...string) ([]string, error) {
 	args := append(append([]string{"diff", "--cached", "--name-only", "-z"}, opts...), w.forkPoint)
-	out, err := gitx.Run(ctx, w.Clean, args...)
+	out, err := w.git(ctx, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -936,7 +945,7 @@ func (w *Workspace) declared(ctx context.Context, files []string) (names []strin
 		return nil, "", nil
 	}
 	// 이름은 에이전트가 정한다. --literal-pathspecs 없이는 `:!`, `:(…)`로 시작하는 이름을 git이 경로 표기로 읽는다
-	staged, err := gitx.Run(ctx, w.Clean, append([]string{"--literal-pathspecs", "ls-files", "--stage", "-z", "--"}, names...)...)
+	staged, err := w.git(ctx, append([]string{"--literal-pathspecs", "ls-files", "--stage", "-z", "--"}, names...)...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1120,10 +1129,10 @@ func (w *Workspace) setupWith(ctx context.Context, overlay []string) (ok bool, f
 func (w *Workspace) exportBase(ctx context.Context, dir string) (err error) {
 	index := w.Clean + ".index"
 	defer func() { err = errors.Join(err, os.RemoveAll(index)) }()
-	if _, err := gitx.RunIndex(ctx, w.Clean, index, "read-tree", "origin/"+w.Base); err != nil {
+	if _, err := gitx.RunIndex(ctx, w.Clean, index, append(noHooks(), "read-tree", "origin/"+w.Base)...); err != nil {
 		return err
 	}
-	if _, err := gitx.RunIndex(ctx, w.Clean, index, "checkout-index", "--all", "--prefix="+dir+string(filepath.Separator)); err != nil {
+	if _, err := gitx.RunIndex(ctx, w.Clean, index, append(noHooks(), "checkout-index", "--all", "--prefix="+dir+string(filepath.Separator))...); err != nil {
 		return err
 	}
 	return os.MkdirAll(dir, 0o755) // base에 파일이 하나도 없을 때
@@ -1218,7 +1227,7 @@ func copyIfExists(src, dst string) error {
 func (w *Workspace) RunVerify(ctx context.Context) (ok bool, failed, output string, err error) {
 	// Clean의 작업 폴더에는 .gitignore에 걸려 올라가지 않는 파일도 있다. 스테이징된 것만 꺼낸다.
 	return w.verifyWith(ctx, func(prefix string) error {
-		_, err := gitx.Run(ctx, w.Clean, "checkout-index", "--all", prefix)
+		_, err := w.git(ctx, "checkout-index", "--all", prefix)
 		return err
 	})
 }
@@ -1251,7 +1260,7 @@ func (w *Workspace) overlayStaged(ctx context.Context, dir string, files []strin
 		return nil
 	}
 	args := append([]string{"--literal-pathspecs", "checkout-index", "--force", "--prefix=" + dir + string(filepath.Separator), "--"}, present...)
-	_, err := gitx.Run(ctx, w.Clean, args...)
+	_, err := w.git(ctx, args...)
 	return err
 }
 
@@ -1277,30 +1286,80 @@ func (w *Workspace) verifyWith(ctx context.Context, fill func(prefix string) err
 	return w.runAll(ctx, w.verifyDir, runner.PhaseVerify, w.Verify)
 }
 
-// CheckStaged는 스테이징된 파일 목록이 checked(Collect가 돌려준 목록 가운데 검사를 마친 것)와 같은지 본다.
-func (w *Workspace) CheckStaged(ctx context.Context, checked []string) error {
-	staged, err := w.stagedNames(ctx, "--no-renames")
+// Entries는 files마다 스테이징된 모드와 blob이다. 스테이징된 목록에 없는(지워진) 파일은 빈 값이다.
+func (w *Workspace) Entries(ctx context.Context, files []string) (map[string]string, error) {
+	entries := make(map[string]string, len(files))
+	if len(files) == 0 {
+		return entries, nil // 경로를 주지 않은 ls-files는 전부를 적는다
+	}
+	for _, f := range files {
+		entries[f] = ""
+	}
+	// 이름은 에이전트가 정한다. --literal-pathspecs 없이는 `:!`, `:(…)`로 시작하는 이름을 git이 경로 표기로 읽는다
+	out, err := w.git(ctx, append([]string{"--literal-pathspecs", "ls-files", "--stage", "-z", "--"}, files...)...)
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range strings.Split(out, "\x00") {
+		if entry, name, ok := strings.Cut(line, "\t"); ok {
+			entries[name] = entry
+		}
+	}
+	return entries, nil
+}
+
+// noHooks는 저장소의 훅과 바꿔치기 객체(refs/replace)를 끄는 git 인자다. host 방식의 검증 명령은 clone의 .git에 닿는다.
+func noHooks() []string {
+	return []string{"--no-replace-objects", "-c", "core.hooksPath=/dev/null"}
+}
+
+// git은 clone에서 훅 없이 git을 돌린다.
+func (w *Workspace) git(ctx context.Context, args ...string) (string, error) {
+	return gitx.Run(ctx, w.Clean, append(noHooks(), args...)...)
+}
+
+// checkStaged는 스테이징된 내용과 HEAD가 마지막으로 검사한 때와 같은지 본다.
+func (w *Workspace) checkStaged(ctx context.Context) error {
+	tree, err := w.git(ctx, "write-tree")
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(staged, checked) {
-		return fmt.Errorf("올리기 직전의 스테이징 목록이 검사한 목록과 다릅니다. 검사한 목록: %s, 스테이징 목록: %s",
-			strings.Join(checked, ", "), strings.Join(staged, ", "))
+	if tree != w.checked {
+		out, err := w.git(ctx, "diff-tree", "-r", "--no-renames", "--name-only", "-z", w.checked, tree)
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("올리기 직전의 스테이징 내용이 검사한 것과 다릅니다. 달라진 파일: %s",
+			strings.Join(strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), ", "))
+	}
+	head, err := w.git(ctx, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	if head != w.head {
+		return errors.New("올리기 직전의 부모 커밋이 검사한 것과 다릅니다. 작업 폴더의 clone에 커밋이 생겼습니다")
 	}
 	return nil
 }
 
-// CommitAndPush는 스테이징된 변경을 커밋해 원격에 작업 브랜치로 올리고 그 커밋의 SHA를 돌려준다.
+// CommitAndPush는 마지막으로 검사한 트리와 부모로 커밋을 만들어 원격의 작업 브랜치에 올리고 그 SHA를 돌려준다.
+// 스테이징된 내용이나 HEAD가 그때와 다르면 올리지 않는다. git commit은 MERGE_HEAD 같은 clone의 상태를 따라
+// 부모를 더하고 훅을 돌리므로 쓰지 않는다.
 func (w *Workspace) CommitAndPush(ctx context.Context, message string) (string, error) {
-	if _, err := gitx.Run(ctx, w.Clean, "commit", "--quiet", "-m", message); err != nil {
+	if err := w.checkStaged(ctx); err != nil {
 		return "", err
 	}
-	sha, err := gitx.Run(ctx, w.Clean, "rev-parse", "HEAD")
+	sha, err := w.git(ctx, "commit-tree", w.checked, "-p", w.head, "-m", message)
 	if err != nil {
 		return "", err
 	}
-	if _, err := gitx.Run(ctx, w.Clean, "push", "--quiet", "origin", w.Branch); err != nil {
+	if _, err := w.git(ctx, "push", "--quiet", "origin", sha+":refs/heads/"+w.Branch); err != nil {
 		return "", err
 	}
+	// clone의 브랜치도 올린 커밋으로 옮긴다. 다음 Collect는 여기서부터 바뀐 것을 본다
+	if _, err := w.git(ctx, "update-ref", "HEAD", sha); err != nil {
+		return "", err
+	}
+	w.head = sha
 	return sha, nil
 }

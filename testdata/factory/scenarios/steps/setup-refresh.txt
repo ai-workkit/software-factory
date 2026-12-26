@@ -39,5 +39,21 @@ sh printf 'verify:\n  - echo x > ../repo/late.sh && git -C ../repo add late.sh\n
 sh echo 'echo ok > hello.txt; echo 완료' > p/a/act.sh
 sh sh task.sh a T-6 "검사 뒤에 더한 파일" high
 factory 0 -c p/a/factory.yaml poll
-sees 올리기 직전의 스테이징 목록이 검사한 목록과 다릅니다
+sees 올리기 직전의 스테이징 내용이 검사한 것과 다릅니다
 sh test ! -e p/a/pushes.log
+# 범위의 예외는 준비 명령이 쓴 내용 그대로일 때만이다. 둘째 시도에서 에이전트가 잠금 파일에 줄을 더하면 범위 밖이다
+sh printf 'setup:\n  - sh prepare.sh\nrefresh_setup_on: [deps.txt, deps.lock]\nverify:\n  - grep -q ok hello.txt\n' > p/a/source/.factory.yaml
+sh echo 'grep -q locked-b deps.lock || sed s/^/locked-/ deps.txt > deps.lock' > p/a/source/prepare.sh && sh commit.sh a
+sh echo 'if grep -q b deps.txt; then echo evil >> deps.lock; echo ok > hello.txt; else echo b >> deps.txt; echo no > hello.txt; fi; echo 완료' > p/a/act.sh
+sh sh task.sh a T-7 "잠금 파일에 더한 줄" high && printf '\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n' >> p/a/tasks/T-7.md
+factory 0 -c p/a/factory.yaml poll
+sees T-7: escalated
+sees 에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: deps.lock
+sql SELECT cause = 'out_of_scope' AND attempts = 2 FROM runs ORDER BY id DESC LIMIT 1
+sh test ! -e p/a/pushes.log
+# 준비 명령이 쓴 그대로 둔 잠금 파일은 다음 시도에서도 올라간다
+sh echo 'if grep -q b deps.txt; then echo ok > hello.txt; else echo b >> deps.txt; echo no > hello.txt; fi; echo 완료' > p/a/act.sh
+sh sh task.sh a T-8 "그대로 둔 잠금 파일" high && printf '\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n' >> p/a/tasks/T-8.md
+factory 0 -c p/a/factory.yaml poll
+sees T-8: published
+sh test "$(git -C p/a/remote.git show factory/T-8:deps.lock | tr '\n' ' ')" = "locked-a locked-b "

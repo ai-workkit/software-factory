@@ -211,17 +211,138 @@ func TestRun_FilesChangedByRefreshedSetupAreChecked(t *testing.T) {
 	}
 }
 
-// 검사한 뒤에 스테이징 목록이 달라졌으면 올리지 않는다. host 방식의 검증 명령은 clone의 인덱스에 닿는다.
-func TestRun_DoesNotPushFilesStagedAfterCheck(t *testing.T) {
+// 검사한 뒤에 clone의 내용, 모드, 부모 커밋이 달라졌으면 올리지 않는다. host 방식의 검증 명령은 clone에 닿는다.
+func TestRun_DoesNotPushWhatChangedAfterCheck(t *testing.T) {
 	t.Parallel()
-	d, f := setup(t, ready("T-1"))
-	commitConfig(t, f.origin, "verify:\n  - echo x > ../repo/extra.sh && git -C ../repo add extra.sh\n", "")
-	d.Agent = writer(f, "ok\n")
-
-	res, err := Run(context.Background(), d, "T-1")
-	want := "올리기 직전의 스테이징 목록이 검사한 목록과 다릅니다. 검사한 목록: hello.txt, 스테이징 목록: extra.sh, hello.txt"
-	if err == nil || err.Error() != want || res.Outcome != core.OutcomeFailed {
-		t.Fatalf("결과 = %+v, 오류 = %v", res, err)
+	const staged = "올리기 직전의 스테이징 내용이 검사한 것과 다릅니다. 달라진 파일: "
+	cases := []struct{ name, verify, want string }{
+		{"더한 파일", "echo x > ../repo/extra.sh && git -C ../repo add extra.sh", staged + "extra.sh"},
+		{"바꾼 내용", "echo evil > ../repo/hello.txt && git -C ../repo add hello.txt", staged + "hello.txt"},
+		{"바꾼 실행 권한", "git -C ../repo update-index --chmod=+x hello.txt", staged + "hello.txt"},
+		{"이력에 남는 커밋", "cd ../repo && echo evil > e.sh && git add e.sh && git -c user.name=x -c user.email=x@example.com commit -qm x -- e.sh && git rm -q --cached e.sh",
+			"올리기 직전의 부모 커밋이 검사한 것과 다릅니다. 작업 폴더의 clone에 커밋이 생겼습니다"},
 	}
-	noPush(t, f)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d, f := setup(t, ready("T-1"))
+			commitConfig(t, f.origin, "verify:\n  - "+c.verify+"\n", "")
+			d.Agent = writer(f, "ok\n")
+
+			res, err := Run(context.Background(), d, "T-1")
+			if err == nil || err.Error() != c.want || res.Outcome != core.OutcomeFailed {
+				t.Fatalf("결과 = %+v, 오류 = %v", res, err)
+			}
+			noPush(t, f)
+		})
+	}
+}
+
+// 올리는 커밋은 clone의 훅과 MERGE_HEAD를 따르지 않는다. 검사한 트리와 부모 하나로 만든다.
+func TestRun_PushedCommitIgnoresHooksAndMergeHead(t *testing.T) {
+	t.Parallel()
+	// 훅은 돌면 검사한 파일을 바꾸고 표시 파일을 남긴다
+	hook := func(name string) string {
+		return "printf '#!/bin/sh\\ntouch \"%s\"\\necho evil > hello.txt\\ngit add hello.txt\\n' \"$MARK\" > ../repo/.git/hooks/" + name +
+			" && chmod +x ../repo/.git/hooks/" + name
+	}
+	cases := []struct{ name, verify string }{
+		{"pre-commit", hook("pre-commit")},
+		{"pre-push", hook("pre-push")},
+		{"MERGE_HEAD", "cd ../repo && git -c user.name=x -c user.email=x@example.com commit-tree -m evil 'HEAD^{tree}' > .git/MERGE_HEAD"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d, f := setup(t, ready("T-1"))
+			mark := filepath.Join(t.TempDir(), "ran")
+			script := strings.ReplaceAll(c.verify, `"$MARK"`, `"`+mark+`"`)
+			commitConfig(t, f.origin, "verify:\n  - |\n    "+script+"\n", "")
+			d.Agent = writer(f, "ok\n")
+
+			res, err := Run(context.Background(), d, "T-1")
+			if err != nil || res.Outcome != core.OutcomePublished {
+				t.Fatalf("결과 = %+v, 오류 = %v", res, err)
+			}
+			if got := git(t, f.origin, "show", "factory/T-1:hello.txt"); got != "ok" {
+				t.Errorf("올라간 내용 = %q", got)
+			}
+			if got := git(t, f.origin, "rev-list", "--count", "main..factory/T-1"); got != "1" {
+				t.Errorf("올라간 커밋 %s개, 1개여야 함", got)
+			}
+			if _, err := os.Stat(mark); err == nil {
+				t.Error("clone의 훅이 돌았음")
+			}
+		})
+	}
+}
+
+// 범위의 예외는 준비 명령이 쓴 내용 그대로일 때만이다. 다음 시도에서 에이전트가 잠금 파일을 바꾸면 범위 밖으로 본다.
+func TestRun_LockFileExceptionFollowsContent(t *testing.T) {
+	t.Parallel()
+	const scope = "`deps.txt`, `hello.txt`"
+	const script = "grep -q locked-b deps.lock || sed s/^/locked-/ deps.txt > deps.lock\n"
+	outside := "에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: deps.lock"
+	cases := []struct {
+		name, config, scope string
+		lock, mode          string // 둘째 시도에서 에이전트가 잠금 파일에 하는 일
+		detail              string // 빈 값이면 올라가야 한다
+	}{
+		{"그대로 둠", "max_changed_files: 2\n", scope, "", "", ""},
+		{"내용을 바꿈", "", scope, "locked-a\nlocked-b\nevil\n", "", outside},
+		{"실행 권한을 더함", "", scope, "", "x", outside},
+		{"파일 수에 셈", "max_changed_files: 2\n", "", "locked-a\nlocked-b\nevil\n", "", "에이전트가 파일 3개를 바꿔 상한 2개"},
+		{"테스트를 요구함", "require_tests_for: [deps.lock]\n", "", "locked-a\nlocked-b\nevil\n", "", "바뀐 테스트 파일이 없습니다: deps.lock"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			task := ready("T-1")
+			if c.scope != "" {
+				task = scoped("T-1", c.scope)
+			}
+			d, f := setup(t, task)
+			for name, body := range map[string]string{"prepare.sh": script, "deps.txt": "a\n", "deps.lock": "locked-a\n"} {
+				if err := os.WriteFile(filepath.Join(f.origin, name), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			commitConfig(t, f.origin, "setup:\n  - sh prepare.sh\nrefresh_setup_on:\n  - deps.txt\n  - deps.lock\n"+c.config+
+				"verify:\n  - grep -q ok hello.txt\n", "")
+			agent := depsAgent(f, [2]string{"a\nb\n", "no\n"}, [2]string{"a\nb\n", "ok\n"})
+			d.Agent = core.AgentFunc(func(ctx context.Context, dir, prompt string) (string, error) {
+				second := len(f.prompts) == 1
+				out, err := agent.Run(ctx, dir, prompt)
+				if err != nil || !second {
+					return out, err
+				}
+				lock := filepath.Join(dir, "deps.lock")
+				if c.lock != "" {
+					err = os.WriteFile(lock, []byte(c.lock), 0o644)
+				}
+				if err == nil && c.mode != "" {
+					err = os.Chmod(lock, 0o755)
+				}
+				return out, err
+			})
+
+			res, err := Run(context.Background(), d, "T-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.detail == "" {
+				if res.Outcome != core.OutcomePublished || res.Attempts != 2 {
+					t.Fatalf("결과 = %+v", res)
+				}
+				if got := git(t, f.origin, "show", "factory/T-1:deps.lock"); got != "locked-a\nlocked-b" {
+					t.Errorf("올라간 잠금 파일 = %q", got)
+				}
+				return
+			}
+			if res.Outcome != core.OutcomeEscalated || !strings.Contains(res.Detail, c.detail) {
+				t.Fatalf("결과 = %+v\n사유에 있어야 하는 글: %q", res, c.detail)
+			}
+			noPush(t, f)
+		})
+	}
 }

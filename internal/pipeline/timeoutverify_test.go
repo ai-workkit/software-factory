@@ -232,3 +232,49 @@ func TestTimeout_StopDuringVerifyLeavesRunOpen(t *testing.T) {
 		}
 	})
 }
+
+// 시간 초과 뒤 검증도 잠금 파일이 준비 명령이 쓴 그대로일 때만 범위에서 뺀다.
+func TestTimeout_LockFileExceptionFollowsContent(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ lock, want string }{
+		"그대로 둠":  {"", "grep -q ok hello.txt"},
+		"내용을 바꿈": {"locked-a\nlocked-b\nevil\n", "일감이 정한 범위 밖을 바꿈: deps.lock"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				d, f := setup(t, scoped("T-1", "`deps.txt`, `hello.txt`"))
+				for file, body := range map[string]string{"prepare.sh": "grep -q locked-b deps.lock || sed s/^/locked-/ deps.txt > deps.lock\n",
+					"deps.txt": "a\n", "deps.lock": "locked-a\n"} {
+					if err := os.WriteFile(filepath.Join(f.origin, file), []byte(body), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				commitConfig(t, f.origin, "setup:\n  - sh prepare.sh\nrefresh_setup_on: [deps.txt, deps.lock]\nverify:\n  - grep -q ok hello.txt\n", "")
+				db := withJournalFile(t, &d)
+				d.MaxDuration = testTimeout
+				first := depsAgent(f, [2]string{"a\nb\n", "no\n"})
+				d.Agent = core.AgentFunc(func(ctx context.Context, dir, prompt string) (string, error) {
+					if len(f.prompts) == 0 {
+						return first.Run(ctx, dir, prompt)
+					}
+					if c.lock != "" {
+						if err := os.WriteFile(filepath.Join(dir, "deps.lock"), []byte(c.lock), 0o644); err != nil {
+							return "", err
+						}
+					}
+					<-ctx.Done()
+					return "", ctx.Err()
+				})
+				if res, err := Run(context.Background(), d, "T-1"); err != nil || res.Outcome != core.OutcomeEscalated {
+					t.Fatalf("결과 = %+v, 오류 = %v", res, err)
+				}
+				var detail string
+				if err := db.QueryRow(`SELECT detail FROM steps WHERE name = ?`, journal.StepTimeoutVerify).Scan(&detail); err != nil || detail != c.want {
+					t.Errorf("단계 = %q, 기대 %q, %v", detail, c.want, err)
+				}
+				noPush(t, f)
+			})
+		})
+	}
+}

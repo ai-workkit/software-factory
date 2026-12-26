@@ -1,5 +1,6 @@
 //! 접수, 구현 시도, 검증, 리뷰. 올릴 변경이 나오면 `publish`가 잇는다.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -201,8 +202,6 @@ pub(super) struct Change {
     /// 검토 요청 본문
     pub(super) body: String,
     pub(super) shadow: ShadowVerdict,
-    /// 검사를 마친 올릴 파일. 올리기 직전의 스테이징 목록과 같아야 한다
-    pub(super) files: Vec<String>,
 }
 
 /// 시도 하나의 결과다.
@@ -511,7 +510,9 @@ struct Making<'a> {
     ws: Option<Workspace<'a>>,
     /// 준비 명령까지 마쳤는지
     prepared: bool,
-    /// 준비 명령이 다시 써서 올릴 내용에 들어간 선언 파일. 에이전트가 바꾼 것이 아니라 범위와 파일 수에서 뺀다
+    /// 준비 명령이 쓴 선언 파일마다 그때 스테이징된 모드와 blob
+    written: BTreeMap<String, String>,
+    /// 마지막으로 모은 변경 가운데 `written`의 내용 그대로인 파일. 범위와 파일 수에서 뺀다
     refreshed: Vec<String>,
     /// 리뷰가 고칠 점을 낸 시도마다 메모 하나
     reviews: Vec<Masked>,
@@ -538,6 +539,7 @@ impl<'a> Making<'a> {
             attempts: 0,
             ws: None,
             prepared: false,
+            written: BTreeMap::new(),
             refreshed: Vec::new(),
             reviews: Vec::new(),
             mismatch: Masked::default(),
@@ -827,6 +829,7 @@ impl<'a> Making<'a> {
                 detail: "에이전트가 파일을 바꾸지 않았습니다. 일감 설명을 보완해 주세요.".into(),
             }));
         }
+        self.refreshed = self.unchanged(self.cx, &got.files)?;
         self.check_change(&got, false)?;
         if let Some(retry) = self.check_tests(&got)? {
             return Ok(Tried::Again(retry));
@@ -921,7 +924,7 @@ impl<'a> Making<'a> {
             );
             return Err(Exit::escalated(Cause::Protected, detail));
         }
-        let outside = self.outside(&got.files);
+        let outside = self.outside(&got.files, &self.refreshed);
         if !outside.is_empty() {
             let detail = format!(
                 "{who} 일감이 정한 범위 밖을 바꿔서 멈췄습니다: {}",
@@ -951,13 +954,13 @@ impl<'a> Making<'a> {
     }
 
     /// 일감이 정한 범위 밖의 파일이다. 일감이 범위를 적지 않았으면 비어 있다.
-    fn outside<'f>(&self, files: &'f [String]) -> Vec<&'f str> {
+    fn outside<'f>(&self, files: &'f [String], unchanged: &[String]) -> Vec<&'f str> {
         let allowed = allowed_paths(&self.task.body);
         if allowed.is_empty() {
             return Vec::new();
         }
         let mut found = outside(&Rules::new(allowed), files);
-        found.retain(|f| self.by_agent(f));
+        found.retain(|f| !unchanged.iter().any(|u| u == f));
         found
     }
 
@@ -1011,6 +1014,7 @@ impl<'a> Making<'a> {
     /// 의존성 선언을 바꿨으면 검증 전에 그 선언으로 의존성을 다시 받는다. 검증은 네트워크가 닫혀 있다.
     /// 준비 명령이 다시 쓴 잠금 파일과 만든 파일이 들어갔을 수 있어 `got`을 바꾸고 `check_change`를 다시 지난다.
     fn refresh(&mut self, got: &mut Collected) -> Result<Option<Retry>, Exit> {
+        let before = self.ws().entries(self.cx, &got.files)?;
         let started = (self.d.now)();
         let ws = self.ws.as_mut().expect("작업 폴더를 만들기 전이다");
         let again = match ws.refresh_setup(self.cx, &got.files)? {
@@ -1028,15 +1032,39 @@ impl<'a> Making<'a> {
         };
         self.step(step::SETUP, &started, true, "");
         // 범위와 파일 수의 예외는 선언 파일뿐이다. 설치 스크립트가 만든 다른 파일은 그대로 검사한다
-        let ws = self.ws.as_ref().expect("작업 폴더를 만들기 전이다");
-        for file in &again.files {
-            if ws.declares(file) && !got.files.contains(file) && !self.refreshed.contains(file) {
-                self.refreshed.push(file.clone());
-            }
-        }
+        let after = self.ws().entries(self.cx, &again.files)?;
+        self.record_written(&before, after);
+        self.refreshed = self.unchanged(self.cx, &again.files)?;
         *got = again;
         self.check_change(got, true)?;
         Ok(None)
+    }
+
+    /// 준비 명령을 다시 돌리기 앞뒤의 스테이징 내용에서 준비 명령이 쓴 선언 파일을 적는다.
+    /// 에이전트가 바꿔 올릴 내용에 이미 있던 파일은 준비 명령이 다시 써도 적지 않는다. 앞서 준비 명령이 쓴 그대로였던 것만 새 내용으로 바꾼다.
+    fn record_written(
+        &mut self,
+        before: &BTreeMap<String, String>,
+        after: BTreeMap<String, String>,
+    ) {
+        for (file, entry) in after {
+            let theirs = match before.get(&file) {
+                None => true,
+                Some(old) => *old != entry && self.written.get(&file) == Some(old),
+            };
+            if theirs && self.ws().declares(&file) {
+                self.written.insert(file, entry);
+            }
+        }
+    }
+
+    /// `files` 가운데 지금 스테이징된 모드와 blob이 준비 명령이 쓴 그대로인 파일이다.
+    fn unchanged(&self, cx: &Cancel, files: &[String]) -> Result<Vec<String>, WorkspaceError> {
+        let known = files.iter().filter(|f| self.written.contains_key(*f));
+        let known: Vec<String> = known.cloned().collect();
+        let entries = self.ws().entries(cx, &known)?;
+        let same = |f: &String| self.written.get(f) == entries.get(f);
+        Ok(known.into_iter().filter(same).collect())
     }
 
     /// 검증 명령을 돌리고 바뀐 테스트가 고치기 전 코드에서 실패하는지 본다.
@@ -1305,12 +1333,7 @@ impl<'a> Making<'a> {
             reviewed: d.reviewer.is_some(),
             second_reviewed: reviewed.second_approved,
         });
-        let files = got.files.clone();
-        Change {
-            body,
-            shadow,
-            files,
-        }
+        Change { body, shadow }
     }
 
     /// 시간 상한을 넘긴 실행의 작업 폴더를 한 번 검증해 저널에 적고, 사람에게 보일 한 줄을 돌려준다.
@@ -1349,7 +1372,11 @@ impl<'a> Making<'a> {
         if !hit.is_empty() {
             return refused(format!("보호 경로를 바꿈: {}", hit.join(", ")));
         }
-        let outside = self.outside(&got.files);
+        let unchanged = match self.unchanged(cx, &got.files) {
+            Ok(unchanged) => unchanged,
+            Err(e) => return refused(format!("변경을 모으지 못함: {e}")),
+        };
+        let outside = self.outside(&got.files, &unchanged);
         if !outside.is_empty() {
             let outside = outside.join(", ");
             return refused(format!("일감이 정한 범위 밖을 바꿈: {outside}"));
