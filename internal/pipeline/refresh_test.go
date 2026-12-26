@@ -346,3 +346,89 @@ func TestRun_LockFileExceptionFollowsContent(t *testing.T) {
 		})
 	}
 }
+
+// 시도마다 선언이 바뀌면 준비 명령이 잠금 파일을 다시 쓴다. 앞서 준비 명령이 쓴 그대로였던 파일은 새 내용도 범위에서 뺀다.
+func TestRun_LockFileRewrittenTwiceIsPublished(t *testing.T) {
+	t.Parallel()
+	d, f := setup(t, scoped("T-1", "`deps.txt`, `hello.txt`"))
+	for name, body := range map[string]string{"prepare.sh": "sed s/^/locked-/ deps.txt > deps.lock\n", "deps.txt": "a\n", "deps.lock": "locked-a\n"} {
+		if err := os.WriteFile(filepath.Join(f.origin, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commitConfig(t, f.origin, "setup:\n  - sh prepare.sh\nrefresh_setup_on: [deps.txt, deps.lock]\nverify:\n  - grep -q ok hello.txt\n", "")
+	d.Agent = depsAgent(f, [2]string{"a\nb\n", "no\n"}, [2]string{"a\nb\nc\n", "ok\n"})
+
+	res, err := Run(context.Background(), d, "T-1")
+	if err != nil || res.Outcome != core.OutcomePublished || res.Attempts != 2 {
+		t.Fatalf("결과 = %+v, 오류 = %v", res, err)
+	}
+	if got := git(t, f.origin, "show", "factory/T-1:deps.lock"); got != "locked-a\nlocked-b\nlocked-c" {
+		t.Errorf("올라간 잠금 파일 = %q", got)
+	}
+}
+
+// 에이전트가 바꾼 잠금 파일은 준비 명령이 다시 써도 파일 수에 센다.
+func TestRun_LockFileChangedByAgentIsNotExempted(t *testing.T) {
+	t.Parallel()
+	d, f := setup(t, ready("T-1"))
+	script := "if grep -q b deps.txt; then sed s/^/locked-/ deps.txt > deps.lock; echo ok > hello.txt; fi\n"
+	for name, body := range map[string]string{"prepare.sh": script, "deps.txt": "a\n", "deps.lock": "locked-a\n"} {
+		if err := os.WriteFile(filepath.Join(f.origin, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commitConfig(t, f.origin, "setup:\n  - sh prepare.sh\nrefresh_setup_on: [deps.txt, deps.lock]\nmax_changed_files: 2\nverify:\n  - grep -q ok hello.txt\n", "")
+	d.Agent = core.AgentFunc(func(_ context.Context, dir, prompt string) (string, error) {
+		f.prompts = append(f.prompts, prompt)
+		for name, body := range map[string]string{"deps.txt": "a\nb\n", "deps.lock": "agent\n"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
+	})
+
+	res, err := Run(context.Background(), d, "T-1")
+	const want = "바꾼 것까지 파일이 3개가 되어 상한 2개(max_changed_files)를 넘었습니다."
+	if err != nil || res.Outcome != core.OutcomeEscalated || !strings.Contains(res.Detail, want) {
+		t.Fatalf("결과 = %+v, 오류 = %v", res, err)
+	}
+	noPush(t, f)
+}
+
+// 검증 명령이 refs/replace로 HEAD를 바꿔치기해도 변경은 진짜 HEAD와 비교한다.
+func TestRun_ReplaceRefDoesNotHideProtectedChange(t *testing.T) {
+	t.Parallel()
+	d, f := setup(t, ready("T-1"))
+	// 첫 시도의 검증이 HEAD의 트리에 ci/x를 더한 커밋으로 HEAD를 바꿔치기하고 실패한다
+	verify := `if grep -q ok hello.txt; then exit 0; fi
+    cd ../repo
+    export GIT_INDEX_FILE="$PWD/.git/evil-index" GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@example.com GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@example.com
+    git read-tree HEAD
+    git update-index --add --cacheinfo "100644,$(echo evil | git hash-object -w --stdin),ci/x"
+    git replace HEAD "$(git commit-tree -m evil "$(git write-tree)")"
+    exit 1`
+	commitConfig(t, f.origin, "protected_paths: [ci/]\nverify:\n  - |\n    "+verify+"\n", "")
+	d.Agent = core.AgentFunc(func(_ context.Context, dir, prompt string) (string, error) {
+		second := len(f.prompts) == 1
+		f.prompts = append(f.prompts, prompt)
+		if !second {
+			return "", os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("no\n"), 0o644)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "ci"), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "ci", "x"), []byte("evil\n"), 0o644); err != nil {
+			return "", err
+		}
+		return "", os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("ok\n"), 0o644)
+	})
+
+	res, err := Run(context.Background(), d, "T-1")
+	const want = "에이전트가 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: ci/x"
+	if err != nil || res.Outcome != core.OutcomeEscalated || res.Attempts != 2 || !strings.Contains(res.Detail, want) {
+		t.Fatalf("결과 = %+v, 오류 = %v", res, err)
+	}
+	noPush(t, f)
+}

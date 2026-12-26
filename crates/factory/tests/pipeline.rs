@@ -1239,6 +1239,88 @@ fn a_timed_out_run_judges_the_lock_file_by_content() {
     }
 }
 
+/// 시도마다 선언이 바뀌면 준비 명령이 잠금 파일을 다시 쓴다. Go `TestRun_LockFileRewrittenTwiceIsPublished`.
+#[test]
+fn a_lock_file_rewritten_twice_is_published() {
+    let config = "setup:\n  - sh prepare.sh\nrefresh_setup_on: [deps.txt, deps.lock]\nverify:\n  - grep -q ok hello.txt\n";
+    let lab = Lab::new(&[
+        (".factory.yaml", config),
+        ("prepare.sh", "sed s/^/locked-/ deps.txt > deps.lock\n"),
+        ("deps.txt", "a\n"),
+        ("deps.lock", "locked-a\n"),
+    ]);
+    lab.edit(|t| {
+        t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n")
+    });
+    let agent = Bot::new(|_, dir, _, n| {
+        let (deps, hello) = if n == 1 {
+            ("a\nb\n", "no\n")
+        } else {
+            ("a\nb\nc\n", "ok\n")
+        };
+        write(dir.join("deps.txt"), deps);
+        write(dir.join("hello.txt"), hello);
+        says("완료")
+    });
+    let d = lab.deps(&agent, &[]);
+    ended(&d, Outcome::Published);
+    let lock = git(Path::new(&lab.remote), &["show", "factory/T-1:deps.lock"]);
+    assert_eq!(lock, "locked-a\nlocked-b\nlocked-c");
+}
+
+/// 에이전트가 바꾼 잠금 파일은 준비 명령이 다시 써도 파일 수에 센다. Go `TestRun_LockFileChangedByAgentIsNotExempted`.
+#[test]
+fn a_lock_file_changed_by_the_agent_is_not_exempted() {
+    let config = "setup:\n  - sh prepare.sh\nrefresh_setup_on: [deps.txt, deps.lock]\nmax_changed_files: 2\nverify:\n  - grep -q ok hello.txt\n";
+    let script = "if grep -q b deps.txt; then sed s/^/locked-/ deps.txt > deps.lock; echo ok > hello.txt; fi\n";
+    let lab = Lab::new(&[
+        (".factory.yaml", config),
+        ("prepare.sh", script),
+        ("deps.txt", "a\n"),
+        ("deps.lock", "locked-a\n"),
+    ]);
+    let agent = Bot::new(|_, dir, _, _| {
+        write(dir.join("deps.txt"), "a\nb\n");
+        write(dir.join("deps.lock"), "agent\n");
+        says("완료")
+    });
+    let d = lab.deps(&agent, &[]);
+    let detail = ended(&d, Outcome::Escalated);
+    let want = "바꾼 것까지 파일이 3개가 되어 상한 2개(max_changed_files)를 넘었습니다.";
+    assert!(detail.contains(want), "{detail}");
+    assert!(!lab.pushed());
+}
+
+/// 검증 명령이 refs/replace로 `HEAD`를 바꿔치기해도 변경은 진짜 `HEAD`와 비교한다. Go `TestRun_ReplaceRefDoesNotHideProtectedChange`.
+#[test]
+fn a_replace_ref_does_not_hide_a_protected_change() {
+    // 첫 시도의 검증이 HEAD의 트리에 ci/x를 더한 커밋으로 HEAD를 바꿔치기하고 실패한다
+    let verify = r#"if grep -q ok hello.txt; then exit 0; fi
+    cd ../repo
+    export GIT_INDEX_FILE="$PWD/.git/evil-index" GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@example.com GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@example.com
+    git read-tree HEAD
+    git update-index --add --cacheinfo "100644,$(echo evil | git hash-object -w --stdin),ci/x"
+    git replace HEAD "$(git commit-tree -m evil "$(git write-tree)")"
+    exit 1"#;
+    let config = format!("protected_paths: [ci/]\nverify:\n  - |\n    {verify}\n");
+    let lab = Lab::new(&[(".factory.yaml", &config)]);
+    let agent = Bot::new(|_, dir, _, n| {
+        if n == 1 {
+            write(dir.join("hello.txt"), "no\n");
+        } else {
+            fs::create_dir_all(dir.join("ci")).unwrap();
+            write(dir.join("ci/x"), "evil\n");
+            write(dir.join("hello.txt"), "ok\n");
+        }
+        says("완료")
+    });
+    let d = lab.deps(&agent, &[]);
+    let detail = ended(&d, Outcome::Escalated);
+    let want = "에이전트가 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: ci/x";
+    assert!(detail.contains(want), "{detail}");
+    assert!(!lab.pushed());
+}
+
 #[test]
 fn changes_out_of_scope_or_too_many_stop() {
     let config = format!("{VERIFY}max_changed_files: 1\n");
