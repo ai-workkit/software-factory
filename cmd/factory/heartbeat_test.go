@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -55,6 +58,48 @@ func hbProject(t *testing.T, tasksIsFile bool) string {
 	return path
 }
 
+// closedURL은 연결이 실패하는 주소다. 받자마자 끊어 TLS 악수가 끝나지 않으므로 https로 부른다.
+// 닫은 서버의 포트는 운영체제가 함께 도는 다른 테스트에 다시 줄 수 있어, 듣는 소켓을 테스트가 끝날 때까지 쥔다.
+func closedURL(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	return "https://" + l.Addr().String()
+}
+
+func TestClosedURL_KeepsPort(t *testing.T) {
+	addr := strings.TrimPrefix(closedURL(t), "https://")
+	if l, err := net.Listen("tcp", addr); !errors.Is(err, syscall.EADDRINUSE) {
+		if err == nil {
+			_ = l.Close()
+		}
+		t.Errorf("다시 listen = %v, 기대 EADDRINUSE", err)
+	}
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if err := c.SetReadDeadline(time.Now().Add(20 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) {
+		t.Errorf("읽기 = %v, 기대 EOF나 ECONNRESET", err)
+	}
+}
+
 func TestRunProject_Heartbeat(t *testing.T) {
 	t.Run("성공이면 주소 그대로", func(t *testing.T) {
 		srv, got := hbReceiver(t, http.StatusOK)
@@ -87,9 +132,7 @@ func TestRunProject_Heartbeat(t *testing.T) {
 		}
 	})
 	t.Run("보내지 못해도 poll 결과는 그대로", func(t *testing.T) {
-		srv, _ := hbReceiver(t, http.StatusOK)
-		srv.Close()
-		t.Setenv(hbEnv, srv.URL+"/ping/abc")
+		t.Setenv(hbEnv, closedURL(t)+"/ping/abc")
 		if err := runProject(t.Context(), hbProject(t, false), []string{"poll"}, io.Discard, ""); err != nil {
 			t.Errorf("신호를 보내지 못해 poll이 실패했습니다: %v", err)
 		}
@@ -131,9 +174,7 @@ func TestRunProject_Heartbeat(t *testing.T) {
 func TestSendHeartbeat_ErrorHidesURL(t *testing.T) {
 	bad, _ := hbReceiver(t, http.StatusInternalServerError)
 	redirect, _ := hbReceiver(t, http.StatusMultipleChoices)
-	closed, _ := hbReceiver(t, http.StatusOK)
-	closed.Close()
-	for name, url := range map[string]string{"300": redirect.URL + "/ping/secret-uuid", "500": bad.URL + "/ping/secret-uuid", "연결 거부": closed.URL + "/ping/secret-uuid"} {
+	for name, url := range map[string]string{"300": redirect.URL + "/ping/secret-uuid", "500": bad.URL + "/ping/secret-uuid", "연결 실패": closedURL(t) + "/ping/secret-uuid"} {
 		err := sendHeartbeat(t.Context(), url, false)
 		if err == nil {
 			t.Errorf("%s: 오류가 없습니다", name)
