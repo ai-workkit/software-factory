@@ -2,6 +2,7 @@ package jira
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -165,27 +166,119 @@ func TestCreate_SkipsWhenOpenCheckIssueHasSameTitle(t *testing.T) {
 	if err != nil || id != "PROJ-12" || !created {
 		t.Fatalf("id=%s created=%v err=%v", id, created, err)
 	}
-	want := `POST /issue {"fields":{"description":"h2. 완료 조건\n\n- {{x}}가 0으로 끝난다","issuetype":{"name":"Task"},"labels":["factory-check"],"project":{"key":"PROJ"},"summary":"[점검] 의존성"}}`
+	want := `POST /issue {"fields":{"description":"h2. 완료 조건\n\n- {{x}}가 0으로 끝난다","issuetype":{"name":"Task"},"labels":["factory-check","factory-hold"],"project":{"key":"PROJ"},"summary":"[점검] 의존성"}}`
 	if !slices.Contains(f.calls, want) {
 		t.Errorf("호출 = %v", f.calls)
 	}
+	// 첫 상태가 준비 상태가 아니면 보류 레이블을 뗀다
+	if got, want := f.calls[len(f.calls)-1], `PUT /issue/PROJ-12 {"update":{"labels":[{"remove":"factory-hold"}]}}`; got != want {
+		t.Errorf("마지막 요청 = %s", got)
+	}
 }
 
-func TestCreate_HoldsIssueBornReady(t *testing.T) {
-	f := &fakeJira{t: t,
-		responses: map[string][]string{
-			"GET /search/jql":    {`{"issues":[]}`},
-			"POST /issue":        {`{"key":"PROJ-12"}`},
-			"GET /issue/PROJ-12": {`{"key":"PROJ-12","fields":{"summary":"x","status":{"name":"Ready","statusCategory":{"key":"new"}}}}`},
-		},
-		status: map[string]int{"POST /issue": http.StatusCreated, "PUT /issue/PROJ-12": http.StatusNoContent}}
+// heldJira는 만들기 요청의 레이블을 저장해 두는 이슈 하나짜리 Jira다. 검색은 상태를 가리지 않고 그 이슈를 돌려준다.
+type heldJira struct {
+	status               string // 새 이슈의 첫 상태
+	failRead, failUpdate bool
+	labels               []string
+	made                 bool
+}
 
-	id, created, err := f.tracker().Create(context.Background(), "[점검] x", "본문")
-	if err != nil || id != "PROJ-12" || !created {
-		t.Fatalf("id=%s created=%v err=%v", id, created, err)
+func (h *heldJira) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	issue := func() map[string]any {
+		return map[string]any{"key": "PROJ-12", "fields": map[string]any{
+			"summary": "[점검] x", "labels": h.labels,
+			"status": map[string]any{"name": h.status, "statusCategory": map[string]string{"key": "new"}},
+		}}
 	}
-	if want := `PUT /issue/PROJ-12 {"update":{"labels":[{"add":"factory-hold"}]}}`; !slices.Contains(f.calls, want) {
-		t.Errorf("보류 레이블을 붙이지 않음: %v", f.calls)
+	var out any
+	switch r.Method + " " + strings.TrimPrefix(r.URL.Path, "/rest/api/2") {
+	case "GET /search/jql":
+		found := []any{}
+		if h.made {
+			found = append(found, issue())
+		}
+		out = map[string]any{"issues": found}
+	case "POST /issue":
+		var in struct {
+			Fields struct{ Labels []string }
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		h.made, h.labels = true, in.Fields.Labels
+		out = map[string]string{"key": "PROJ-12"}
+	case "GET /issue/PROJ-12":
+		if h.failRead {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		out = issue()
+	case "PUT /issue/PROJ-12":
+		if h.failUpdate {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		var in struct {
+			Update struct {
+				Labels []struct{ Add, Remove string }
+			}
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		for _, op := range in.Update.Labels {
+			h.labels = slices.DeleteFunc(h.labels, func(l string) bool { return l == op.Remove })
+			if op.Add != "" {
+				h.labels = append(h.labels, op.Add)
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+// 점검이 만든 일감은 만들기 도중 어디서 실패해도, 같은 제목으로 다시 불러도 사람의 확인 전에는 접수되지 않는다.
+func TestCreate_NeverListedReadyBeforeConfirmation(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		jira   heldJira
+		failed bool
+		labels []string
+	}{
+		{"준비 상태로 태어남", heldJira{status: "Ready"}, false, []string{"factory-check", "factory-hold"}},
+		{"상태 읽기 실패", heldJira{status: "Ready", failRead: true}, true, []string{"factory-check", "factory-hold"}},
+		{"레이블 떼기 실패", heldJira{status: "Backlog", failUpdate: true}, true, []string{"factory-check", "factory-hold"}},
+		{"준비 상태가 아닌 워크플로", heldJira{status: "Backlog"}, false, []string{"factory-check"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := c.jira
+			srv := httptest.NewServer(&h)
+			defer srv.Close()
+			tr := Tracker{Client: &Client{Site: srv.URL}, Project: "PROJ", Statuses: Statuses{Ready: "Ready"}}
+			ctx := context.Background()
+
+			id, created, err := tr.Create(ctx, "[점검] x", "본문")
+			if id != "PROJ-12" || !created || (err != nil) != c.failed {
+				t.Fatalf("id=%s created=%v err=%v", id, created, err)
+			}
+			if c.failed && (!strings.Contains(err.Error(), "PROJ-12") || !strings.Contains(err.Error(), "factory-hold")) {
+				t.Errorf("오류 = %v", err)
+			}
+			if id, created, err := tr.Create(ctx, "[점검] x", "본문"); id != "PROJ-12" || created || err != nil {
+				t.Fatalf("다시 부름: id=%s created=%v err=%v", id, created, err)
+			}
+			if !slices.Equal(h.labels, c.labels) {
+				t.Errorf("레이블 = %v", h.labels)
+			}
+			h.failRead = false
+			if c.failed {
+				h.status = "Ready" // 뒤에 워크플로가 준비 상태로 옮겨도 레이블이 막는다
+			}
+			if tasks, err := tr.ListReady(ctx); err != nil || len(tasks) != 0 {
+				t.Errorf("접수 대상 = %+v, 오류 = %v", tasks, err)
+			}
+		})
 	}
 }
 

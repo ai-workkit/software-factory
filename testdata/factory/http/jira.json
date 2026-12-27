@@ -3620,6 +3620,9 @@
             "text": "{\"key\": \"PROJ-12\", \"fields\": {\"summary\": \"[점검] 의존성\", \"status\": {\"name\": \"Backlog\", \"statusCategory\": {\"key\": \"new\"}}}}"
           }
         ]
+      },
+      {
+        "status": 204
       }
     ],
     "requests": [
@@ -3635,13 +3638,21 @@
         "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
         "accept": "application/json",
         "content_type": "application/json",
-        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
+        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\",\"factory-hold\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
       },
       {
         "method": "GET",
         "uri": "/rest/api/2/issue/PROJ-12?fields=summary,description,status,priority,reporter,issuelinks,fixVersions,labels,issuetype",
         "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
         "accept": "application/json"
+      },
+      {
+        "method": "PUT",
+        "uri": "/rest/api/2/issue/PROJ-12",
+        "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
+        "accept": "application/json",
+        "content_type": "application/json",
+        "body": "{\"update\":{\"labels\":[{\"remove\":\"factory-hold\"}]}}"
       }
     ],
     "result": {
@@ -3687,6 +3698,9 @@
             "text": "{\"key\": \"PROJ-12\", \"fields\": {\"summary\": \"[점검] 의존성\", \"status\": {\"name\": \"Backlog\", \"statusCategory\": {\"key\": \"new\"}}}}"
           }
         ]
+      },
+      {
+        "status": 204
       }
     ],
     "requests": [
@@ -3702,13 +3716,21 @@
         "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
         "accept": "application/json",
         "content_type": "application/json",
-        "body": "{\"fields\":{\"description\":\"{noformat}\\n{ noformat}\\nh2. 범위\\n{ noformat:x}\\n{noformat}\\n{noformat}\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
+        "body": "{\"fields\":{\"description\":\"{noformat}\\n{ noformat}\\nh2. 범위\\n{ noformat:x}\\n{noformat}\\n{noformat}\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\",\"factory-hold\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
       },
       {
         "method": "GET",
         "uri": "/rest/api/2/issue/PROJ-12?fields=summary,description,status,priority,reporter,issuelinks,fixVersions,labels,issuetype",
         "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
         "accept": "application/json"
+      },
+      {
+        "method": "PUT",
+        "uri": "/rest/api/2/issue/PROJ-12",
+        "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
+        "accept": "application/json",
+        "content_type": "application/json",
+        "body": "{\"update\":{\"labels\":[{\"remove\":\"factory-hold\"}]}}"
       }
     ],
     "result": {
@@ -3755,6 +3777,9 @@
             "text": "{\"key\": \"PROJ-12\", \"fields\": {\"summary\": \"[점검] 의존성\", \"status\": {\"name\": \"Backlog\", \"statusCategory\": {\"key\": \"new\"}}}}"
           }
         ]
+      },
+      {
+        "status": 204
       }
     ],
     "requests": [
@@ -3770,13 +3795,21 @@
         "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
         "accept": "application/json",
         "content_type": "application/json",
-        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"버그\"},\"labels\":[\"factory-check\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
+        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"버그\"},\"labels\":[\"factory-check\",\"factory-hold\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
       },
       {
         "method": "GET",
         "uri": "/rest/api/2/issue/PROJ-12?fields=summary,description,status,priority,reporter,issuelinks,fixVersions,labels,issuetype",
         "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
         "accept": "application/json"
+      },
+      {
+        "method": "PUT",
+        "uri": "/rest/api/2/issue/PROJ-12",
+        "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
+        "accept": "application/json",
+        "content_type": "application/json",
+        "body": "{\"update\":{\"labels\":[{\"remove\":\"factory-hold\"}]}}"
       }
     ],
     "result": {
@@ -3822,9 +3855,6 @@
             "text": "{\"key\": \"PROJ-12\", \"fields\": {\"summary\": \"[점검] 의존성\", \"status\": {\"name\": \"Ready\", \"statusCategory\": {\"key\": \"new\"}}}}"
           }
         ]
-      },
-      {
-        "status": 204
       }
     ],
     "requests": [
@@ -3840,21 +3870,13 @@
         "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
         "accept": "application/json",
         "content_type": "application/json",
-        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
+        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\",\"factory-hold\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
       },
       {
         "method": "GET",
         "uri": "/rest/api/2/issue/PROJ-12?fields=summary,description,status,priority,reporter,issuelinks,fixVersions,labels,issuetype",
         "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
         "accept": "application/json"
-      },
-      {
-        "method": "PUT",
-        "uri": "/rest/api/2/issue/PROJ-12",
-        "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
-        "accept": "application/json",
-        "content_type": "application/json",
-        "body": "{\"update\":{\"labels\":[{\"add\":\"factory-hold\"}]}}"
       }
     ],
     "result": {
@@ -3864,7 +3886,7 @@
     "error": ""
   },
   {
-    "name": "보류 레이블을 붙이지 못함",
+    "name": "보류 레이블을 떼지 못함",
     "setup": {
       "project": "PROJ",
       "ready": "Ready",
@@ -3897,7 +3919,7 @@
         "status": 200,
         "body": [
           {
-            "text": "{\"key\": \"PROJ-12\", \"fields\": {\"summary\": \"[점검] 의존성\", \"status\": {\"name\": \"Ready\", \"statusCategory\": {\"key\": \"new\"}}}}"
+            "text": "{\"key\": \"PROJ-12\", \"fields\": {\"summary\": \"[점검] 의존성\", \"status\": {\"name\": \"Backlog\", \"statusCategory\": {\"key\": \"new\"}}}}"
           }
         ]
       },
@@ -3923,7 +3945,7 @@
         "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
         "accept": "application/json",
         "content_type": "application/json",
-        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
+        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\",\"factory-hold\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
       },
       {
         "method": "GET",
@@ -3937,11 +3959,11 @@
         "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
         "accept": "application/json",
         "content_type": "application/json",
-        "body": "{\"update\":{\"labels\":[{\"add\":\"factory-hold\"}]}}"
+        "body": "{\"update\":{\"labels\":[{\"remove\":\"factory-hold\"}]}}"
       }
     ],
     "result": null,
-    "error": "준비 상태로 만들어진 이슈 PROJ-12에 factory-hold 레이블을 붙이지 못했습니다: Jira PUT /issue/PROJ-12: HTTP 400: no"
+    "error": "이슈 PROJ-12의 factory-hold 레이블을 떼지 못했습니다: Jira PUT /issue/PROJ-12: HTTP 400: no"
   },
   {
     "name": "만든 이슈를 읽지 못함",
@@ -3995,7 +4017,7 @@
         "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
         "accept": "application/json",
         "content_type": "application/json",
-        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
+        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\",\"factory-hold\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
       },
       {
         "method": "GET",
@@ -4005,7 +4027,7 @@
       }
     ],
     "result": null,
-    "error": "Jira GET /issue/PROJ-12?fields=summary,description,status,priority,reporter,issuelinks,fixVersions,labels,issuetype: HTTP 404: no"
+    "error": "이슈 PROJ-12의 상태를 확인하지 못해 factory-hold 레이블을 남겼습니다: Jira GET /issue/PROJ-12?fields=summary,description,status,priority,reporter,issuelinks,fixVersions,labels,issuetype: HTTP 404: no"
   },
   {
     "name": "점검 이슈를 만들지 못함",
@@ -4051,7 +4073,7 @@
         "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
         "accept": "application/json",
         "content_type": "application/json",
-        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
+        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\",\"factory-hold\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
       }
     ],
     "result": null,
@@ -4090,6 +4112,143 @@
     ],
     "result": null,
     "error": "Jira GET /search/jql?fields=summary%2Cdescription%2Cstatus%2Cpriority%2Creporter%2Cissuelinks%2CfixVersions%2Clabels%2Cissuetype&jql=project+%3D+%22PROJ%22+AND+labels+%3D+%22factory-check%22+AND+statusCategory+%21%3D+Done+ORDER+BY+key&maxResults=50: HTTP 400: no"
+  },
+  {
+    "name": "만든 이슈의 답에 상태가 없음",
+    "setup": {
+      "project": "PROJ",
+      "ready": "Ready",
+      "in_progress": "In Progress",
+      "review": "In Review"
+    },
+    "call": "create",
+    "args": {
+      "title": "[점검] 의존성",
+      "body": "## 완료 조건\n\n- `x`가 **0으로** 끝난다\n  ### 들여 쓴 제목\n#붙은 해시\n####### 일곱\n```go\n`그대로` **둔다**\n# 그대로\n```\n~~~\n**안**\n~~~\n**a** *** `b **c** d` ``e`` **여러\n줄** <&> \u2028"
+    },
+    "answers": [
+      {
+        "status": 200,
+        "body": [
+          {
+            "text": "{\"issues\": [{\"key\": \"PROJ-5\", \"fields\": {\"summary\": \"[점검] 테스트\", \"status\": {\"name\": \"Backlog\", \"statusCategory\": {\"key\": \"new\"}}}}]}"
+          }
+        ]
+      },
+      {
+        "status": 201,
+        "body": [
+          {
+            "text": "{\"key\":\"PROJ-12\"}"
+          }
+        ]
+      },
+      {
+        "status": 200,
+        "body": [
+          {
+            "text": "{\"key\": \"PROJ-12\", \"fields\": {\"summary\": \"[점검] 의존성\"}}"
+          }
+        ]
+      },
+      {
+        "status": 204
+      }
+    ],
+    "requests": [
+      {
+        "method": "GET",
+        "uri": "/rest/api/2/search/jql?fields=summary%2Cdescription%2Cstatus%2Cpriority%2Creporter%2Cissuelinks%2CfixVersions%2Clabels%2Cissuetype&jql=project+%3D+%22PROJ%22+AND+labels+%3D+%22factory-check%22+AND+statusCategory+%21%3D+Done+ORDER+BY+key&maxResults=50",
+        "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
+        "accept": "application/json"
+      },
+      {
+        "method": "POST",
+        "uri": "/rest/api/2/issue",
+        "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
+        "accept": "application/json",
+        "content_type": "application/json",
+        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\",\"factory-hold\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
+      },
+      {
+        "method": "GET",
+        "uri": "/rest/api/2/issue/PROJ-12?fields=summary,description,status,priority,reporter,issuelinks,fixVersions,labels,issuetype",
+        "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
+        "accept": "application/json"
+      }
+    ],
+    "result": null,
+    "error": "이슈 PROJ-12의 상태를 확인하지 못해 factory-hold 레이블을 남겼습니다: 답에 상태 이름이 없습니다"
+  },
+  {
+    "name": "준비 상태 이름의 대소문자가 달라도 남김",
+    "setup": {
+      "project": "PROJ",
+      "ready": "Ready",
+      "in_progress": "In Progress",
+      "review": "In Review"
+    },
+    "call": "create",
+    "args": {
+      "title": "[점검] 의존성",
+      "body": "## 완료 조건\n\n- `x`가 **0으로** 끝난다\n  ### 들여 쓴 제목\n#붙은 해시\n####### 일곱\n```go\n`그대로` **둔다**\n# 그대로\n```\n~~~\n**안**\n~~~\n**a** *** `b **c** d` ``e`` **여러\n줄** <&> \u2028"
+    },
+    "answers": [
+      {
+        "status": 200,
+        "body": [
+          {
+            "text": "{\"issues\": [{\"key\": \"PROJ-5\", \"fields\": {\"summary\": \"[점검] 테스트\", \"status\": {\"name\": \"Backlog\", \"statusCategory\": {\"key\": \"new\"}}}}]}"
+          }
+        ]
+      },
+      {
+        "status": 201,
+        "body": [
+          {
+            "text": "{\"key\":\"PROJ-12\"}"
+          }
+        ]
+      },
+      {
+        "status": 200,
+        "body": [
+          {
+            "text": "{\"key\": \"PROJ-12\", \"fields\": {\"summary\": \"[점검] 의존성\", \"status\": {\"name\": \"READY\", \"statusCategory\": {\"key\": \"new\"}}}}"
+          }
+        ]
+      },
+      {
+        "status": 204
+      }
+    ],
+    "requests": [
+      {
+        "method": "GET",
+        "uri": "/rest/api/2/search/jql?fields=summary%2Cdescription%2Cstatus%2Cpriority%2Creporter%2Cissuelinks%2CfixVersions%2Clabels%2Cissuetype&jql=project+%3D+%22PROJ%22+AND+labels+%3D+%22factory-check%22+AND+statusCategory+%21%3D+Done+ORDER+BY+key&maxResults=50",
+        "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
+        "accept": "application/json"
+      },
+      {
+        "method": "POST",
+        "uri": "/rest/api/2/issue",
+        "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
+        "accept": "application/json",
+        "content_type": "application/json",
+        "body": "{\"fields\":{\"description\":\"h2. 완료 조건\\n\\n- {{x}}가 *0으로* 끝난다\\nh3. 들여 쓴 제목\\n#붙은 해시\\n####### 일곱\\n{noformat}\\n`그대로` **둔다**\\n# 그대로\\n{noformat}\\n{noformat}\\n**안**\\n{noformat}\\n*a* ** {{b *c* d}} `{{e}}` *여러\\n줄** \\u003c\\u0026\\u003e \\u2028\",\"issuetype\":{\"name\":\"Task\"},\"labels\":[\"factory-check\",\"factory-hold\"],\"project\":{\"key\":\"PROJ\"},\"summary\":\"[점검] 의존성\"}}"
+      },
+      {
+        "method": "GET",
+        "uri": "/rest/api/2/issue/PROJ-12?fields=summary,description,status,priority,reporter,issuelinks,fixVersions,labels,issuetype",
+        "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
+        "accept": "application/json"
+      }
+    ],
+    "result": {
+      "created": true,
+      "id": "PROJ-12"
+    },
+    "error": ""
   },
   {
     "name": "코드 블록의 권한: 범위가 각주 머리 뒤의 깊은 항목",

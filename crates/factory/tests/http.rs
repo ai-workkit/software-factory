@@ -598,6 +598,119 @@ fn jira_tracker(site: &str, s: &JiraSetup) -> jira::Tracker {
     }
 }
 
+// --- 점검 일감의 보류 ---
+
+/// 만들기 요청의 레이블을 저장해 두는 이슈 하나짜리 Jira다. 검색은 상태를 가리지 않고 그 이슈를 돌려준다.
+struct Held {
+    status: &'static str,
+    fail_read: bool,
+    fail_update: bool,
+    labels: Vec<String>,
+    made: bool,
+}
+
+impl Held {
+    fn reply(&mut self, got: &Got) -> (u16, String) {
+        let issue = |h: &Held| {
+            json!({"key": "PROJ-12", "fields": {
+                "summary": "[점검] x", "labels": h.labels,
+                "status": {"name": h.status, "statusCategory": {"key": "new"}},
+            }})
+        };
+        let body = || serde_json::from_str::<Json>(&got.body).unwrap();
+        let path = got.uri.split('?').next().unwrap();
+        match (got.method.as_str(), path) {
+            ("GET", "/rest/api/2/search/jql") => {
+                let found: Vec<Json> = self.made.then(|| issue(self)).into_iter().collect();
+                (200, json!({"issues": found}).to_string())
+            }
+            ("POST", "/rest/api/2/issue") => {
+                self.made = true;
+                self.labels = serde_json::from_value(body()["fields"]["labels"].clone()).unwrap();
+                (201, json!({"key": "PROJ-12"}).to_string())
+            }
+            ("GET", "/rest/api/2/issue/PROJ-12") if !self.fail_read => {
+                (200, issue(self).to_string())
+            }
+            ("PUT", "/rest/api/2/issue/PROJ-12") if !self.fail_update => {
+                for op in body()["update"]["labels"].as_array().unwrap() {
+                    self.labels.retain(|l| op["remove"] != l.as_str());
+                    self.labels
+                        .extend(op["add"].as_str().map(ToString::to_string));
+                }
+                (204, String::new())
+            }
+            _ => (500, String::new()),
+        }
+    }
+}
+
+/// 점검이 만든 일감은 만들기 도중 어디서 실패해도, 같은 제목으로 다시 불러도 사람의 확인 전에는 접수되지 않는다.
+/// Go `TestCreate_NeverListedReadyBeforeConfirmation`.
+#[test]
+fn created_issue_is_never_listed_before_confirmation() {
+    let both = ["factory-check", "factory-hold"].as_slice();
+    for (name, status, fail_read, fail_update, labels) in [
+        ("준비 상태로 태어남", "Ready", false, false, both),
+        ("상태 읽기 실패", "Ready", true, false, both),
+        ("레이블 떼기 실패", "Backlog", false, true, both),
+        (
+            "준비 상태가 아닌 워크플로",
+            "Backlog",
+            false,
+            false,
+            &both[..1],
+        ),
+    ] {
+        let held = Arc::new(Mutex::new(Held {
+            status,
+            fail_read,
+            fail_update,
+            labels: Vec::new(),
+            made: false,
+        }));
+        let shared = Arc::clone(&held);
+        let server = Server::new(move |_, got, stream| {
+            let (status, body) = shared.lock().unwrap().reply(got);
+            put(stream, &answer(status, &[], &body));
+        });
+        let setup = JiraSetup {
+            project: "PROJ".into(),
+            ready: "Ready".into(),
+            ..JiraSetup::default()
+        };
+        let tracker = jira_tracker(&server.url(""), &setup);
+        let cx = &Cancel::new();
+        let create = || tracker.create(cx, &masked("[점검] x"), &masked("본문"));
+
+        match create() {
+            Ok(made) => {
+                assert!(!fail_read && !fail_update, "{name}: 실패를 알리지 않음");
+                assert!(made.created && made.id == "PROJ-12", "{name}: {made:?}");
+            }
+            Err(e) => {
+                assert!(fail_read || fail_update, "{name}: {e}");
+                let text = e.to_string();
+                assert!(
+                    text.contains("PROJ-12") && text.contains("factory-hold"),
+                    "{name}: {text}"
+                );
+            }
+        }
+        let again = create().unwrap();
+        assert!(!again.created && again.id == "PROJ-12", "{name}: {again:?}");
+        {
+            let mut held = held.lock().unwrap();
+            assert_eq!(held.labels, labels, "{name}");
+            held.fail_read = false;
+            if fail_read || fail_update {
+                held.status = "Ready"; // 뒤에 워크플로가 준비 상태로 옮겨도 레이블이 막는다
+            }
+        }
+        assert_eq!(tracker.list_ready(cx).unwrap(), [], "{name}");
+    }
+}
+
 // --- 병합 ---
 
 /// 병합은 사람만 한다. 병합 경로로 가는 GET 아닌 요청은 보내지 않는다. Go `TestClient_RefusesMergeEndpoints`.

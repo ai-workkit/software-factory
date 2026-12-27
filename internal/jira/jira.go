@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -289,7 +290,8 @@ func (t Tracker) Comment(ctx context.Context, id, body string) error {
 }
 
 // Create는 점검 레이블을 붙인 이슈를 만든다. 끝나지 않은 같은 제목의 점검 이슈가 있으면 만들지 않는다.
-// 새 이슈의 상태는 워크플로의 첫 상태다. 그 상태가 준비 상태면 사람의 확인 없이 접수되므로 보류 레이블을 붙인다.
+// 새 이슈의 상태는 워크플로의 첫 상태다. 그 상태가 준비 상태면 사람의 확인 없이 접수되므로 만들기 요청에 보류 레이블을 넣고,
+// 상태를 읽어 준비 상태가 아님을 확인한 뒤에만 뗀다. 중간에 실패하면 레이블이 붙은 채로 남는다.
 func (t Tracker) Create(ctx context.Context, title, body string) (string, bool, error) {
 	open, err := t.search(ctx, fmt.Sprintf("project = %s AND labels = %s AND statusCategory != Done ORDER BY key", quote(t.Project), quote(labelCheck)))
 	if err != nil {
@@ -309,19 +311,25 @@ func (t Tracker) Create(ctx context.Context, title, body string) (string, bool, 
 	}
 	err = t.Client.do(ctx, http.MethodPost, "/issue", map[string]any{"fields": map[string]any{
 		"project": map[string]string{"key": t.Project}, "summary": title, "description": toWiki(body),
-		"issuetype": map[string]string{"name": issueType}, "labels": []string{labelCheck},
+		"issuetype": map[string]string{"name": issueType}, "labels": []string{labelCheck, labelHold},
 	}}, &created)
 	if err != nil {
 		return "", false, err
 	}
-	made, err := t.Get(ctx, created.Key)
-	if err != nil {
-		return created.Key, true, err
+	path := "/issue/" + url.PathEscape(created.Key)
+	var made issue
+	err = t.Client.do(ctx, http.MethodGet, path+"?fields="+issueFields, nil, &made)
+	if err == nil && made.Fields.Status.Name == "" {
+		err = errors.New("답에 상태 이름이 없습니다")
 	}
-	if made.Status == core.StatusReady {
-		hold := map[string]any{"update": map[string]any{"labels": []map[string]string{{"add": labelHold}}}}
-		if err := t.Client.do(ctx, http.MethodPut, "/issue/"+url.PathEscape(created.Key), hold, nil); err != nil {
-			return created.Key, true, fmt.Errorf("준비 상태로 만들어진 이슈 %s에 %s 레이블을 붙이지 못했습니다: %w", created.Key, labelHold, err)
+	if err != nil {
+		return created.Key, true, fmt.Errorf("이슈 %s의 상태를 확인하지 못해 %s 레이블을 남겼습니다: %w", created.Key, labelHold, err)
+	}
+	// status()는 보류 레이블이 있으면 draft를 돌려주므로 상태 이름을 직접 본다
+	if !strings.EqualFold(made.Fields.Status.Name, t.Statuses.Ready) {
+		release := map[string]any{"update": map[string]any{"labels": []map[string]string{{"remove": labelHold}}}}
+		if err := t.Client.do(ctx, http.MethodPut, path, release, nil); err != nil {
+			return created.Key, true, fmt.Errorf("이슈 %s의 %s 레이블을 떼지 못했습니다: %w", created.Key, labelHold, err)
 		}
 	}
 	return created.Key, true, nil
