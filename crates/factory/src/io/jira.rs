@@ -282,7 +282,8 @@ impl roles::Tracker for Tracker {
     }
 
     /// 점검 레이블을 붙인 이슈를 만든다. 끝나지 않은 같은 제목의 점검 이슈가 있으면 만들지 않는다.
-    /// 새 이슈의 상태는 워크플로의 첫 상태다. 그 상태가 준비 상태면 사람의 확인 없이 접수되므로 보류 레이블을 붙인다.
+    /// 새 이슈의 상태는 워크플로의 첫 상태다. 그 상태가 준비 상태면 사람의 확인 없이 접수되므로 만들기 요청에 보류 레이블을 넣고,
+    /// 상태를 읽어 준비 상태가 아님을 확인한 뒤에만 뗀다. 중간에 실패하면 레이블이 붙은 채로 남는다.
     fn create(&self, cx: &Cancel, title: &Masked, body: &Masked) -> Result<Created, RoleError> {
         let (project, label) = (jql(&self.project), jql(LABEL_CHECK));
         let jql = format!(
@@ -307,16 +308,25 @@ impl roles::Tracker for Tracker {
             "summary": title.as_str(),
             "description": to_wiki(body.as_str()),
             "issuetype": {"name": kind},
-            "labels": [LABEL_CHECK],
+            "labels": [LABEL_CHECK, LABEL_HOLD],
         }});
         let raw = self.client.call(cx, Method::POST, "/issue", Some(issue))?;
         let id = decode::<Key>(&raw, &at(&Method::POST, "/issue"))?.key;
-        if roles::Tracker::get(self, cx, &id)?.status == Status::Ready {
-            let hold = json!({"update": {"labels": [{"add": LABEL_HOLD}]}});
-            let held = self
-                .client
-                .call(cx, Method::PUT, &issue_path(&id)?, Some(hold));
-            held.map_err(|e| not_held(&id, e))?;
+        let unread =
+            || format!("이슈 {id}의 상태를 확인하지 못해 {LABEL_HOLD} 레이블을 남겼습니다: ");
+        let path = issue_path(&id).map_err(|e| prefixed(unread(), e))?;
+        let made: Result<Issue, _> = self.client.get(cx, &format!("{path}?fields={FIELDS}"));
+        let state = made.map_err(|e| prefixed(unread(), e))?.fields.status;
+        if state.name.is_empty() {
+            let why = RoleError::Local("답에 상태 이름이 없습니다".into());
+            return Err(prefixed(unread(), why));
+        }
+        // status()는 보류 레이블이 있으면 draft를 돌려주므로 상태 이름을 직접 본다
+        if !same(&state.name, &self.statuses.ready) {
+            let release = json!({"update": {"labels": [{"remove": LABEL_HOLD}]}});
+            let released = self.client.call(cx, Method::PUT, &path, Some(release));
+            let head = || format!("이슈 {id}의 {LABEL_HOLD} 레이블을 떼지 못했습니다: ");
+            released.map_err(|e| prefixed(head(), e))?;
         }
         Ok(Created { id, created: true })
     }
@@ -364,10 +374,8 @@ impl roles::Tracker for Tracker {
     }
 }
 
-/// 준비 상태로 만들어진 이슈가 사람의 확인 없이 접수될 수 있다고 알린다.
-fn not_held(id: &str, e: RoleError) -> RoleError {
-    let head =
-        format!("준비 상태로 만들어진 이슈 {id}에 {LABEL_HOLD} 레이블을 붙이지 못했습니다: ");
+/// 오류 글 앞에 어느 이슈에서 무엇을 못 했는지 붙인다.
+fn prefixed(head: String, e: RoleError) -> RoleError {
     match e {
         RoleError::Http { at, status, body } => RoleError::Http {
             at: head + &at,
@@ -375,6 +383,7 @@ fn not_held(id: &str, e: RoleError) -> RoleError {
             body,
         },
         RoleError::Transport(why) => RoleError::Transport(head + &why),
+        RoleError::Local(why) => RoleError::Local(head + &why),
         e => e,
     }
 }
