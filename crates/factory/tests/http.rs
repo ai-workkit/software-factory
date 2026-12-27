@@ -6,7 +6,7 @@
 #![allow(clippy::unwrap_used)] // 테스트가 부르는 도움 함수에서도 바로 실패시킨다
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -163,9 +163,14 @@ fn put(stream: &mut TcpStream, text: &str) {
     let _ = stream.write_all(text.as_bytes());
 }
 
-/// 아무도 듣지 않는 주소다.
+/// 연결이 실패하는 주소다. 받자마자 끊어 TLS 악수가 끝나지 않으므로 `https`로 부른다.
+/// 포트를 놓으면 운영체제가 함께 도는 테스트의 서버에 다시 줄 수 있어, 듣는 소켓을 테스트 프로세스가 끝날 때까지 쥔다.
+/// `bind`만 한 소켓은 macOS가 연결 요청을 버려 시간 초과가 되므로 쓰지 않는다.
 fn closed(path: &str) -> String {
-    Server::answers(vec![String::new()]).url(path)
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn(move || listener.incoming().for_each(drop));
+    format!("https://{addr}{path}")
 }
 
 fn masked(s: &str) -> Masked {
@@ -773,6 +778,24 @@ fn ids_that_leave_the_path_are_refused() {
     assert_eq!(server.lines(), [""; 0]);
 }
 
+/// `closed`의 포트는 다른 소켓에 가지 않고, 연결은 답 없이 곧 끊긴다.
+#[test]
+fn a_closed_address_keeps_its_port() {
+    let url = closed("");
+    let addr: SocketAddr = url.strip_prefix("https://").unwrap().parse().unwrap();
+    let taken = TcpListener::bind(addr).map(drop).map_err(|e| e.kind());
+    assert_eq!(taken, Err(ErrorKind::AddrInUse));
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let read = stream.read(&mut [0]).map_err(|e| e.kind());
+    assert!(
+        matches!(read, Ok(0) | Err(ErrorKind::ConnectionReset)),
+        "{read:?}"
+    );
+}
+
 /// 답을 받지 못한 실패는 어느 요청인지 알리고 주소와 토큰은 넣지 않는다.
 #[test]
 fn adapter_failures_name_the_request_only() {
@@ -889,7 +912,7 @@ fn http_errors_hide_urls_and_tokens() {
         }
     }
 
-    // 답을 받지 못한 실패. 연결 거부, 시간 초과, 끝나지 않는 리다이렉트, HTTP가 아닌 답, 없는 호스트
+    // 답을 받지 못한 실패. 연결 실패, 시간 초과, 끝나지 않는 리다이렉트, HTTP가 아닌 답, 없는 호스트
     let slow = Server::new(|_, _, _| thread::sleep(Duration::from_millis(300)));
     let around = Server::new(|_, r, stream| {
         let to = format!("http://{}{}", r.header("host"), r.uri);
@@ -1097,7 +1120,7 @@ fn a_slow_connection_ends_at_the_connect_limit() {
                     queued.push(stream);
                     false
                 }
-                Err(e) => e.kind() == std::io::ErrorKind::TimedOut,
+                Err(e) => e.kind() == ErrorKind::TimedOut,
             },
         );
     assert!(full, "대기열을 채우지 못함: {}", queued.len());
