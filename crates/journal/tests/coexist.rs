@@ -205,6 +205,36 @@ fn prune_deletes_oldest_rows_up_to_the_limit() {
     assert_eq!(count(&path, "hook_events"), 98);
 }
 
+/// 1,000줄마다 트랜잭션을 나눈다. 둘째 묶음이 실패하면 첫 묶음만 남고 둘째 묶음은 통째로 되돌아간다.
+#[test]
+fn failed_second_batch_keeps_the_first_thousand_rows() {
+    let dir = TempDir::new("batches");
+    let path = dir.journal("wal");
+    let writer = Writer::new(&path);
+    // Rust의 표를 먼저 만들어야 트리거를 걸 수 있다
+    writer.append(&[hook(0)]).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "DELETE FROM hook_events;
+         CREATE TRIGGER fail_1500 BEFORE INSERT ON hook_events WHEN NEW.created_at = 1500
+         BEGIN SELECT RAISE(ABORT, 'row 1500'); END;",
+    )
+    .unwrap();
+
+    let records: Vec<_> = (1..=2500).map(hook).collect();
+    let e = writer.append(&records).unwrap_err();
+
+    assert!(e.to_string().contains("row 1500"), "{e}");
+    let kept: (i64, i64, i64) = conn
+        .query_row(
+            "SELECT COUNT(*), MIN(created_at), MAX(created_at) FROM hook_events",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, (1000, 1, 1000));
+}
+
 #[test]
 fn writer_does_not_create_a_missing_journal() {
     let dir = TempDir::new("missing");
