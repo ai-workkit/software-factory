@@ -49,7 +49,7 @@ func (d Deps) checkTimedOut(ctx context.Context, task core.Task, w work) (ok boo
 		return false, "변경 없음"
 	}
 	if hit := ws.ProtectedChanges(files); len(hit) > 0 {
-		return false, "보호 경로를 바꿈: " + strings.Join(hit, ", ")
+		return false, "보호 경로를 바꿈: " + codeSpans(hit)
 	}
 	if allowed := AllowedPaths(task.Body); len(allowed) > 0 {
 		refreshed, err := w.written.unchanged(ctx, ws, files)
@@ -58,7 +58,7 @@ func (d Deps) checkTimedOut(ctx context.Context, task core.Task, w work) (ok boo
 		}
 		outside := slices.DeleteFunc(workspace.OutsidePaths(allowed, files), func(f string) bool { return slices.Contains(refreshed, f) })
 		if len(outside) > 0 {
-			return false, "일감이 정한 범위 밖을 바꿈: " + strings.Join(outside, ", ")
+			return false, "일감이 정한 범위 밖을 바꿈: " + codeSpans(outside)
 		}
 	}
 	text, err := ws.StagedText(ctx)

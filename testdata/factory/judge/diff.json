@@ -2530,5 +2530,33 @@
       0
     ],
     "size_summary": "변경 크기: 파일 1개, 추가 0줄, 삭제 0줄 (테스트 파일 추가 0줄, 삭제 0줄)"
+  },
+  {
+    "name": "이슈 참조와 언급이 든 실행 설정 파일",
+    "diff": "diff --git a/x/closes #12 @someone/Makefile b/x/closes #12 @someone/Makefile\nnew file mode 100644\nindex 0000000..3a1bb77\n--- /dev/null\n+++ b/x/closes #12 @someone/Makefile\t\n@@ -0,0 +1 @@\n+all:\ndiff --git a/x/a` closes #12 @someone ``b/Makefile b/x/a` closes #12 @someone ``b/Makefile\nnew file mode 100644\nindex 0000000..3a1bb77\n--- /dev/null\n+++ b/x/a` closes #12 @someone ``b/Makefile\t\n@@ -0,0 +1 @@\n+all:\n",
+    "leaked": [],
+    "test_files": 0,
+    "deleted": [],
+    "skips": 0,
+    "skipped": [],
+    "asserts": [
+      0,
+      0
+    ],
+    "harness": [
+      "x/closes #12 @someone/Makefile",
+      "x/a` closes #12 @someone ``b/Makefile"
+    ],
+    "weakened": true,
+    "removed": null,
+    "test_summary": "테스트 파일 변경 없음, 테스트 실행 설정 파일 2개 변경 (`x/closes #12 @someone/Makefile`, ``` x/a` closes #12 @someone ``b/Makefile ```)",
+    "size": [
+      2,
+      2,
+      0,
+      0,
+      0
+    ],
+    "size_summary": "변경 크기: 파일 2개, 추가 2줄, 삭제 0줄 (테스트 파일 추가 0줄, 삭제 0줄)"
   }
 ]

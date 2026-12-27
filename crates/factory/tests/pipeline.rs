@@ -689,7 +689,7 @@ fn protected_change_stops_like_go() {
                 says("완료")
             });
             let d = lab.deps(&agent, &[]);
-            let want = format!("에이전트가 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: {target}");
+            let want = format!("에이전트가 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: `{target}`");
             assert_eq!(ended(&d, Outcome::Escalated), want, "{target} {how}");
             assert_eq!(lab.end(), ["escalated|protected_path|1"], "{target} {how}");
             assert!(!lab.pushed(), "{target} {how}");
@@ -993,7 +993,7 @@ fn files_changed_by_a_refreshed_setup_are_checked() {
     let stopped = |why: &str| format!("{WHO} {why}");
     let hit = |file: &str| {
         stopped(&format!(
-            "보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: {file}"
+            "보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: `{file}`"
         ))
     };
     let lock_and_extra = format!("{LOCK}; echo x > extra.sh");
@@ -1016,7 +1016,7 @@ fn files_changed_by_a_refreshed_setup_are_checked() {
             "echo x > extra.sh",
             Some((
                 "out_of_scope",
-                stopped("일감이 정한 범위 밖을 바꿔서 멈췄습니다: extra.sh"),
+                stopped("일감이 정한 범위 밖을 바꿔서 멈췄습니다: `extra.sh`"),
             )),
         ),
         (
@@ -1134,7 +1134,7 @@ fn the_pushed_commit_ignores_hooks_and_merge_head() {
 fn the_lock_file_exception_follows_the_content() {
     const SCOPE: &str = "`deps.txt`, `hello.txt`";
     const EVIL: &str = "locked-a\nlocked-b\nevil\n";
-    let outside = "에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: deps.lock";
+    let outside = "에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: `deps.lock`";
     // (설정, 범위, 둘째 시도에서 에이전트가 쓰는 잠금 파일, 실행 권한을 더하는지, 멈추는 사유)
     let cases = [
         ("max_changed_files: 2\n", SCOPE, None, false, None),
@@ -1152,7 +1152,7 @@ fn the_lock_file_exception_follows_the_content() {
             "",
             Some(EVIL),
             false,
-            Some("바뀐 테스트 파일이 없습니다: deps.lock"),
+            Some("바뀐 테스트 파일이 없습니다: `deps.lock`"),
         ),
     ];
     for (extra, scope, lock, executable_bit, stop) in cases {
@@ -1204,7 +1204,7 @@ fn a_timed_out_run_judges_the_lock_file_by_content() {
         (None, "시간 초과 뒤 검증: 실패 (grep -q ok hello.txt)"),
         (
             Some("locked-a\nlocked-b\nevil\n"),
-            "시간 초과 뒤 검증: 실패 (일감이 정한 범위 밖을 바꿈: deps.lock)",
+            "시간 초과 뒤 검증: 실패 (일감이 정한 범위 밖을 바꿈: `deps.lock`)",
         ),
     ] {
         let config = "setup:\n  - sh prepare.sh\nrefresh_setup_on: [deps.txt, deps.lock]\nverify:\n  - grep -q ok hello.txt\n";
@@ -1316,7 +1316,7 @@ fn a_replace_ref_does_not_hide_a_protected_change() {
     });
     let d = lab.deps(&agent, &[]);
     let detail = ended(&d, Outcome::Escalated);
-    let want = "에이전트가 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: ci/x";
+    let want = "에이전트가 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: `ci/x`";
     assert!(detail.contains(want), "{detail}");
     assert!(!lab.pushed());
 }
@@ -1339,7 +1339,7 @@ fn changes_out_of_scope_or_too_many_stop() {
     let why = ended(&d, Outcome::Escalated);
     assert_eq!(
         why,
-        "에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: b.txt"
+        "에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: `b.txt`"
     );
     assert_eq!(
         lab.end(),
@@ -1682,9 +1682,13 @@ fn a_timed_out_run_does_not_verify_a_refused_change() {
         (
             ".github/workflows/ci.yml",
             "on: push\n",
-            "보호 경로를 바꿈: .github/workflows/ci.yml",
+            "보호 경로를 바꿈: `.github/workflows/ci.yml`",
         ),
-        ("other.txt", "밖\n", "일감이 정한 범위 밖을 바꿈: other.txt"),
+        (
+            "other.txt",
+            "밖\n",
+            "일감이 정한 범위 밖을 바꿈: `other.txt`",
+        ),
         (
             "hello.txt",
             "ok planted-secret\n",
@@ -3246,5 +3250,95 @@ fn a_subscription_login_is_checked_before_the_run() {
                 .starts_with(b"auth-")
         });
         assert_eq!(left.count(), 0, "확인용 폴더가 남음");
+    }
+}
+
+/// 에이전트가 정하는 경로다. 둘째는 백틱으로 인라인 코드를 벗어나려는 것이다.
+const REF_PATH: &str = "x/closes #12 @someone/Makefile";
+const TICK_PATH: &str = "x/a` closes #12 @someone ``b/Makefile";
+
+/// CommonMark 코드 스팬을 뺀 글이다. 백틱 묶음은 같은 길이의 다음 묶음에서 닫히고, 짝이 없으면 글자로 남는다.
+fn outside_code(s: &str) -> String {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for (i, _) in s.match_indices('`') {
+        match runs.last_mut() {
+            Some(run) if run.1 == i => run.1 += 1,
+            _ => runs.push((i, i + 1)),
+        }
+    }
+    let (mut out, mut from, mut i) = (String::new(), 0, 0);
+    while i < runs.len() {
+        let (start, end) = runs[i];
+        if let Some(n) = runs[i + 1..].iter().position(|r| r.1 - r.0 == end - start) {
+            out += &s[from..start];
+            i += n + 1;
+            from = runs[i].1;
+        }
+        i += 1;
+    }
+    out + &s[from..]
+}
+
+fn paths_only_in_code(text: &str) {
+    for span in [format!("`{REF_PATH}`"), format!("``` {TICK_PATH} ```")] {
+        assert!(text.contains(&span), "{span}\n{text}");
+    }
+    let out = outside_code(text);
+    assert!(!out.contains("#12") && !out.contains("@someone"), "{text}");
+}
+
+fn writes_ref_paths(cx: &Cancel, tree: &Path, stall: bool) -> Answer {
+    write(tree.join("hello.txt"), "ok\n");
+    for path in [REF_PATH, TICK_PATH] {
+        fs::create_dir_all(tree.join(path).parent().unwrap()).unwrap();
+        write(tree.join(path), "all:\n");
+    }
+    if !stall {
+        return says("완료");
+    }
+    let why = cx.sleep(Duration::from_secs(600)).unwrap_err();
+    let answer = AgentAnswer::default();
+    Err(AgentError::Stopped { why, answer })
+}
+
+/// Go `TestRun_HarnessPathsInBodyStayInCode`.
+#[test]
+fn harness_paths_in_the_body_stay_in_code() {
+    let lab = Lab::plain();
+    let agent = Bot::new(|cx, tree, _, _| writes_ref_paths(cx, tree, false));
+    ended(&lab.deps(&agent, &[]), Outcome::Published);
+    paths_only_in_code(lab.world.opened.lock().unwrap()[0].body.as_str());
+}
+
+/// Go `TestRun_StopReasonPathsStayInCode`, `TestTimeout_RefusedPathsStayInCode`.
+#[test]
+fn stop_reason_paths_stay_in_code() {
+    let protected = format!("{VERIFY}protected_paths: [x/]\n");
+    let required = format!("{VERIFY}require_tests_for: [x/]\n");
+    let scope = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: `hello.txt`\n");
+    for (config, body, stall, head) in [
+        (protected.as_str(), BODY, false, "보호 경로를 바꿔서"),
+        (VERIFY, scope.as_str(), false, "범위 밖을 바꿔서"),
+        (
+            required.as_str(),
+            BODY,
+            false,
+            "바뀐 테스트 파일이 없습니다",
+        ),
+        (protected.as_str(), BODY, true, "보호 경로를 바꿈"),
+        (VERIFY, scope.as_str(), true, "범위 밖을 바꿈"),
+    ] {
+        let lab = Lab::new(&[(".factory.yaml", config)]);
+        lab.edit(|t| t.body = body.to_string());
+        let agent = Bot::new(move |cx, tree, _, _| writes_ref_paths(cx, tree, stall));
+        let mut d = lab.deps(&agent, &[]);
+        if stall {
+            d.max_duration = Duration::from_secs(8);
+        }
+        let why = ended(&d, Outcome::Escalated);
+        assert!(why.contains(head), "{why}");
+        let comments = lab.world.comments.lock().unwrap();
+        paths_only_in_code(comments.last().unwrap());
+        assert!(!lab.pushed(), "{head}");
     }
 }

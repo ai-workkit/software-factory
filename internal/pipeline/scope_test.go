@@ -65,7 +65,7 @@ func TestRun_StopsOnChangesOutsideAllowedPaths(t *testing.T) {
 	if err != nil || res.Outcome != core.OutcomeEscalated {
 		t.Fatalf("결과 = %+v, 오류 = %v", res, err)
 	}
-	if want := "에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: app/b.txt"; !strings.Contains(res.Detail, want) || strings.Contains(res.Detail, "docs/a.md") {
+	if want := "에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: `app/b.txt`"; !strings.Contains(res.Detail, want) || strings.Contains(res.Detail, "docs/a.md") {
 		t.Errorf("사유 = %q, %q가 들어가고 docs/a.md는 빠져야 함", res.Detail, want)
 	}
 	if !strings.Contains(f.prompts[0], "\n"+fence("allowed-paths", "docs/")+"\n") {

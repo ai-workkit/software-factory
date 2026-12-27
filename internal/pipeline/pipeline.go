@@ -494,7 +494,7 @@ func (d Deps) implement(ctx context.Context, task core.Task, run int64, human st
 			d.step(run, attempt, journal.StepRequireTests, started, len(untested) == 0, strings.Join(untested, ", "))
 			if len(untested) > 0 {
 				exhausted = core.CauseTestsMissing
-				reason = "테스트가 따라야 하는 경로(require_tests_for)의 파일을 바꿨지만 바뀐 테스트 파일이 없습니다: " + strings.Join(untested, ", ")
+				reason = "테스트가 따라야 하는 경로(require_tests_for)의 파일을 바꿨지만 바뀐 테스트 파일이 없습니다: " + codeSpans(untested)
 				feedback = feedbackTestsMissing(untested)
 				continue
 			}
@@ -706,12 +706,12 @@ func (d Deps) pathCheck(ctx context.Context, attempt int, ws *workspace.Workspac
 		return halted(attempt, core.OutcomeEscalated, cause, headEscalate, detail), true, nil
 	}
 	if hit := ws.ProtectedChanges(files); len(hit) > 0 {
-		return stop(core.CauseProtected, who+" 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: "+strings.Join(hit, ", "))
+		return stop(core.CauseProtected, who+" 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: "+codeSpans(hit))
 	}
 	if len(allowed) > 0 {
 		outside := slices.DeleteFunc(workspace.OutsidePaths(allowed, files), func(f string) bool { return slices.Contains(refreshed, f) })
 		if len(outside) > 0 {
-			return stop(core.CauseOutOfScope, who+" 일감이 정한 범위 밖을 바꿔서 멈췄습니다: "+strings.Join(outside, ", "))
+			return stop(core.CauseOutOfScope, who+" 일감이 정한 범위 밖을 바꿔서 멈췄습니다: "+codeSpans(outside))
 		}
 	}
 	if ws.MaxFiles > 0 {
