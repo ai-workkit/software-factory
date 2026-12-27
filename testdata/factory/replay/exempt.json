@@ -13,5 +13,10 @@
     "cause": "usage_limit",
     "why": "재생이 줄을 쓰지 않고 1로 끝남",
     "test": "a_usage_limit_returns_the_task"
+  },
+  {
+    "cause": "author",
+    "why": "이어 가기만 적는 원인이고 재생은 새 일감의 실행만 돌림",
+    "test": "a_resume_before_push_is_refused_for_an_unknown_author"
   }
 ]

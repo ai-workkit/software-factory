@@ -95,6 +95,8 @@ named! {
         TestsWeakened = "tests_weakened",
         /// 에이전트가 답이 필요한 질문을 남김 (agent.ask_questions)
         Question = "question",
+        /// 이어 가던 실행의 일감 작성자가 허용 목록에 없음
+        Author = "author",
     }
 }
 

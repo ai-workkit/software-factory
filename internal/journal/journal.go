@@ -659,6 +659,13 @@ func (j *Journal) Done(run int64, name string) (Step, bool, error) {
 	return s, err == nil, err
 }
 
+// Published는 그 일감을 끝까지 올린 실행이 있는지다. 재작업은 이런 일감에서만 연다.
+func (j *Journal) Published(taskID string) (bool, error) {
+	var ok bool
+	err := j.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM runs WHERE task_id = ? AND outcome = ?)`, taskID, core.OutcomePublished).Scan(&ok)
+	return ok, err
+}
+
 // LastHandled는 그 일감에서 끝까지 간 마지막 실행이 시작된 때다. 없으면 zero다.
 // 도중에 멈춰 버려진 실행(interrupted)은 세지 않는다.
 func (j *Journal) LastHandled(taskID string) (time.Time, error) {

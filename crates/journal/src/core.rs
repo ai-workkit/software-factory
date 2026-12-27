@@ -618,6 +618,15 @@ impl CoreJournal {
         )
     }
 
+    /// 그 일감을 끝까지 올린 실행이 있는지다. 재작업은 이런 일감에서만 연다.
+    pub fn published(&self, task_id: &str) -> Result<bool, JournalError> {
+        self.one(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE task_id = ?1 AND outcome = 'published')",
+            [task_id],
+            |r| r.get(0),
+        )
+    }
+
     /// 그 일감에서 끝까지 간 마지막 실행이 시작된 때. 도중에 멈춰 버려진 실행(`interrupted`)은 세지 않는다.
     pub fn last_handled(&self, task_id: &str) -> Result<Option<i64>, JournalError> {
         self.one(

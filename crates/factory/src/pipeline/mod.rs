@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gocompat::gofmt::quote;
 use jiff::Zoned;
 
 pub use poll::{poll, Results};
@@ -197,6 +198,13 @@ struct Halt {
 }
 
 impl Deps {
+    /// 일감의 작성자가 허용 목록 밖이면 그 사유다. 새 일감, 재작업, 이어 가기가 창구에서 방금 읽은 일감으로 묻는다.
+    fn author_refusal(&self, task: &Task) -> Option<String> {
+        let allowed = &self.allowed_authors;
+        let refused = !allowed.is_empty() && !allowed.contains(&task.author);
+        refused.then(|| format!("작성자 {}가 허용 목록에 없습니다.", quote(&task.author)))
+    }
+
     fn mask(&self, text: &str) -> Masked {
         self.masker.text(text)
     }

@@ -249,6 +249,10 @@ impl Recorder {
         self.journal.unfinished()
     }
 
+    pub(super) fn published(&self, task: &str) -> Result<bool> {
+        self.journal.published(task)
+    }
+
     /// 이 일감에서 끝까지 간 마지막 실행이 시작된 때다. 없으면 가장 이른 때라 모든 요청이 그 뒤다.
     pub(super) fn last_handled(&self, task: &str) -> Result<Timestamp> {
         let at = self.journal.last_handled(task)?;

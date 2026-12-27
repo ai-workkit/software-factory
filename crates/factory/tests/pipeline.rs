@@ -592,6 +592,134 @@ fn unknown_author_is_skipped() {
     assert_eq!(ended(&d, Outcome::Published), "");
 }
 
+/// 작성자 `kim`을 허용하지 않는 설정이다. 일감의 작성자는 `kim`이다.
+const REFUSED: &str = "작성자 \"kim\"가 허용 목록에 없습니다.";
+
+/// 거절을 알린 코멘트와 알림의 수다.
+fn refusals(lab: &Lab) -> (usize, usize) {
+    let told = |all: &Mutex<Vec<String>>| {
+        let all = all.lock().unwrap();
+        all.iter().filter(|text| text.contains(REFUSED)).count()
+    };
+    (told(&lab.world.comments), told(&lab.world.notices))
+}
+
+/// 작성자를 목록에서 빼면 사람의 수정 요청에도 에이전트를 부르지 않고 한 번만 알린다.
+#[test]
+fn a_rework_is_refused_for_an_unknown_author() {
+    let lab = Lab::plain();
+    let mut d = lab.deps(&writes("ok\n"), &[]);
+    let agent = writes("ok 다시\n");
+    published_then(&lab, &mut d, Arc::clone(&agent));
+    d.allowed_authors = vec!["lee".into()];
+    let head = lab.head();
+    for _ in 0..3 {
+        assert!(polled(&d).is_empty());
+        lab.ask("또 고쳐 주세요");
+    }
+    assert!(agent.prompts().is_empty());
+    assert_eq!((lab.head(), lab.end()), (head, vec!["published||1".into()]));
+    assert_eq!(refusals(&lab), (1, 1));
+
+    d.allowed_authors.push("kim".into());
+    let r = polled(&d).remove("T-1").unwrap();
+    assert_eq!(r.outcome, Some(Outcome::Published), "{r:?}");
+    assert_eq!(agent.prompts().len(), 1);
+}
+
+/// 사람이 `review`로 바꾼 일감은 수정 요청이 와도 고치지 않는다. 실패로 닫힌 실행은 올린 기록이 아니다.
+#[test]
+fn a_task_the_factory_never_published_is_not_reworked() {
+    for earlier in [None, Some(Outcome::Failed), Some(Outcome::Interrupted)] {
+        let lab = Lab::plain();
+        let agent = writes("ok\n");
+        let d = lab.deps(&agent, &[]);
+        git(Path::new(&lab.remote), &["branch", &branch_for("T-1")]);
+        lab.edit(|t| t.status = Status::Review);
+        if let Some(outcome) = earlier {
+            left_open(&lab, outcome.as_str());
+        }
+        lab.ask("고쳐 주세요");
+        assert!(polled(&d).is_empty(), "{earlier:?}");
+        assert!(agent.prompts().is_empty(), "{earlier:?}");
+        assert_eq!(lab.end().len(), usize::from(earlier.is_some()));
+        assert_eq!(lab.world.asked.lock().unwrap().len(), 1, "요청을 조회함");
+    }
+}
+
+/// 저널에 실행 하나를 적는다. `outcome`이 비면 올리기 전에 멈춰 닫히지 않은 실행이다.
+fn left_open(lab: &Lab, outcome: &str) {
+    let db = rusqlite::Connection::open(lab.state().join("journal.db")).unwrap();
+    let sql = "INSERT INTO runs (task_id, title, bug, started_at, ended_at, outcome)
+               VALUES ('T-1', '헬로 추가', 0, 1, CASE ?1 WHEN '' THEN NULL ELSE 2 END, ?1)";
+    db.execute(sql, [outcome]).unwrap();
+}
+
+/// 올리기 전에 멈춘 실행은 작성자를 다시 보고, 목록 밖이면 닫기만 한다.
+#[test]
+fn a_resume_before_push_is_refused_for_an_unknown_author() {
+    for (allowed, calls) in [("lee", 0), ("kim", 1)] {
+        let lab = Lab::plain();
+        let agent = writes("ok\n");
+        let mut d = lab.deps(&agent, &[]);
+        d.allowed_authors = vec![allowed.into()];
+        left_open(&lab, "");
+        lab.edit(|t| t.status = Status::InProgress);
+        for _ in 0..3 {
+            polled(&d);
+        }
+        assert_eq!(agent.prompts().len(), calls, "{allowed}");
+        if calls == 0 {
+            assert_eq!(lab.end(), ["skipped|author|0"]);
+            assert_eq!(refusals(&lab), (1, 1));
+            assert!(!lab.pushed() && lab.status() == Status::InProgress);
+        } else {
+            assert_eq!(lab.end(), ["interrupted||0", "published||1"]);
+        }
+    }
+}
+
+/// 올리기 전에 멈춘 재작업 실행(일감은 `review`)은 다시 시작하지 않으므로 전처럼 `interrupted`로만 닫는다.
+#[test]
+fn a_stopped_rework_of_an_unknown_author_is_closed_as_interrupted() {
+    let lab = Lab::plain();
+    let mut d = lab.deps(&writes("ok\n"), &[]);
+    d.allowed_authors = vec!["lee".into()];
+    left_open(&lab, "");
+    lab.edit(|t| t.status = Status::Review);
+    polled(&d);
+    assert_eq!(lab.end(), ["interrupted||0"]);
+    assert_eq!(refusals(&lab), (0, 0));
+}
+
+/// 브랜치를 올린 실행도 작성자가 목록 밖이면 검토 요청을 열지 않고 닫는다. 에이전트는 어느 쪽이든 다시 부르지 않는다.
+#[test]
+fn a_resume_after_push_is_refused_for_an_unknown_author() {
+    for (allowed, opened) in [("lee", 0), ("kim", 1)] {
+        let lab = Lab::plain();
+        let agent = writes("ok\n");
+        let mut d = lab.deps(&agent, &[]);
+        *lab.world.open_error.lock().unwrap() = Some("연결 실패".into());
+        go(&d).unwrap_err();
+        *lab.world.open_error.lock().unwrap() = None;
+        d.allowed_authors = vec![allowed.into()];
+        for _ in 0..3 {
+            polled(&d);
+        }
+        assert_eq!(agent.prompts().len(), 1);
+        assert_eq!(lab.world.opened.lock().unwrap().len(), opened, "{allowed}");
+        if opened == 0 {
+            assert_eq!(lab.end(), ["skipped|author|1"]);
+            assert_eq!(refusals(&lab), (1, 1));
+            assert_eq!(lab.status(), Status::InProgress);
+            let notices = lab.world.notices.lock().unwrap();
+            assert!(notices[0].contains("factory/T-1"), "{notices:?}");
+        } else {
+            assert_eq!(lab.end(), ["published||1"]);
+        }
+    }
+}
+
 #[test]
 fn a_task_without_criteria_or_with_open_blockers_is_not_started() {
     let lab = Lab::plain();

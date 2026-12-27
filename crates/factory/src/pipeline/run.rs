@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gocompat::gofmt::{duration, quote};
+use gocompat::gofmt::duration;
 use jiff::Zoned;
 use journal::step;
 use sha2::{Digest, Sha256};
@@ -76,8 +76,7 @@ pub fn run(cx: &Cancel, d: &Deps, id: &str) -> Result<RunResult, RunError> {
         };
         Ok(d.halt(cx, &task, None, 0, &halt, &[]))
     };
-    if !d.allowed_authors.is_empty() && !d.allowed_authors.contains(&task.author) {
-        let detail = format!("작성자 {}가 허용 목록에 없습니다.", quote(&task.author));
+    if let Some(detail) = d.author_refusal(&task) {
         return refuse(Outcome::Skipped, HEAD_SKIPPED, detail);
     }
     // 명세 검사를 켜면 여기서 거르지 않고 실행을 연 뒤 같은 문제를 질문으로 남긴다

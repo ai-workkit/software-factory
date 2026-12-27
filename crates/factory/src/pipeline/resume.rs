@@ -5,8 +5,9 @@ use ::journal::{step, OpenRun};
 use super::poll::{Agents, Results};
 use super::publish::NOTE_OPENED;
 use super::run::{Begin, NOTE_MISMATCH};
-use super::{journal, Deps, RunError, RunResult, HEAD_FAILED, NOTICE_TAIL};
-use crate::core::{Outcome, Status, Task};
+use super::{journal, Deps, Halt, RunError, RunResult, HEAD_FAILED, HEAD_SKIPPED, NOTICE_TAIL};
+use crate::core::{Cause, Outcome, Status, Task};
+use crate::io::workspace::branch_for;
 use crate::judge::outgoing::Masked;
 use crate::judge::spec::visible;
 use crate::roles::Cancel;
@@ -44,7 +45,7 @@ impl Deps {
         Ok(Agents::Available)
     }
 
-    /// 일감이 더는 진행 중이 아니어서 실행을 닫기만 했으면 `None`이다.
+    /// 일감이 더는 진행 중이 아니거나 작성자 때문에 거절해 실행을 닫기만 했으면 `None`이다.
     fn resume_run(
         &self,
         cx: &Cancel,
@@ -52,7 +53,28 @@ impl Deps {
         task: &Task,
     ) -> Result<Option<Result<RunResult, RunError>>, String> {
         let id = &task.id;
-        if let Some(push) = self.recorder.done(run.id, step::PUSH).map_err(journal)? {
+        let push = self.recorder.done(run.id, step::PUSH).map_err(journal)?;
+        // 작성자를 허용 목록에서 뺐으면 올린 브랜치의 남은 단계도, 처음부터 다시 하는 것도 하지 않고 실행을 닫는다.
+        // 닫아야 `poll`마다 다시 걸리지 않는다. 접수하지 않은 일감처럼 결과에 세지 않는다
+        let goes_on = push.is_some() || task.status == Status::InProgress;
+        if let Some(mut detail) = self.author_refusal(task).filter(|_| goes_on) {
+            let attempts = push.as_ref().map_or(0, |push| push.attempt);
+            if push.is_some() {
+                let branch = branch_for(id);
+                detail.push_str(&format!(
+                    " 올려 둔 브랜치 {branch}은 그대로 두고 남은 단계를 하지 않았습니다."
+                ));
+            }
+            let halt = Halt {
+                outcome: Outcome::Skipped,
+                cause: Some(Cause::Author),
+                headline: HEAD_SKIPPED,
+                detail,
+            };
+            self.halt(cx, task, Some(run.id), attempts, &halt, &[]);
+            return Ok(None);
+        }
+        if let Some(push) = push {
             self.log.line(&format!("{id} 올린 뒤 단계부터 이어 감"));
             // 문서 불일치 줄은 저널의 에이전트 단계에서 다시 읽어 실행 기록에 남긴다
             let answered = self.recorder.done(run.id, step::AGENT).map_err(journal)?;

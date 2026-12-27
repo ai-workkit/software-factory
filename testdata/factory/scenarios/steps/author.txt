@@ -1,0 +1,32 @@
+# 허용 목록 밖 작성자의 일감은 재작업도 이어 가기도 에이전트에 가지 않는다. localmd 일감은 작성자가 비어 있어 목록을 적으면 모두 밖이다.
+sh sh task.sh a T-1 "올린 것" high
+factory 0 -c p/a/factory.yaml poll
+sh cp p/a/factory.yaml p/a/open.yaml && sed 's/{kind: localmd}/{kind: localmd, allowed_authors: [owner]}/' p/a/open.yaml > p/a/closed.yaml
+# 팩토리가 올린 적 없이 사람이 review로 둔 일감
+sh sh task.sh a T-2 "손으로 올린 것" high && sed 's/status: ready/status: review/' p/a/tasks/T-2.md > p/a/T-2 && mv p/a/T-2 p/a/tasks/T-2.md
+sh git -C p/a/remote.git branch factory/T-2 factory/T-1
+sh sleep 0.05; echo '고쳐 주세요' > p/a/changes/T-1.review.md; echo '고쳐 주세요' > p/a/changes/T-2.review.md
+factory 0 -c p/a/closed.yaml poll
+factory 0 -c p/a/closed.yaml poll
+sh test "$(grep -c '허용 목록에 없습니다' p/a/tasks/T-1.md)" = 1
+sh ! grep -q '허용 목록' p/a/tasks/T-2.md
+sql SELECT count(*) = 1 FROM runs
+sql SELECT count(*) = 1 FROM steps WHERE name = 'agent'
+# 올리기 전에 죽은 실행
+sh rm p/a/changes/T-1.review.md p/a/changes/T-2.review.md
+sh sh task.sh a T-3 "올리기 전에 멈춤" high && echo 'kill -9 $PPID' > p/a/act.sh
+factory KILL -c p/a/open.yaml poll
+factory 0 -c p/a/closed.yaml poll
+factory 0 -c p/a/closed.yaml poll
+sql SELECT count(*) = 1 FROM runs WHERE task_id = 'T-3' AND outcome = 'skipped' AND cause = 'author'
+sql SELECT count(*) = 2 FROM runs
+# 올린 뒤에 멈춘 실행
+sh rm p/a/act.sh && sh task.sh a T-4 "올린 뒤 멈춤" high && mv p/a/changes p/a/kept && echo 막음 > p/a/changes
+factory 0 -c p/a/open.yaml poll
+sees T-4 실패: 검토 요청 열기
+factory 0 -c p/a/closed.yaml poll
+factory 0 -c p/a/closed.yaml poll
+sql SELECT count(*) = 1 FROM runs WHERE task_id = 'T-4' AND outcome = 'skipped' AND cause = 'author'
+sql SELECT count(*) = 0 FROM runs WHERE ended_at IS NULL
+sql SELECT count(*) = 0 FROM steps WHERE run_id = (SELECT max(id) FROM runs) AND name = 'open_cr' AND ok = 1
+factory 0 -c p/a/closed.yaml stats

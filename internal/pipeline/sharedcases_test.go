@@ -705,6 +705,9 @@ func TestReworkCandidates_SharedCases(t *testing.T) {
 		d, f := setup(t, tasks...)
 		p := &askedPublisher{fakes: f}
 		d.Publisher = p
+		for _, id := range c.Review {
+			markPublished(t, d, id)
+		}
 		for _, id := range c.Unfinished {
 			if _, err := d.Journal.Start(id, "제목", false, d.Now()); err != nil {
 				t.Fatal(err)
