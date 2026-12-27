@@ -18,7 +18,7 @@ sh sed 's|^if .*|if grep -q b deps.txt; then echo x > extra.sh; fi|' p/a/source/
 sh sh task.sh a T-3 "범위 밖의 새 파일" high && printf '\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n' >> p/a/tasks/T-3.md
 factory 0 -c p/a/factory.yaml poll
 sees T-3: escalated
-sees 다시 돌린 준비 명령이 일감이 정한 범위 밖을 바꿔서 멈췄습니다: extra.sh
+sees 다시 돌린 준비 명령이 일감이 정한 범위 밖을 바꿔서 멈췄습니다: `extra.sh`
 sql SELECT cause = 'out_of_scope' FROM runs ORDER BY id DESC LIMIT 1
 sh echo 'max_changed_files: 2' >> p/a/source/.factory.yaml && sh commit.sh a
 sh sh task.sh a T-4 "파일 수 상한" high
@@ -48,7 +48,7 @@ sh echo 'if grep -q b deps.txt; then echo evil >> deps.lock; echo ok > hello.txt
 sh sh task.sh a T-7 "잠금 파일에 더한 줄" high && printf '\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n' >> p/a/tasks/T-7.md
 factory 0 -c p/a/factory.yaml poll
 sees T-7: escalated
-sees 에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: deps.lock
+sees 에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: `deps.lock`
 sql SELECT cause = 'out_of_scope' AND attempts = 2 FROM runs ORDER BY id DESC LIMIT 1
 sh test ! -e p/a/pushes.log
 # 준비 명령이 쓴 그대로 둔 잠금 파일은 다음 시도에서도 올라간다

@@ -25,7 +25,7 @@ use crate::judge::answer::{
     parse_spec_check, questions, AgentOutput, Verdict, SUBTYPE_MAX_BUDGET,
 };
 use crate::judge::diff::{
-    count_test_changes, dependency_note, leaked_secrets, size, test_files, TestChange,
+    code_spans, count_test_changes, dependency_note, leaked_secrets, size, test_files, TestChange,
 };
 use crate::judge::outgoing::{context_note, Masked};
 use crate::judge::paths::{inside, outside, Rules, CONFIG_PATH};
@@ -920,7 +920,7 @@ impl<'a> Making<'a> {
         if !hit.is_empty() {
             let detail = format!(
                 "{who} 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: {}",
-                hit.join(", ")
+                code_spans(&hit)
             );
             return Err(Exit::escalated(Cause::Protected, detail));
         }
@@ -928,7 +928,7 @@ impl<'a> Making<'a> {
         if !outside.is_empty() {
             let detail = format!(
                 "{who} 일감이 정한 범위 밖을 바꿔서 멈췄습니다: {}",
-                outside.join(", ")
+                code_spans(&outside)
             );
             return Err(Exit::escalated(Cause::OutOfScope, detail));
         }
@@ -1006,7 +1006,7 @@ impl<'a> Making<'a> {
         self.step(step::REQUIRE_TESTS, &started, untested.is_empty(), &names);
         Ok((!untested.is_empty()).then(|| Retry {
             cause: Cause::TestsMissing,
-            reason: format!("테스트가 따라야 하는 경로(require_tests_for)의 파일을 바꿨지만 바뀐 테스트 파일이 없습니다: {names}"),
+            reason: format!("테스트가 따라야 하는 경로(require_tests_for)의 파일을 바꿨지만 바뀐 테스트 파일이 없습니다: {}", code_spans(&untested)),
             feedback: prompt::feedback_tests_missing(&untested),
         }))
     }
@@ -1370,7 +1370,7 @@ impl<'a> Making<'a> {
         }
         let hit = ws.protected_changes(&got.files);
         if !hit.is_empty() {
-            return refused(format!("보호 경로를 바꿈: {}", hit.join(", ")));
+            return refused(format!("보호 경로를 바꿈: {}", code_spans(&hit)));
         }
         let unchanged = match self.unchanged(cx, &got.files) {
             Ok(unchanged) => unchanged,
@@ -1378,7 +1378,7 @@ impl<'a> Making<'a> {
         };
         let outside = self.outside(&got.files, &unchanged);
         if !outside.is_empty() {
-            let outside = outside.join(", ");
+            let outside = code_spans(&outside);
             return refused(format!("일감이 정한 범위 밖을 바꿈: {outside}"));
         }
         let text = match ws.staged_text(cx) {

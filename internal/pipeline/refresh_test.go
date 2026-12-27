@@ -159,11 +159,11 @@ func TestRun_FilesChangedByRefreshedSetupAreChecked(t *testing.T) {
 		cause, detail                 string // 빈 값이면 올라가야 한다
 	}{
 		{"보호 경로인 잠금 파일", protected, scope, lock,
-			core.CauseProtected, who + " 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: deps.lock"},
+			core.CauseProtected, who + " 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: `deps.lock`"},
 		{"보호 경로의 새 파일", protected, scope, "mkdir -p ci && echo x > ci/deploy.sh\n",
-			core.CauseProtected, who + " 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: ci/deploy.sh"},
+			core.CauseProtected, who + " 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: `ci/deploy.sh`"},
 		{"범위 밖의 새 파일", protected, scope, "echo x > extra.sh\n",
-			core.CauseOutOfScope, who + " 일감이 정한 범위 밖을 바꿔서 멈췄습니다: extra.sh"},
+			core.CauseOutOfScope, who + " 일감이 정한 범위 밖을 바꿔서 멈췄습니다: `extra.sh`"},
 		{"파일 수 상한", "max_changed_files: 2\n", "", lock + "echo x > extra.sh\n",
 			core.CauseTooLarge, who + " 바꾼 것까지 파일이 3개가 되어 상한 2개(max_changed_files)를 넘었습니다."},
 		// 보호 경로가 아닌 잠금 파일은 범위 밖이어도 올라가고 파일 수에도 세지 않는다
@@ -282,7 +282,7 @@ func TestRun_LockFileExceptionFollowsContent(t *testing.T) {
 	t.Parallel()
 	const scope = "`deps.txt`, `hello.txt`"
 	const script = "grep -q locked-b deps.lock || sed s/^/locked-/ deps.txt > deps.lock\n"
-	outside := "에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: deps.lock"
+	outside := "에이전트가 일감이 정한 범위 밖을 바꿔서 멈췄습니다: `deps.lock`"
 	cases := []struct {
 		name, config, scope string
 		lock, mode          string // 둘째 시도에서 에이전트가 잠금 파일에 하는 일
@@ -292,7 +292,7 @@ func TestRun_LockFileExceptionFollowsContent(t *testing.T) {
 		{"내용을 바꿈", "", scope, "locked-a\nlocked-b\nevil\n", "", outside},
 		{"실행 권한을 더함", "", scope, "", "x", outside},
 		{"파일 수에 셈", "max_changed_files: 2\n", "", "locked-a\nlocked-b\nevil\n", "", "에이전트가 파일 3개를 바꿔 상한 2개"},
-		{"테스트를 요구함", "require_tests_for: [deps.lock]\n", "", "locked-a\nlocked-b\nevil\n", "", "바뀐 테스트 파일이 없습니다: deps.lock"},
+		{"테스트를 요구함", "require_tests_for: [deps.lock]\n", "", "locked-a\nlocked-b\nevil\n", "", "바뀐 테스트 파일이 없습니다: `deps.lock`"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -426,7 +426,7 @@ func TestRun_ReplaceRefDoesNotHideProtectedChange(t *testing.T) {
 	})
 
 	res, err := Run(context.Background(), d, "T-1")
-	const want = "에이전트가 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: ci/x"
+	const want = "에이전트가 보호 경로를 바꿔서 멈췄습니다. 이 경로는 사람이 직접 고칩니다: `ci/x`"
 	if err != nil || res.Outcome != core.OutcomeEscalated || res.Attempts != 2 || !strings.Contains(res.Detail, want) {
 		t.Fatalf("결과 = %+v, 오류 = %v", res, err)
 	}

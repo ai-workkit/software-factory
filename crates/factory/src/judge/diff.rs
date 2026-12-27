@@ -681,8 +681,8 @@ fn code_span(path: &str) -> String {
 }
 
 /// 경로들을 저마다 인라인 코드로 적어 한 줄로 잇는다.
-pub(super) fn code_spans(paths: &[String]) -> String {
-    let spans: Vec<String> = paths.iter().map(|p| code_span(p)).collect();
+pub(crate) fn code_spans<S: AsRef<str>>(paths: &[S]) -> String {
+    let spans: Vec<String> = paths.iter().map(|p| code_span(p.as_ref())).collect();
     spans.join(", ")
 }
 
