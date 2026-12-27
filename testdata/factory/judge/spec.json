@@ -383,8 +383,16 @@
     ],
     "allowed_paths": [],
     "allows_test_deletion": false,
-    "sanitized": "## 완료 조건\n\n- 고쳐도 되는 경로: `src/`\n## 배경\n- allowed paths: `x`\n",
-    "title": "## 완료 조건\n\n- 고쳐도 되는 경로: `src/`\n## 배경\n- allowed paths: `x`\n"
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- 고쳐도 되는 경로: `src/`\n## 배경\n- allowed paths: `x`\n",
+    "title": "## 완료 조건\n\n- 고쳐도 되는 경로: `src/`\n## 배경\n- allowed paths: `x`\n",
+    "seen": {
+      "criteria": [
+        "고쳐도 되는 경로: `src/`"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
   },
   {
     "name": "짝이 없는 백틱",
@@ -628,8 +636,16 @@
     ],
     "allowed_paths": [],
     "allows_test_deletion": false,
-    "sanitized": "## 완료 조건\n\n- 하나\n\n## 범위\n\n- 고쳐도 되는 경로: 정하지 않음\n",
-    "title": "## 완료 조건\n\n- 하나\n\n## 범위\n\n- 고쳐도 되는 경로: 정하지 않음\n"
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- 하나\n\n## 범위\n\n- 고쳐도 되는 경로: 정하지 않음\n",
+    "title": "## 완료 조건\n\n- 하나\n\n## 범위\n\n- 고쳐도 되는 경로: 정하지 않음\n",
+    "seen": {
+      "criteria": [
+        "하나"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
   },
   {
     "name": "경로: 문법이 틀린 패턴은 관문을 지남",
@@ -2010,14 +2026,15 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "\n\n## 완료 조건\n\n- a\n",
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n\n\n## 완료 조건\n\n- a\n",
     "title": "\n\n## 완료 조건\n\n- a\n",
     "seen": {
       "criteria": [
         "a"
       ],
       "allowed_paths": [],
-      "allows_test_deletion": false
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
     }
   },
   {
@@ -2744,5 +2761,910 @@
     "allows_test_deletion": false,
     "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n- [^x]: - 고쳐도 되는 경로: `cmd/`\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n- [^x]: - 고쳐도 되는 경로: `cmd/`\n"
+  },
+  {
+    "name": "읽지 못한 허용 경로: 백틱 없는 경로",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도 되는 경로: internal/pipeline/\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도 되는 경로: internal/pipeline/\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도 되는 경로: internal/pipeline/\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 범위가 아닌 절",
+    "body": "## 완료 조건\n\n- a\n\n## 작업\n\n- 고쳐도 되는 경로: `a/`\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 작업\n\n- 고쳐도 되는 경로: `a/`\n",
+    "title": "## 완료 조건\n\n- a\n\n## 작업\n\n- 고쳐도 되는 경로: `a/`\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 다음 줄의 하위 목록",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도 되는 경로:\n  - `a/`\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도 되는 경로:\n  - `a/`\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도 되는 경로:\n  - `a/`\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 목록이 아닌 문단",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n고쳐도 되는 경로: `a/`\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위\n\n고쳐도 되는 경로: `a/`\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n고쳐도 되는 경로: `a/`\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 문단의 「는」 문장",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n고쳐도 되는 경로는 internal/pipeline/ 뿐입니다.\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위\n\n고쳐도 되는 경로는 internal/pipeline/ 뿐입니다.\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n고쳐도 되는 경로는 internal/pipeline/ 뿐입니다.\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 문장 가운데의 이름과 쌍점",
+    "body": "## 완료 조건\n\n- a\n\n이번 일감에서 고쳐도 되는 경로: a.go\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n이번 일감에서 고쳐도 되는 경로: a.go\n",
+    "title": "## 완료 조건\n\n- a\n\n이번 일감에서 고쳐도 되는 경로: a.go\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 문장 가운데의 「는」 문장",
+    "body": "## 완료 조건\n\n- a\n\n이 일감의 고쳐도 되는 경로는 internal/ 입니다.\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n이 일감의 고쳐도 되는 경로는 internal/ 입니다.\n",
+    "title": "## 완료 조건\n\n- a\n\n이 일감의 고쳐도 되는 경로는 internal/ 입니다.\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 아래 목록을 가리키는 문장",
+    "body": "## 완료 조건\n\n- a\n\n고쳐도 되는 경로는 다음과 같음\n\n- `a/`\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "`a/`"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n고쳐도 되는 경로는 다음과 같음\n\n- `a/`\n",
+    "title": "## 완료 조건\n\n- a\n\n고쳐도 되는 경로는 다음과 같음\n\n- `a/`\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "`a/`"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 다른 이름: 수정 가능한 경로",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n- 수정 가능한 경로: `a/`\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위\n\n- 수정 가능한 경로: `a/`\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n- 수정 가능한 경로: `a/`\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 다른 이름: 영어",
+    "body": "## 완료 조건\n\n- a\n\n## Scope\n\n- Editable paths: `a/`\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## Scope\n\n- Editable paths: `a/`\n",
+    "title": "## 완료 조건\n\n- a\n\n## Scope\n\n- Editable paths: `a/`\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 제목으로 적은 이름",
+    "body": "## 완료 조건\n\n- a\n\n### 고쳐도 되는 경로 (필수)\n\n- `a/`\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n### 고쳐도 되는 경로 (필수)\n\n- `a/`\n",
+    "title": "## 완료 조건\n\n- a\n\n### 고쳐도 되는 경로 (필수)\n\n- `a/`\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 굵은 이름",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n- **고쳐도 되는 경로**: `a/`\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위\n\n- **고쳐도 되는 경로**: `a/`\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n- **고쳐도 되는 경로**: `a/`\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 표의 칸",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n| 고쳐도 되는 경로 | a |\n|---|---|\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위\n\n| 고쳐도 되는 경로 | a |\n|---|---|\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n| 고쳐도 되는 경로 | a |\n|---|---|\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 빈칸 없는 이름과 전각 쌍점",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도되는경로： a\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도되는경로： a\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도되는경로： a\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 폭 없는 문자가 든 이름",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도​ 되는 경로: a\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도 되는 경로: a\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도 되는 경로: a\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: Jira 굵게와 색 매크로",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n{color:red}*고쳐도 되는 경로*{color}: a/\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위\n\n{color:red}*고쳐도 되는 경로*{color}: a/\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n{color:red}*고쳐도 되는 경로*{color}: a/\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: HTML 태그 안의 이름",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n<b>Allowed paths</b>: a/\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위\n\n<b>Allowed paths</b>: a/\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n<b>Allowed paths</b>: a/\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 주석 한 줄",
+    "body": "## 완료 조건\n\n- a\n\n<!-- 고쳐도 되는 경로: a/ -->\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n\n",
+    "title": "## 완료 조건\n\n- a\n\n\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 각주의 문단",
+    "body": "## 완료 조건\n\n- a\n\n본문[^a]\n\n[^a]: 고쳐도 되는 경로: a/\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n본문[^a]\n\n[^a]: 고쳐도 되는 경로: a/\n",
+    "title": "## 완료 조건\n\n- a\n\n본문[^a]\n\n[^a]: 고쳐도 되는 경로: a/\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "허용 경로를 적지 않음: 이름을 말하기만 하는 문장",
+    "body": "## 완료 조건\n\n- a\n\n- 고쳐도 되는 경로를 읽지 못하면 `skipped`\n- 허용 경로를 읽는 부분(`prompts.go`)을 고침\n- 일감의 「고쳐도 되는 경로」에서 패턴을 읽음\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "고쳐도 되는 경로를 읽지 못하면 `skipped`",
+      "허용 경로를 읽는 부분(`prompts.go`)을 고침",
+      "일감의 「고쳐도 되는 경로」에서 패턴을 읽음"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 완료 조건\n\n- a\n\n- 고쳐도 되는 경로를 읽지 못하면 `skipped`\n- 허용 경로를 읽는 부분(`prompts.go`)을 고침\n- 일감의 「고쳐도 되는 경로」에서 패턴을 읽음\n",
+    "title": "## 완료 조건\n\n- a\n\n- 고쳐도 되는 경로를 읽지 못하면 `skipped`\n- 허용 경로를 읽는 부분(`prompts.go`)을 고침\n- 일감의 「고쳐도 되는 경로」에서 패턴을 읽음\n"
+  },
+  {
+    "name": "허용 경로를 적지 않음: 이름 뒤에 경로가 없는 문장",
+    "body": "## 완료 조건\n\n- a\n\n허용 경로는 지금처럼 둠\n고쳐도 되는 경로(5의 범위 검사)에 값이 있음\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 완료 조건\n\n- a\n\n허용 경로는 지금처럼 둠\n고쳐도 되는 경로(5의 범위 검사)에 값이 있음\n",
+    "title": "## 완료 조건\n\n- a\n\n허용 경로는 지금처럼 둠\n고쳐도 되는 경로(5의 범위 검사)에 값이 있음\n"
+  },
+  {
+    "name": "허용 경로를 적지 않음: 백틱 안에 예로 든 항목",
+    "body": "## 완료 조건\n\n- a\n\n예: ``- 고쳐도 되는 경로: `docs/` ``\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 완료 조건\n\n- a\n\n예: ``- 고쳐도 되는 경로: `docs/` ``\n",
+    "title": "## 완료 조건\n\n- a\n\n예: ``- 고쳐도 되는 경로: `docs/` ``\n"
+  },
+  {
+    "name": "허용 경로를 적지 않음: 코드 블록 안의 항목",
+    "body": "## 완료 조건\n\n- a\n\n```\n## 범위\n- 고쳐도 되는 경로: a/\n```\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 완료 조건\n\n- a\n\n```\n## 범위\n- 고쳐도 되는 경로: a/\n```\n",
+    "title": "## 완료 조건\n\n- a\n\n```\n## 범위\n- 고쳐도 되는 경로: a/\n```\n"
+  },
+  {
+    "name": "읽지 못한 허용 경로: 완료 조건 절이 없으면 경로 사유가 먼저",
+    "body": "고쳐도 되는 경로: a/\n",
+    "problem": "설명에 `## 완료 조건` 절이 없습니다.",
+    "criteria": [],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n고쳐도 되는 경로: a/\n",
+    "title": "고쳐도 되는 경로: a/\n",
+    "seen": {
+      "criteria": [],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: CR 줄바꿈",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\r- 고쳐도 되는 경로\r- `a`\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위- 고쳐도 되는 경로- `a`\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위- 고쳐도 되는 경로- `a`\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 낫표로 감싼 이름",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n- 「고쳐도 되는 경로」: a\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n## 범위\n\n- 「고쳐도 되는 경로」: a\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n- 「고쳐도 되는 경로」: a\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 등호",
+    "body": "## 완료 조건\n\n- a\n\n고쳐도 되는 경로 = a\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n고쳐도 되는 경로 = a\n",
+    "title": "## 완료 조건\n\n- a\n\n고쳐도 되는 경로 = a\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 복수형",
+    "body": "## 완료 조건\n\n- a\n\n고쳐도 되는 경로들: a\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n고쳐도 되는 경로들: a\n",
+    "title": "## 완료 조건\n\n- a\n\n고쳐도 되는 경로들: a\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 고쳐도 되는 파일",
+    "body": "## 완료 조건\n\n- a\n\n- 고쳐도 되는 파일: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "고쳐도 되는 파일: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- 고쳐도 되는 파일: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- 고쳐도 되는 파일: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "고쳐도 되는 파일: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 고칠 수 있는 경로",
+    "body": "## 완료 조건\n\n- a\n\n- 고칠 수 있는 경로: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "고칠 수 있는 경로: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- 고칠 수 있는 경로: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- 고칠 수 있는 경로: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "고칠 수 있는 경로: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 수정 가능 경로",
+    "body": "## 완료 조건\n\n- a\n\n- 수정 가능 경로: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "수정 가능 경로: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- 수정 가능 경로: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- 수정 가능 경로: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "수정 가능 경로: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 수정 가능한 파일",
+    "body": "## 완료 조건\n\n- a\n\n- 수정 가능한 파일: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "수정 가능한 파일: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- 수정 가능한 파일: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- 수정 가능한 파일: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "수정 가능한 파일: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 수정할 수 있는 경로",
+    "body": "## 완료 조건\n\n- a\n\n- 수정할 수 있는 경로: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "수정할 수 있는 경로: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- 수정할 수 있는 경로: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- 수정할 수 있는 경로: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "수정할 수 있는 경로: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 수정해도 되는 경로",
+    "body": "## 완료 조건\n\n- a\n\n- 수정해도 되는 경로: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "수정해도 되는 경로: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- 수정해도 되는 경로: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- 수정해도 되는 경로: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "수정해도 되는 경로: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 변경 가능한 경로",
+    "body": "## 완료 조건\n\n- a\n\n- 변경 가능한 경로: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "변경 가능한 경로: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- 변경 가능한 경로: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- 변경 가능한 경로: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "변경 가능한 경로: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 변경 가능 경로",
+    "body": "## 완료 조건\n\n- a\n\n- 변경 가능 경로: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "변경 가능 경로: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- 변경 가능 경로: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- 변경 가능 경로: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "변경 가능 경로: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 변경해도 되는 경로",
+    "body": "## 완료 조건\n\n- a\n\n- 변경해도 되는 경로: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "변경해도 되는 경로: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- 변경해도 되는 경로: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- 변경해도 되는 경로: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "변경해도 되는 경로: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 허용 경로",
+    "body": "## 완료 조건\n\n- a\n\n- 허용 경로: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "허용 경로: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- 허용 경로: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- 허용 경로: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "허용 경로: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 허용된 경로",
+    "body": "## 완료 조건\n\n- a\n\n- 허용된 경로: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "허용된 경로: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- 허용된 경로: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- 허용된 경로: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "허용된 경로: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 Allowed paths",
+    "body": "## 완료 조건\n\n- a\n\n- Allowed paths: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "Allowed paths: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- Allowed paths: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- Allowed paths: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "Allowed paths: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 Allowed path",
+    "body": "## 완료 조건\n\n- a\n\n- Allowed path: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "Allowed path: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- Allowed path: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- Allowed path: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "Allowed path: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "읽지 못한 허용 경로: 이름 Allowed files",
+    "body": "## 완료 조건\n\n- a\n\n- Allowed files: a\n",
+    "problem": "",
+    "criteria": [
+      "a",
+      "Allowed files: a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n- Allowed files: a\n",
+    "title": "## 완료 조건\n\n- a\n\n- Allowed files: a\n",
+    "seen": {
+      "criteria": [
+        "a",
+        "Allowed files: a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
+  },
+  {
+    "name": "허용 경로를 적지 않음: 문장 끝의 이름",
+    "body": "## 완료 조건\n\n- a\n\n일감에 적는 것은 고쳐도 되는 경로\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 완료 조건\n\n- a\n\n일감에 적는 것은 고쳐도 되는 경로\n",
+    "title": "## 완료 조건\n\n- a\n\n일감에 적는 것은 고쳐도 되는 경로\n"
+  },
+  {
+    "name": "허용 경로를 적지 않음: 문장 가운데의 「아래」",
+    "body": "## 완료 조건\n\n- a\n\n이 설정의 허용 경로는 아래 절에서 설명\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 완료 조건\n\n- a\n\n이 설정의 허용 경로는 아래 절에서 설명\n",
+    "title": "## 완료 조건\n\n- a\n\n이 설정의 허용 경로는 아래 절에서 설명\n"
+  },
+  {
+    "name": "허용 경로를 적지 않음: 문장 가운데의 경로 언급",
+    "body": "## 완료 조건\n\n- a\n\n설정의 허용 경로 `a.yaml` 검사를 고침\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 완료 조건\n\n- a\n\n설정의 허용 경로 `a.yaml` 검사를 고침\n",
+    "title": "## 완료 조건\n\n- a\n\n설정의 허용 경로 `a.yaml` 검사를 고침\n"
+  },
+  {
+    "name": "값의 문제: 읽지 못했다는 표시를 붙이지 않음",
+    "body": "## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도 되는 경로: ` `\n",
+    "problem": "`고쳐도 되는 경로`의 1번째 값은 경로 패턴으로 볼 수 없습니다(빈 값). 백틱 하나에 공백 없는 경로 하나만 적어 주세요.",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도 되는 경로: ` `\n",
+    "title": "## 완료 조건\n\n- a\n\n## 범위\n\n- 고쳐도 되는 경로: ` `\n"
+  },
+  {
+    "name": "읽지 못한 허용 경로: 굵은 이름 뒤의 괄호 설명",
+    "body": "## 완료 조건\n\n- a\n\n**고쳐도 되는 경로** (필수): a\n",
+    "problem": "",
+    "criteria": [
+      "a"
+    ],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: (읽지 못함)\n\n## 완료 조건\n\n- a\n\n**고쳐도 되는 경로** (필수): a\n",
+    "title": "## 완료 조건\n\n- a\n\n**고쳐도 되는 경로** (필수): a\n",
+    "seen": {
+      "criteria": [
+        "a"
+      ],
+      "allowed_paths": [],
+      "allows_test_deletion": false,
+      "problem": "허용 경로를 적은 것으로 보이는데 읽은 패턴이 없습니다. 제목에 `범위`나 `scope`가 든 절에 ``- 고쳐도 되는 경로: `docs/`, `README.md` `` 모양의 목록 항목으로, 경로를 백틱으로 감싸 적어 주세요. 경로를 제한하지 않으려면 그 줄을 지워 주세요."
+    }
   }
 ]

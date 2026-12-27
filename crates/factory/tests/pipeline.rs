@@ -1529,6 +1529,61 @@ fn a_lost_scope_stops_before_the_agent() {
     assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
 }
 
+/// 적은 허용 경로를 읽지 못한 일감은 새 일감과 재작업 모두 에이전트를 부르기 전에 멈추고 형식을 알린다. 명세 검사도 부르지 않는다.
+#[test]
+fn an_unread_scope_stops_before_the_agent() {
+    let unread = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: hello.txt\n");
+    let why = "읽은 패턴이 없습니다";
+    let lab = Lab::plain();
+    let agent = writes("ok\n");
+    let checker = Bot::new(|_, _, _, _| panic!("명세 검사를 부름"));
+    let mut d = lab.deps(&agent, &[]);
+    lab.edit(|t| t.body.clone_from(&unread));
+    for spec_checker in [None, Some(Arc::clone(&checker) as Arc<dyn Agent>)] {
+        d.spec_checker = spec_checker;
+        let told = ended(&d, Outcome::Skipped);
+        assert!(told.contains(why), "{told}");
+        assert!(
+            told.contains("- 고쳐도 되는 경로: `docs/`, `README.md`"),
+            "{told}"
+        );
+        assert!(agent.prompts().is_empty());
+    }
+
+    // 완료 조건 절이 없어도 읽지 못한 허용 경로를 먼저 알린다
+    d.spec_checker = None;
+    lab.edit(|t| t.body = "## 범위\n\n- 고쳐도 되는 경로: hello.txt\n".to_string());
+    let told = ended(&d, Outcome::Skipped);
+    assert!(told.contains(why), "{told}");
+
+    lab.edit(|t| t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: `hello.txt`\n"));
+    ended(&d, Outcome::Published);
+    lab.edit(|t| t.body.clone_from(&unread));
+    lab.ask("고쳐 주세요");
+    let gone = Bot::new(|_, _, _, _| panic!("에이전트를 부름"));
+    d.agent = Arc::clone(&gone) as Arc<dyn Agent>;
+    let r = polled(&d).remove("T-1").unwrap();
+    assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
+    assert!(r.detail.as_str().contains(why), "{r:?}");
+}
+
+/// 처음부터 다시 하는 실행은 관문을 지나지 않는다. 읽지 못한 허용 경로는 그때도 두 에이전트를 모두 부르지 않는다.
+#[test]
+fn a_restart_with_an_unread_scope_calls_no_agent() {
+    let lab = Lab::plain();
+    let gone = Bot::new(|_, _, _, _| panic!("에이전트를 부름"));
+    let mut d = lab.deps(&gone, &[]);
+    d.spec_checker = Some(gone.clone());
+    left_open(&lab, "");
+    lab.edit(|t| {
+        t.status = Status::InProgress;
+        t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: hello.txt\n");
+    });
+    let r = polled(&d).remove("T-1").unwrap();
+    assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
+    assert!(r.detail.as_str().contains("읽은 패턴이 없습니다"), "{r:?}");
+}
+
 /// 각주에 범위를 적은 일감은 범위 검사 없이 돌지 않게 구현 전에 멈춘다. 본문에 범위가 있어도, 지우는 글이 각주를 삼켜도 같다.
 #[test]
 fn a_note_scope_stops_before_the_agent() {

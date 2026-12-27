@@ -10,6 +10,9 @@ use super::blocks::{after_note_head, note_lines, prose_lines};
 use super::comments::{keep_scope, LOST_SCOPE_ITEM, LOST_SCOPE_SECTION};
 use super::hidden::sanitize;
 use super::re;
+use super::scopetrace::{
+    keep_unread, UNREAD_SCOPE_ITEM, UNREAD_SCOPE_PROBLEM, UNREAD_SCOPE_SECTION,
+};
 use crate::core::Task;
 
 static HEADING: LazyLock<Regex> = LazyLock::new(|| re(r"^#{1,6}[\t\n\f\r ]+(.*)$"));
@@ -82,7 +85,7 @@ fn read_criteria(body: &str) -> Criteria<'_> {
 /// `required`는 대상 레포가 정한 절 제목이다. 제목 줄에 그 낱말이 들어 있으면 있는 것으로 본다(대소문자 무시, 부분 일치).
 /// 절 안의 항목 수는 보지 않는다.
 pub fn spec_problem(body: &str, required: &[String]) -> Option<String> {
-    if body.starts_with(LOST_SCOPE_SECTION) {
+    if body.starts_with(LOST_SCOPE_SECTION) || scope_unread(body) {
         return allowed_path_problem(body);
     }
     let criteria = read_criteria(body);
@@ -118,7 +121,12 @@ pub fn allowed_paths(body: &str) -> Vec<String> {
     read_allowed_paths(body).0
 }
 
-/// 고쳐도 되는 경로에 패턴으로 볼 수 없는 값이 있으면 그 사유다. 값은 옮겨 적지 않고 몇 번째인지만 적는다.
+/// 적은 허용 경로를 읽지 못해 `visible`이 표시를 남긴 본문인지다.
+pub fn scope_unread(body: &str) -> bool {
+    body.starts_with(UNREAD_SCOPE_SECTION)
+}
+
+/// 고쳐도 되는 경로에 패턴으로 볼 수 없는 값이 있거나 적은 경로를 읽지 못했으면 그 사유다. 값은 옮겨 적지 않고 몇 번째인지만 적는다.
 pub fn allowed_path_problem(body: &str) -> Option<String> {
     read_allowed_paths(body).1
 }
@@ -176,6 +184,10 @@ pub(super) fn scope_of<S: AsRef<str>>(
             });
             continue;
         }
+        if item == UNREAD_SCOPE_ITEM {
+            problem.get_or_insert_with(|| UNREAD_SCOPE_PROBLEM.to_string());
+            continue;
+        }
         let mut values = BACKTICKED
             .captures_iter(item)
             .filter_map(|c| c.get(1))
@@ -230,10 +242,11 @@ pub fn allows_test_deletion(body: &str) -> bool {
 /// 일감에서 사람 눈에 안 보이는 글을 지운다. 관문과 지시가 사람이 본 것과 같은 글을 보게 한다.
 /// 제목은 Markdown으로 그리지 않아 링크 정의 꼴의 글도 화면에 나오므로 남긴다.
 /// 화면에 보이는 범위 절을 지키지 못한 일감은 `allowed_path_problem`이 멈추게 표시를 남긴다(`keep_scope`).
+/// 원문에 적은 허용 경로를 읽지 못한 일감도 같다(`keep_unread`).
 pub fn visible(task: &Task) -> Task {
     Task {
         title: strip_hidden(&task.title),
-        body: keep_scope(&task.body, sanitize(&task.body)),
+        body: keep_unread(&task.body, keep_scope(&task.body, sanitize(&task.body))),
         ..task.clone()
     }
 }

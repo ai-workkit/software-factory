@@ -28,7 +28,7 @@ var (
 func SpecProblem(body string, required []string) string {
 	criteria, titles, found := readCriteria(body)
 	switch {
-	case strings.HasPrefix(body, lostScopeSection):
+	case strings.HasPrefix(body, lostScopeSection), strings.HasPrefix(body, unreadScopeSection):
 		return AllowedPathProblem(body)
 	case !found:
 		return "설명에 `## 완료 조건` 절이 없습니다."
@@ -96,7 +96,7 @@ func AllowedPaths(body string) []string {
 	return paths
 }
 
-// AllowedPathProblem은 고쳐도 되는 경로에 패턴으로 볼 수 없는 값이 있으면 그 사유다. 문제가 없으면 빈 문자열이다.
+// AllowedPathProblem은 고쳐도 되는 경로에 패턴으로 볼 수 없는 값이 있거나 적은 경로를 읽지 못했으면 그 사유다. 문제가 없으면 빈 문자열이다.
 // 값은 옮겨 적지 않고 몇 번째인지만 적는다.
 func AllowedPathProblem(body string) string {
 	_, problem := readAllowedPaths(body)
@@ -154,6 +154,10 @@ func scopeOf(lines iter.Seq[string]) (paths []string, problem string) {
 		}
 		if m[1] == lostScopeItem {
 			problem = cmp.Or(problem, "화면에 보이는 `고쳐도 되는 경로`가 숨은 글을 지우면 달라집니다. 본문의 `<!--`와 `-->`를 지우거나 코드 블록 안에 적고, 범위 절은 HTML 태그와 링크 정의 밖에 적어 주세요.")
+			continue
+		}
+		if m[1] == unreadScopeItem {
+			problem = cmp.Or(problem, unreadScopeProblem)
 			continue
 		}
 		values := backticked.FindAllStringSubmatch(m[1], -1)
