@@ -161,7 +161,9 @@ func TestRun_RecordsCause(t *testing.T) {
 	for _, c := range cases {
 		seen[c.want] = true
 	}
-	if all := coreCauses(t); len(all) != 22 || !maps.Equal(seen, all) {
+	// 작성자 거절은 Run이 실행을 열지 않으므로 이어 가기 테스트(author_test.go)가 본다.
+	seen[core.CauseAuthor] = true
+	if all := coreCauses(t); len(all) != 23 || !maps.Equal(seen, all) {
 		t.Errorf("표가 본 원인 %v, core의 원인 %v", seen, all)
 	}
 	for _, c := range cases {

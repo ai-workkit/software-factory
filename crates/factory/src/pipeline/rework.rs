@@ -4,8 +4,8 @@ use gocompat::gofmt::errno_text;
 
 use super::poll::{Agents, Results};
 use super::run::Begin;
-use super::{journal, Deps};
-use crate::core::{Feedback, Task};
+use super::{journal, Deps, Halt, HEAD_SKIPPED};
+use crate::core::{Feedback, Outcome, Task};
 use crate::io::workspace::branch_for;
 use crate::judge::outgoing::Masked;
 use crate::judge::plan::{ci_rework, rework_candidates, CiRework};
@@ -38,9 +38,24 @@ impl Deps {
                 break;
             }
             let id = &task.id;
+            // 사람이 review로 바꿨거나 남이 같은 이름의 브랜치를 올려 둔 일감은 팩토리의 것이 아니다
+            if !self.recorder.published(id).map_err(journal)? {
+                continue;
+            }
             let Some(request) = self.requested(cx, task)? else {
                 continue;
             };
+            // 접수하지 않은 일감처럼 실행을 열지 않고 결과에 세지 않는다. 같은 사유는 한 번만 알린다(`halt`)
+            if let Some(detail) = self.author_refusal(task) {
+                let halt = Halt {
+                    outcome: Outcome::Skipped,
+                    cause: None,
+                    headline: HEAD_SKIPPED,
+                    detail,
+                };
+                self.halt(cx, &visible(task), None, 0, &halt, &[]);
+                continue;
+            }
             if self.held_back(cx, "재작업")? {
                 break;
             }

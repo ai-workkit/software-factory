@@ -46,7 +46,8 @@
       "too_large",
       "tests_missing",
       "tests_weakened",
-      "question"
+      "question",
+      "author"
     ]
   },
   {

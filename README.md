@@ -447,6 +447,8 @@ app-web: 읽지 못함 (github를 쓰려면 환경변수 GITHUB_TOKEN가 필요�
 
 - GitHub에서 PR에 "Request changes" 리뷰를 내면 다음 `poll`이 같은 브랜치에서 고쳐 커밋을 하나 더 올림
   - `allowed_authors`(일감 창구가 GitHub가 아니면 `publisher.reviewers`)에 있는 사람의 수정 요청만 받음
+  - 일감 작성자가 `allowed_authors`에 없으면 수정 요청과 CI 실패를 반영하지 않고 한 번 알림
+  - factory가 올린 기록이 저널에 없는 일감(사람이 직접 `review`로 바꾼 것)은 반영하지 않음
   - 의견만 남긴 리뷰는 무시함
 
 - `publisher.notify_conflicts: true`

@@ -144,8 +144,7 @@ func Run(ctx context.Context, d Deps, taskID string) (Result, error) {
 	}
 	task = visible(task)
 
-	if len(d.AllowedAuthors) > 0 && !slices.Contains(d.AllowedAuthors, task.Author) {
-		detail := fmt.Sprintf("작성자 %q가 허용 목록에 없습니다.", task.Author)
+	if detail, refused := d.authorRefusal(task); refused {
 		return d.stop(ctx, task, 0, 0, core.OutcomeSkipped, "", headSkipped, detail), nil
 	}
 	// 명세 검사를 켜면 여기서 거르지 않고 실행을 연 뒤 implement가 같은 문제를 질문으로 남긴다.
@@ -164,6 +163,14 @@ func Run(ctx context.Context, d Deps, taskID string) (Result, error) {
 	}
 
 	return d.start(ctx, task, "", true, "")
+}
+
+// authorRefusal은 일감의 작성자가 허용 목록 밖이면 그 사유를 돌려준다. 새 일감, 재작업, 이어 가기가 창구에서 방금 읽은 일감으로 묻는다.
+func (d Deps) authorRefusal(task core.Task) (string, bool) {
+	if len(d.AllowedAuthors) == 0 || slices.Contains(d.AllowedAuthors, task.Author) {
+		return "", false
+	}
+	return fmt.Sprintf("작성자 %q가 허용 목록에 없습니다.", task.Author), true
 }
 
 // requiredSections는 대상 레포 base의 .factory.yaml이 정한 필수 절이다.
@@ -1143,6 +1150,17 @@ func Resume(ctx context.Context, d Deps) (map[string]Result, error) {
 		if err != nil {
 			return results, fmt.Errorf("저널: %w", err)
 		}
+		// 작성자를 허용 목록에서 뺐으면 올린 브랜치의 남은 단계도, 처음부터 다시 하는 것도 하지 않고 실행을 닫는다.
+		// 닫아야 poll마다 다시 걸리지 않는다. 접수하지 않은 일감처럼 결과에 세지 않는다.
+		if detail, refused := d.authorRefusal(task); refused && (pushed || task.Status == core.StatusInProgress) {
+			attempts := 0
+			if pushed {
+				attempts = push.Attempt
+				detail += " 올려 둔 브랜치 " + workspace.BranchFor(task.ID) + "은 그대로 두고 남은 단계를 하지 않았습니다."
+			}
+			d.stop(ctx, task, r.ID, attempts, core.OutcomeSkipped, core.CauseAuthor, headSkipped, detail)
+			continue
+		}
 		var res Result
 		switch {
 		case pushed:
@@ -1197,6 +1215,14 @@ func Rework(ctx context.Context, d Deps) (map[string]Result, error) {
 		if slices.ContainsFunc(open, func(r journal.Run) bool { return r.TaskID == task.ID }) {
 			continue
 		}
+		// 사람이 review로 바꿨거나 남이 같은 이름의 브랜치를 올려 둔 일감은 팩토리의 것이 아니다.
+		published, err := d.Journal.Published(task.ID)
+		if err != nil {
+			return results, fmt.Errorf("저널: %w", err)
+		}
+		if !published {
+			continue
+		}
 		since, err := d.Journal.LastHandled(task.ID)
 		if err != nil {
 			return results, fmt.Errorf("저널: %w", err)
@@ -1215,6 +1241,11 @@ func Rework(ctx context.Context, d Deps) (map[string]Result, error) {
 			}
 		}
 		if len(items) == 0 {
+			continue
+		}
+		// 접수하지 않은 일감처럼 실행을 열지 않고 결과에 세지 않는다. 같은 사유는 한 번만 알린다(stop).
+		if detail, refused := d.authorRefusal(task); refused {
+			d.stop(ctx, visible(task), 0, 0, core.OutcomeSkipped, "", headSkipped, detail)
 			continue
 		}
 		if full, err := d.dailyLimitReached("재작업"); err != nil || full {

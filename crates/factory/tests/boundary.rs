@@ -338,6 +338,7 @@ fn only_the_recorder_writes_text() {
             "pushed(&self,run:i64,sha:&str)->Result<()>",
             "done(&self,run:i64,name:&str)->Result<Option<DoneStep>>",
             "spec_blocks(&self,task:&str)->Result<i64>",
+            "published(&self,task:&str)->Result<bool>",
             "last_handled(&self,task:&str)->Result<Timestamp>",
             "ci_rework(&self,run:i64,sha:&str)->Result<()>",
             "ci_reworks(&self,task:&str,sha:&str)->Result<CiReworks>",
