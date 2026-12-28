@@ -17,6 +17,7 @@ pub mod plan;
 pub mod prompt;
 pub mod replay;
 pub mod spec;
+mod unseen;
 
 use regex::Regex;
 

@@ -1,0 +1,571 @@
+//! GitHub 화면에 나오지 않지만 주석, 보이지 않는 문자, 링크 정의가 아닌 것 찾기(SPEC §5). Go `internal/pipeline/unseen.go`와 같다.
+//!
+//! 링크 제목, 빈칸이 든 링크·그림의 주소, 빈칸이 든 그림의 대체 글, HTML 태그의 속성, `<? ?>` 같은 주석 밖의 HTML,
+//! 코드 블록 머리의 언어 이름 뒤 글, 부르지 않는 각주와 이름이 같은 둘째 각주다.
+
+use std::collections::HashSet;
+use std::ops::Range;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use super::blocks::{LineKind, TextLine};
+use super::hidden::{fold_label, BLOCK_PREFIX};
+use super::{blank, re};
+
+/// Markdown의 문단과 HTML 블록을 읽어 찾은 것이다.
+#[derive(Default)]
+pub(super) struct Markup {
+    /// 화면에 나오지 않아 지울 구간
+    pub hidden: Vec<Range<usize>>,
+    /// 문장 안의 태그와 `<? ?>`. 안에 적은 `<!--`가 화면에서 주석을 열 수 있다
+    pub html: Vec<Range<usize>>,
+    /// 화면에 나오는 각주 부르기의 이름과 자리
+    pub calls: Vec<(String, usize)>,
+}
+
+/// 태그에 남기는 속성이다. 값에 빈칸이 있으면 이것도 지운다.
+const SHOWN_ATTRIBUTES: [&str; 10] = [
+    "align", "colspan", "height", "href", "open", "rowspan", "src", "start", "valign", "width",
+];
+
+/// 이보다 긴 백틱 묶음은 GitHub이 코드로 읽지 않는다.
+const MAX_BACKTICKS: usize = 80;
+
+/// GitHub은 괄호를 이보다 깊게 겹친 주소를 링크로 읽지 않는다.
+const MAX_PARENS: usize = 32;
+
+static OPEN_TAG: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r#"^<[A-Za-z][A-Za-z0-9-]*(?:[ \t\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\n]*=[ \t\n]*(?:[^ \t\n"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t\n]*/?>"#,
+    )
+});
+static CLOSE_TAG: LazyLock<Regex> = LazyLock::new(|| re(r"^</[A-Za-z][A-Za-z0-9-]*[ \t\n]*>"));
+static AUTOLINK: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^ \t\n<>]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+)>",
+    )
+});
+static DECLARATION: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?s)^<(?:\?.*?\?>|!\[CDATA\[.*?\]\]>|![A-Za-z][^>]*>)"));
+static LINK_LABEL: LazyLock<Regex> = LazyLock::new(|| re(r"^\[(?:\\(?s:.)|[^\[\]\\])*\]"));
+static NOTE_START: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*(\[\^([^\] \t]+)\]:)")
+});
+static NEXT_NOTE: LazyLock<Regex> = LazyLock::new(|| re(r"^[ \t]*\[\^([^\] \t]+)\]:"));
+static CONTINUATION: LazyLock<Regex> = LazyLock::new(|| re(r"^[ \t]*(?:>[ \t]*)*"));
+/// 여는 울타리와 언어 이름까지
+static FENCE_HEAD: LazyLock<Regex> = LazyLock::new(|| re(r"(?:`{3,}|~{3,})[ \t]*[^ \t]*"));
+/// 목록의 체크박스. 같은 이름의 링크 정의가 있어도 링크를 부르지 않는다
+pub(super) static CHECKBOX: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?m)^(?:[ \t]*>)*[ \t]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)+(\[[ \txX]\])(?:[ \t]|$)")
+});
+
+/// 빈칸이 있는지다. 전각 빈칸 같은 유니코드 빈칸도 센다. 빈칸 없이 이은 글은 경로나 이름과 가를 수 없어 남긴다.
+pub(super) fn spaced(s: &str) -> bool {
+    s.contains(char::is_whitespace)
+}
+
+/// 화면에서 함께 읽히는 글이다. 줄마다 인용 표시와 들여쓰기를 뗐다. `at`은 바이트마다의 원래 자리다.
+#[derive(Default)]
+struct Segment {
+    text: String,
+    at: Vec<usize>,
+    /// 각주 안이다
+    note: bool,
+}
+
+impl Segment {
+    fn add(&mut self, text: &str, range: Range<usize>) {
+        self.text.push_str(&text[range.clone()]);
+        self.at.extend(range);
+    }
+
+    /// `[i, j)`에 해당하는 원래 글의 구간이다.
+    fn source(&self, i: usize, j: usize) -> Range<usize> {
+        self.at[i]..self.at[j - 1] + 1
+    }
+}
+
+/// 문단과 HTML 블록을 하나씩 모은다. 표의 줄은 칸마다 나눈다. `raw`면 HTML 블록만, 아니면 그 밖의 글만 모은다.
+fn segments(text: &str, lines: &[TextLine], raw: bool) -> Vec<Segment> {
+    let row = |i: usize| lines.get(i).is_some_and(|l| l.table);
+    let mut out = Vec::new();
+    let mut n = 0;
+    while n < lines.len() {
+        let first = &lines[n];
+        if first.raw != raw || !raw && first.kind != LineKind::Prose {
+            n += 1;
+            continue;
+        }
+        let mut s = Segment {
+            note: first.note,
+            ..Segment::default()
+        };
+        let prefix = BLOCK_PREFIX.find(&text[first.span.clone()]);
+        s.add(
+            text,
+            first.span.start + prefix.map_or(0, |m| m.end())..first.span.end,
+        );
+        if !raw && (row(n) || row(n + 1)) {
+            out.extend(cells(&s));
+            n += 1;
+            continue;
+        }
+        n += 1;
+        while n < lines.len() && lines[n].join && lines[n].raw == raw && !row(n) && !row(n + 1) {
+            let span = lines[n].span.clone();
+            // 앞줄의 줄바꿈
+            s.add(text, span.start - 1..span.start);
+            let prefix = CONTINUATION.find(&text[span.clone()]);
+            s.add(text, span.start + prefix.map_or(0, |m| m.end())..span.end);
+            n += 1;
+        }
+        out.push(s);
+    }
+    out
+}
+
+/// 표의 한 줄을 `\|`가 아닌 `|`에서 나눈다. 코드 안의 `|`도 칸을 나눈다.
+fn cells(row: &Segment) -> Vec<Segment> {
+    let bytes = row.text.as_bytes();
+    let mut out = Vec::new();
+    let mut from = 0;
+    for i in 0..=bytes.len() {
+        if i == bytes.len() || bytes[i] == b'|' && (i == 0 || bytes[i - 1] != b'\\') {
+            out.push(Segment {
+                text: row.text[from..i].to_string(),
+                at: row.at[from..i].to_vec(),
+                note: row.note,
+            });
+            from = i + 1;
+        }
+    }
+    out
+}
+
+/// 글의 태그, 링크, 각주 부르기를 읽는다. `defined`는 링크 정의가 있는 이름이다. `text`는 줄바꿈을 LF로 맞춘 글이다.
+pub(super) fn scan_markup(text: &str, lines: &[TextLine], defined: &HashSet<String>) -> Markup {
+    let mut m = Markup::default();
+    for s in segments(text, lines, false) {
+        m.inline(&s, defined);
+    }
+    for s in segments(text, lines, true) {
+        m.block(&s);
+    }
+    // 여는 울타리의 언어 이름 뒤 글은 화면에 나오지 않는다
+    for l in lines {
+        if l.kind != LineKind::Opens || l.raw {
+            continue;
+        }
+        if let Some(head) = FENCE_HEAD.find(&text[l.span.clone()]) {
+            let rest = l.span.start + head.end()..l.span.end;
+            if !blank(&text[rest.clone()]) {
+                m.hidden.push(rest);
+            }
+        }
+    }
+    m
+}
+
+struct Bracket {
+    /// `[`의 자리
+    at: usize,
+    image: bool,
+    active: bool,
+}
+
+fn backticks(s: &[u8]) -> usize {
+    s.iter().take_while(|c| **c == b'`').count()
+}
+
+/// 백틱 `n`개로 연 인라인 코드의 길이다. 같은 길이의 백틱이 뒤에 없으면 코드가 아니고 `n`이다.
+fn code_size(s: &[u8], n: usize) -> usize {
+    let mut at = n;
+    while let Some(i) = s[at..].iter().position(|c| *c == b'`') {
+        at += i;
+        let m = backticks(&s[at..]);
+        at += m;
+        if m == n {
+            return at;
+        }
+    }
+    n
+}
+
+/// `(`부터의 링크 주소와 제목이다. `end`는 `)`의 다음이다.
+struct InlineLink {
+    address: usize,
+    address_end: usize,
+    end: usize,
+}
+
+fn escapes(s: &[u8], i: usize) -> bool {
+    s[i] == b'\\' && s.get(i + 1).is_some_and(u8::is_ascii_punctuation)
+}
+
+/// `i`부터 역슬래시 없는 `end`를 찾는다. `stop`의 글자가 먼저 나오면 없는 것으로 본다.
+fn closing(s: &[u8], mut i: usize, end: u8, stop: &[u8]) -> Option<usize> {
+    while i < s.len() {
+        if escapes(s, i) {
+            i += 1;
+        } else if s[i] == end {
+            return Some(i);
+        } else if stop.contains(&s[i]) {
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn read_link(text: &str, at: usize) -> Option<InlineLink> {
+    let s = text.as_bytes();
+    if s.get(at) != Some(&b'(') {
+        return None;
+    }
+    let skip = |mut i: usize| {
+        while matches!(s.get(i), Some(b' ' | b'\t' | b'\n')) {
+            i += 1;
+        }
+        i
+    };
+    let address = skip(at + 1);
+    let mut i = address;
+    if s.get(i) == Some(&b'<') {
+        i = closing(s, i + 1, b'>', b"<\n")? + 1;
+    } else {
+        let mut depth = 0;
+        while i < s.len() {
+            match s[i] {
+                _ if escapes(s, i) => i += 1,
+                b'(' => {
+                    depth += 1;
+                    if depth > MAX_PARENS {
+                        return None;
+                    }
+                }
+                b')' if depth == 0 => break,
+                b')' => depth -= 1,
+                c if c <= b' ' || c == 0x7f => break,
+                _ => {}
+            }
+            i += 1;
+        }
+        if depth != 0 {
+            return None;
+        }
+    }
+    let address_end = i;
+    let j = skip(i);
+    if j > i && matches!(s.get(j), Some(b'"' | b'\'' | b'(')) {
+        let (end, stop): (u8, &[u8]) = match s[j] {
+            b'(' => (b')', b"("),
+            quote => (quote, b""),
+        };
+        let k = closing(s, j + 1, end, stop)?;
+        static BLANK_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"\n[ \t>]*\n"));
+        if BLANK_LINE.is_match(&text[j..k]) {
+            return None;
+        }
+        i = k + 1;
+    }
+    i = skip(i);
+    (s.get(i) == Some(&b')')).then_some(InlineLink {
+        address,
+        address_end,
+        end: i + 1,
+    })
+}
+
+fn html_space(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | 0x0C | b'\r')
+}
+
+impl Markup {
+    fn drop_part(&mut self, s: &Segment, i: usize, j: usize) {
+        if j > i {
+            self.hidden.push(s.source(i, j));
+        }
+    }
+
+    /// 문단 하나를 앞에서부터 읽는다. 코드, 태그, 자동 링크가 링크보다 먼저 묶인다(CommonMark).
+    fn inline(&mut self, s: &Segment, defined: &HashSet<String>) {
+        let text = s.text.as_str();
+        let bytes = text.as_bytes();
+        let mut open: Vec<Bracket> = Vec::new();
+        // 참이면 뒤의 백틱이 코드를 여는지 알 수 없어 모두 글자로 본다. 코드로 잘못 보면 숨은 글이 남는다
+        let mut plain = false;
+        // 여기까지의 맨 주소는 이미 봤다
+        let mut url = 0;
+        let mut i = 0;
+        while i < bytes.len() {
+            let rest = &bytes[i..];
+            match rest[0] {
+                _ if escapes(bytes, i) => i += 2,
+                b'`' => {
+                    let n = backticks(rest);
+                    let size = if plain || n > MAX_BACKTICKS {
+                        n
+                    } else {
+                        code_size(rest, n)
+                    };
+                    // 짝이 없는 백틱 뒤에서는 GitHub이 같은 길이의 둘째 코드부터 글자로 읽는다
+                    plain = plain || size == n;
+                    i += size;
+                }
+                _ if i >= url && (rest.starts_with(b"://") || rest.starts_with(b"www.")) => {
+                    // GitHub은 맨 주소를 빈칸이나 `<`까지 링크로 읽어 안의 백틱을 삼킬 수 있다
+                    let end = rest.iter().position(|c| b" \t\n<".contains(c));
+                    let end = end.unwrap_or(rest.len());
+                    plain = plain || rest[..end].contains(&b'`');
+                    url = i + end;
+                    i += 3;
+                }
+                b'<' if rest.starts_with(b"<!--") => {
+                    i += if rest.starts_with(b"<!-->") {
+                        5
+                    } else if rest.starts_with(b"<!--->") {
+                        6
+                    } else {
+                        text[i + 4..].find("-->").map_or(4, |j| 4 + j + 3)
+                    };
+                }
+                b'<' => i += self.angle(s, i),
+                b'!' if rest.get(1) == Some(&b'[') => {
+                    open.push(Bracket {
+                        at: i + 1,
+                        image: true,
+                        active: true,
+                    });
+                    i += 2;
+                }
+                b'[' => {
+                    open.push(Bracket {
+                        at: i,
+                        image: false,
+                        active: true,
+                    });
+                    i += 1;
+                }
+                b']' => {
+                    let Some(bracket) = open.pop().filter(|b| b.active) else {
+                        i += 1;
+                        continue;
+                    };
+                    let Some(end) = self.link(s, &bracket, i, defined) else {
+                        let label = &text[bracket.at + 1..i];
+                        if !bracket.image && !s.note && !spaced(label) {
+                            if let Some(name) = label.strip_prefix('^').filter(|n| !n.is_empty()) {
+                                self.calls.push((fold_label(name), s.at[i]));
+                            }
+                        }
+                        i += 1;
+                        continue;
+                    };
+                    // 링크 안에는 링크가 없다. 바깥의 `[`는 글자가 된다
+                    if !bracket.image {
+                        for b in &mut open {
+                            b.active = b.active && b.image;
+                        }
+                    }
+                    i = end;
+                }
+                _ => i += text[i..].chars().next().map_or(1, char::len_utf8),
+            }
+        }
+    }
+
+    /// `i`의 `<`가 여는 것을 읽고 그 길이를 낸다.
+    fn angle(&mut self, s: &Segment, i: usize) -> usize {
+        let rest = &s.text[i..];
+        if let Some(link) = AUTOLINK.find(rest) {
+            return link.end();
+        }
+        if let Some(tag) = OPEN_TAG.find(rest) {
+            self.html.push(s.source(i, i + tag.end()));
+            self.tag(s, i, false);
+            return tag.end();
+        }
+        if let Some(tag) = CLOSE_TAG.find(rest) {
+            return tag.end();
+        }
+        if let Some(other) = DECLARATION.find(rest) {
+            self.html.push(s.source(i, i + other.end()));
+            self.drop_part(s, i, i + other.end());
+            return other.end();
+        }
+        1
+    }
+
+    /// `end`의 `]`가 닫는 것이 링크나 그림이면 그 다음 자리를 낸다. 화면에 나오지 않는 부분은 지운다.
+    fn link(
+        &mut self,
+        s: &Segment,
+        bracket: &Bracket,
+        end: usize,
+        defined: &HashSet<String>,
+    ) -> Option<usize> {
+        let text = s.text.as_str();
+        let label = &text[bracket.at + 1..end];
+        let inline = read_link(text, end + 1);
+        let reference = LINK_LABEL.find(&text[end + 1..]).map_or("", |m| m.as_str());
+        let name = reference.get(1..reference.len().saturating_sub(1));
+        let name = name.filter(|n| !n.is_empty() && defined.contains(&fold_label(n)));
+        if inline.is_none() && name.is_none() && !defined.contains(&fold_label(label)) {
+            return None;
+        }
+        // 그림의 대체 글은 그림이 뜨면 화면에 나오지 않는다
+        if bracket.image && spaced(label) {
+            self.drop_part(s, bracket.at + 1, end);
+        }
+        if let Some(link) = inline {
+            if spaced(&text[link.address..link.address_end]) {
+                self.drop_part(s, link.address, link.end - 1);
+            } else {
+                // 링크 제목
+                self.drop_part(s, link.address_end, link.end - 1);
+            }
+            return Some(link.end);
+        }
+        if let Some(name) = name {
+            // 링크가 부르는 이름은 화면에 나오지 않는다. 빈칸이 있는 이름은 지운다
+            if spaced(name) && fold_label(name) != fold_label(label) {
+                self.drop_part(s, end + 1, end + 1 + reference.len());
+            }
+            return Some(end + 1 + reference.len());
+        }
+        Some(end + 1 + if reference == "[]" { 2 } else { 0 })
+    }
+
+    /// `i`의 `<`에서 연 태그를 HTML처럼 읽어 남기지 않을 속성을 지운다. `end`면 닫는 태그라 모두 지운다. 태그의 다음 자리를 낸다.
+    fn tag(&mut self, s: &Segment, i: usize, end: bool) -> usize {
+        let text = s.text.as_bytes();
+        let until = |mut at: usize, stop: &[u8]| {
+            while at < text.len() && !html_space(text[at]) && !stop.contains(&text[at]) {
+                at += 1;
+            }
+            at
+        };
+        let space = |mut at: usize| {
+            while at < text.len() && html_space(text[at]) {
+                at += 1;
+            }
+            at
+        };
+        let mut at = until(i + 1 + usize::from(end), b"/>");
+        loop {
+            let from = at;
+            while at < text.len() && (html_space(text[at]) || text[at] == b'/') {
+                at += 1;
+            }
+            if at >= text.len() {
+                return at;
+            }
+            if text[at] == b'>' {
+                return at + 1;
+            }
+            let name = at;
+            at = until(at + 1, b"/>=");
+            let named = String::from_utf8_lossy(&text[name..at]).to_ascii_lowercase();
+            let mut done = at;
+            let mut value = 0..0;
+            at = space(at);
+            if text.get(at) == Some(&b'=') {
+                at = space(at + 1);
+                if let Some(&quote @ (b'"' | b'\'')) = text.get(at) {
+                    let start = at + 1;
+                    at = start;
+                    while at < text.len() && text[at] != quote {
+                        at += 1;
+                    }
+                    value = start..at;
+                    at = (at + 1).min(text.len());
+                } else {
+                    let start = at;
+                    at = until(at, b">");
+                    value = start..at;
+                }
+                done = at;
+            }
+            at = done;
+            if end || !SHOWN_ATTRIBUTES.contains(&named.as_str()) || spaced(&s.text[value]) {
+                self.hidden.push(s.source(from, done));
+            }
+        }
+    }
+
+    /// HTML 블록이다. 적은 HTML이 그대로 화면의 HTML이 된다.
+    fn block(&mut self, s: &Segment) {
+        let text = s.text.as_bytes();
+        let letter = |i: usize| text.get(i).is_some_and(u8::is_ascii_alphabetic);
+        let mut i = 0;
+        while i < text.len() {
+            let rest = &text[i..];
+            if rest.starts_with(b"<!--") {
+                // 주석은 `markdown_comments`가 지운다
+                let Some(j) = s.text[i + 2..].find("-->") else {
+                    return;
+                };
+                i += 2 + j + 3;
+            } else if rest[0] == b'<' && letter(i + 1) {
+                i = self.tag(s, i, false);
+            } else if rest.starts_with(b"</") && letter(i + 2) {
+                i = self.tag(s, i, true);
+            } else if [b"<!", b"<?", b"</"].iter().any(|p| rest.starts_with(*p)) {
+                // HTML은 `>`까지를 주석으로 읽는다
+                let size = rest
+                    .iter()
+                    .position(|c| *c == b'>')
+                    .map_or(rest.len(), |j| j + 1);
+                self.hidden.push(s.source(i, i + size));
+                i += size;
+            } else {
+                i += 1;
+            }
+        }
+    }
+}
+
+/// 화면에 나오지 않는 각주의 줄이다. 부르지 않는 각주와 이름이 같은 둘째 각주다.
+/// `called`는 각주 밖의 화면에 나오는 자리에서 부른 이름이다. 다른 각주 안에서만 부른 각주도 지운다.
+pub(super) fn hidden_notes(
+    text: &str,
+    lines: &[TextLine],
+    called: &HashSet<String>,
+) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut hidden = false;
+    for l in lines {
+        if !l.note {
+            hidden = false;
+            continue;
+        }
+        let line = &text[l.span.clone()];
+        let mut from = 0;
+        let head = NOTE_START
+            .captures(line)
+            .filter(|_| l.kind == LineKind::Prose);
+        if let Some((mark, label)) = head.as_ref().and_then(|h| h.get(1).zip(h.get(2))) {
+            from = mark.start();
+            hidden = false;
+            // 한 줄에 겹쳐 연 각주는 하나라도 화면에 없으면 지운다
+            let (mut label, mut rest) = (label.as_str(), &line[mark.end()..]);
+            loop {
+                let name = fold_label(label);
+                hidden = hidden || !called.contains(&name) || seen.contains(&name);
+                seen.insert(name);
+                let next = NEXT_NOTE.captures(rest);
+                let Some((whole, inner)) = next.and_then(|n| n.get(0).zip(n.get(1))) else {
+                    break;
+                };
+                (label, rest) = (inner.as_str(), &rest[whole.end()..]);
+            }
+        }
+        if hidden && from < line.len() {
+            out.push(l.span.start + from..l.span.end);
+        }
+    }
+    out
+}

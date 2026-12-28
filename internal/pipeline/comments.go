@@ -9,10 +9,11 @@ import (
 // textLine은 원래 글의 한 줄이다. 줄바꿈은 넣지 않는다.
 type textLine struct {
 	span
-	kind lineKind
-	raw  bool // HTML 블록의 줄이다. 적은 HTML이 그대로 화면의 HTML이 된다
-	join bool // 앞줄과 같은 문단이나 HTML 블록에 든다
-	note bool // 각주 안이다
+	kind  lineKind
+	raw   bool // HTML 블록의 줄이다. 적은 HTML이 그대로 화면의 HTML이 된다
+	join  bool // 앞줄과 같은 문단이나 HTML 블록에 든다
+	note  bool // 각주 안이다
+	table bool // 표의 구분 줄이나 내용 줄이다
 }
 
 // readLines는 줄바꿈을 LF로 맞춘 글의 줄마다 블록을 읽는다.
@@ -22,7 +23,7 @@ func readLines(text string) []textLine {
 	at := 0
 	for line := range strings.SplitSeq(text, "\n") {
 		kind := b.next(line)
-		out = append(out, textLine{span{at, at + len(line)}, kind, b.raw, b.join, b.inNote()})
+		out = append(out, textLine{span{at, at + len(line)}, kind, b.raw, b.join, b.inNote(), b.table})
 		at += len(line) + 1
 	}
 	return out
@@ -44,6 +45,7 @@ const (
 // 문장 안에서 짝이 없는 `<!--`도 화면에는 나오지만 주석으로 보고 지운다. 그래서 범위 절이 달라지면 keepScope가 일감을 멈춘다.
 func markdownComments(text string, lines []textLine) []comment {
 	code, sure := inlineCode(text, lines)
+	html := scanMarkup(text, lines, nil).html
 	var out []comment
 	n := 0
 	for at := 0; ; {
@@ -75,6 +77,9 @@ func markdownComments(text string, lines []textLine) []comment {
 		case inside >= 0:
 			at = code[inside].end
 			continue
+		case slices.ContainsFunc(html, func(s span) bool { return s.start < start && start < s.end }):
+			// 태그 속성이나 `<? ?>`에 적은 `<!--`가 화면의 HTML에서 주석을 열 수 있다. HTML 블록의 `-->`만 닫는다
+			c.end = rawCommentEnd(text, lines[n:], start)
 		default:
 			if j := strings.Index(text[start+len(commentOpen):], commentClose); j >= 0 {
 				c.end = start + len(commentOpen) + j + len(commentClose)

@@ -171,6 +171,10 @@ fn hidden_text_is_removed_like_go() {
         let seen = spec::visible(&hidden);
         json!({"sanitized": seen.body, "title": seen.title})
     });
+    check(
+        "unseen.json",
+        |case| json!({"out": hidden::sanitize(text(case, "in"))}),
+    );
     check("hidden.json", |_| {
         let ranges = |found: &dyn Fn(char) -> bool| {
             let mut ranges: Vec<(u32, u32)> = Vec::new();

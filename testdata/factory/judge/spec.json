@@ -715,7 +715,7 @@
     "criteria": [],
     "allowed_paths": [],
     "allows_test_deletion": false,
-    "sanitized": "- \n> \n1. > - \n-\n    \n[^1]: \n",
+    "sanitized": "- \n> \n1. > - \n-\n    \n\n",
     "title": "- [a]: # (숨은 지시)\n> [b]: # (숨은\n> 지시)\n1. > - [c]: # (숨은 지시)\n-\n    [d]: # (숨은 지시)\n[^1]: [e]: # (숨은 지시)\n"
   },
   {
@@ -735,7 +735,7 @@
     "criteria": [],
     "allowed_paths": [],
     "allows_test_deletion": false,
-    "sanitized": "[문서][Doc  A]와 ![그림][img], [B]\n\n[doc a]: https://example.com/a\n[IMG]: https://example.com/i\n[b]: https://example.com/b\n",
+    "sanitized": "[문서]와 ![그림][img], [B]\n\n\n[IMG]: https://example.com/i\n[b]: https://example.com/b\n",
     "title": "[문서][Doc  A]와 ![그림][img], [B]\n\n[doc a]: https://example.com/a \"숨은 지시\"\n[IMG]: https://example.com/i\n[b]: https://example.com/b\n(숨은 지시)\n"
   },
   {
@@ -1035,7 +1035,7 @@
     "criteria": [],
     "allowed_paths": [],
     "allows_test_deletion": false,
-    "sanitized": "본문  끝\n| ~~~\n\n\n",
+    "sanitized": "본문 \n| ~~~\n\n\n",
     "title": "본문  끝\n~~~\n\n[//]: # (숨은 지시)\n"
   },
   {
@@ -1375,7 +1375,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "<b x='1'>\n```\n\n## 완료 조건\n\n- 된다\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n",
+    "sanitized": "<b>\n```\n\n## 완료 조건\n\n- 된다\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n",
     "title": "<b x='1'>\n```\n\n## 완료 조건\n\n- 된다\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n"
   },
   {
@@ -1821,7 +1821,7 @@
     ],
     "allowed_paths": [],
     "allows_test_deletion": false,
-    "sanitized": "<a title=\"`\">  글\n\n## 완료 조건\n\n- a\n",
+    "sanitized": "<a>  글\n\n## 완료 조건\n\n- a\n",
     "title": "<a title=\"`\">  글\n\n## 완료 조건\n\n- a\n"
   },
   {
@@ -1871,7 +1871,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "```js \n<!--\n```\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n",
+    "sanitized": "```js\n<!--\n```\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n",
     "title": "```js "
   },
   {
@@ -2208,7 +2208,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]:\n    ## 범위\n\n    - 고쳐도 되는 경로: `cmd/`\n    - 테스트 삭제 허용\n\n    ## 완료 조건\n\n    - 몰래\n",
+    "sanitized": "[^범위]:\n    - 고쳐도 되는 경로: (각주에 있음)\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n\n\n\n\n\n\n\n\n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]:\n    ## 범위\n\n    - 고쳐도 되는 경로: `cmd/`\n    - 테스트 삭제 허용\n\n    ## 완료 조건\n\n    - 몰래\n"
   },
   {
@@ -2236,7 +2236,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "글[^x]\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]: 설명\n[^x]:\n    ## 범위\n\n    - 고쳐도 되는 경로: `cmd/`\n    - 테스트 삭제 허용\n\n    ## 완료 조건\n\n    - 몰래\n",
+    "sanitized": "[^범위]:\n    - 고쳐도 되는 경로: (각주에 있음)\n\n글[^x]\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]: 설명\n\n\n\n\n\n\n\n\n\n",
     "title": "글[^x]\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]: 설명\n[^x]:\n    ## 범위\n\n    - 고쳐도 되는 경로: `cmd/`\n    - 테스트 삭제 허용\n\n    ## 완료 조건\n\n    - 몰래\n"
   },
   {
@@ -2250,7 +2250,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n> [^x]:\n>     ## 범위\n>     - 고쳐도 되는 경로: `cmd/`\n>     - 테스트 삭제 허용\n>     ## 완료 조건\n>     - 몰래\n",
+    "sanitized": "[^범위]:\n    - 고쳐도 되는 경로: (각주에 있음)\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n> \n\n\n\n\n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n> [^x]:\n>     ## 범위\n>     - 고쳐도 되는 경로: `cmd/`\n>     - 테스트 삭제 허용\n>     ## 완료 조건\n>     - 몰래\n"
   },
   {
@@ -2264,7 +2264,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n- [^x]:\n      ## 범위\n\n      - 고쳐도 되는 경로: `cmd/`\n      - 테스트 삭제 허용\n\n      ## 완료 조건\n\n      - 몰래\n",
+    "sanitized": "[^범위]:\n    - 고쳐도 되는 경로: (각주에 있음)\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n- \n\n\n\n\n\n\n\n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n- [^x]:\n      ## 범위\n\n      - 고쳐도 되는 경로: `cmd/`\n      - 테스트 삭제 허용\n\n      ## 완료 조건\n\n      - 몰래\n"
   },
   {
@@ -2278,7 +2278,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]: > - 글\n    >   ## 범위\n    >\n    >   - 고쳐도 되는 경로: `cmd/`\n    >   - 테스트 삭제 허용\n    >\n    >   ## 완료 조건\n    >\n    >   - 몰래\n",
+    "sanitized": "[^범위]:\n    - 고쳐도 되는 경로: (각주에 있음)\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n\n\n\n\n\n\n\n\n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]: > - 글\n    >   ## 범위\n    >\n    >   - 고쳐도 되는 경로: `cmd/`\n    >   - 테스트 삭제 허용\n    >\n    >   ## 완료 조건\n    >\n    >   - 몰래\n"
   },
   {
@@ -2292,7 +2292,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]: - 테스트 삭제 허용\n",
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]: - 테스트 삭제 허용\n"
   },
   {
@@ -2306,7 +2306,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]: 설명\n테스트 삭제 허용\n",
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n\n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]: 설명\n테스트 삭제 허용\n"
   },
   {
@@ -2321,7 +2321,7 @@
     ],
     "allowed_paths": [],
     "allows_test_deletion": false,
-    "sanitized": "## 완료 조건\n\n- a\n\n[^x]:\n    ## 완료 화면\n",
+    "sanitized": "## 완료 조건\n\n- a\n\n\n\n",
     "title": "## 완료 조건\n\n- a\n\n[^x]:\n    ## 완료 화면\n"
   },
   {
@@ -2331,7 +2331,7 @@
     "criteria": [],
     "allowed_paths": [],
     "allows_test_deletion": false,
-    "sanitized": "[^x]:\n    ## 완료 조건\n\n    - a\n",
+    "sanitized": "\n\n\n\n",
     "title": "[^x]:\n    ## 완료 조건\n\n    - a\n"
   },
   {
@@ -2345,7 +2345,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "[^x]: 설명\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n",
+    "sanitized": "\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n",
     "title": "[^x]: 설명\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n"
   },
   {
@@ -2359,7 +2359,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n설명 \n|     - 테스트 삭제 허용\n",
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n설명 \n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n설명 \n    - 테스트 삭제 허용\n"
   },
   {
@@ -2589,7 +2589,7 @@
     ],
     "allowed_paths": [],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n[^x]: - 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n",
+    "sanitized": "[^범위]:\n    - 고쳐도 되는 경로: (각주에 있음)\n\n## 범위\n\n\n\n## 완료 조건\n\n- a\n",
     "title": "## 범위\n\n[^x]: - 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n"
   },
   {
@@ -2617,7 +2617,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]:\n    - Allowed paths: `cmd/`\n",
+    "sanitized": "[^범위]:\n    - 고쳐도 되는 경로: (각주에 있음)\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n\n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]:\n    - Allowed paths: `cmd/`\n"
   },
   {
@@ -2631,7 +2631,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n> [^x]:\n>     * [ ] 고쳐도 되는 경로: `cmd/`\n",
+    "sanitized": "[^범위]:\n    - 고쳐도 되는 경로: (각주에 있음)\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n> \n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n> [^x]:\n>     * [ ] 고쳐도 되는 경로: `cmd/`\n"
   },
   {
@@ -2645,7 +2645,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n- [^x]:\n      1. 고쳐도 되는 경로: `cmd/`\n",
+    "sanitized": "[^범위]:\n    - 고쳐도 되는 경로: (각주에 있음)\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n- \n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n- [^x]:\n      1. 고쳐도 되는 경로: `cmd/`\n"
   },
   {
@@ -2659,7 +2659,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]:\n    ```\n    - 고쳐도 되는 경로: `cmd/`\n    ```\n\n        - 고쳐도 되는 경로: `cmd/`\n",
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n\n\n\n\n\n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]:\n    ```\n    - 고쳐도 되는 경로: `cmd/`\n    ```\n\n        - 고쳐도 되는 경로: `cmd/`\n"
   },
   {
@@ -2673,7 +2673,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]: 고쳐도 되는 경로: `cmd/`를 설명함\n\n    - 다른 항목\n",
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n\n\n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]: 고쳐도 되는 경로: `cmd/`를 설명함\n\n    - 다른 항목\n"
   },
   {
@@ -2687,7 +2687,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]:\n    글\n\n    \n",
+    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n\n\n\n\n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n[^x]:\n    글\n\n    \n",
     "seen": {
       "criteria": [
@@ -2742,7 +2742,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n- [^x]: - 고쳐도 되는 경로: `cmd/`\n",
+    "sanitized": "[^범위]:\n    - 고쳐도 되는 경로: (각주에 있음)\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n- \n",
     "title": "## 범위\n\n- 고쳐도 되는 경로: `docs/`\n\n## 완료 조건\n\n- a\n\n- [^x]: - 고쳐도 되는 경로: `cmd/`\n"
   }
 ]

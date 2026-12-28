@@ -78,6 +78,8 @@ pub(super) struct TextLine {
     pub join: bool,
     /// 각주 안이다
     pub note: bool,
+    /// 표의 구분 줄이나 내용 줄이다
+    pub table: bool,
 }
 
 /// 줄바꿈을 LF로 맞춘 글의 줄마다 블록을 읽는다.
@@ -94,6 +96,7 @@ pub(super) fn read_lines(text: &str) -> Vec<TextLine> {
             raw: reader.raw,
             join: reader.join,
             note: reader.in_note(),
+            table: reader.table,
         }
     });
     lines.collect()
