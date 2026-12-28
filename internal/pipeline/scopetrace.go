@@ -154,6 +154,7 @@ func skippedComment(text string, at int) (end int, ok bool) {
 
 // unfilled는 이름만의 항목 item 뒤에 값이 없는지다. 뒷줄 rest에서 빈 줄과 건너뛰는 주석을 지난 첫 글이 없거나, 제목이거나,
 // 양식의 다음 항목이어야 한다. 제목과 항목은 item보다 깊지 않아야 한다. 그 밖의 글은 경로처럼 보이지 않아도 적은 것이다.
+// 제목과 항목은 보이지 않는 문자를 빼지 않은 원문 줄에서 본다. 그 문자가 앞에 붙은 줄은 GitHub 화면에서 글로 나온다.
 // around는 item이 든 주석의 끝이다. 그 주석의 뒷줄은 item에게 글이고 닫는 기호만 뺀다.
 func unfilled(text string, rest []textLine, item string, around int) bool {
 	skip := 0 // 건너뛰는 주석의 끝
@@ -172,13 +173,17 @@ func unfilled(text string, rest []textLine, item string, around int) bool {
 				continue
 			}
 		}
-		line = stripInvisible(line)
-		if strings.TrimSpace(line) == "" {
+		if strings.TrimSpace(stripInvisible(line)) == "" {
 			continue
 		}
-		return indent(line) <= indent(item) && (headingLine.MatchString(strings.TrimLeft(line, " \t")) || templateItem(line))
+		return indent(line) <= indent(item) && (isHeading(strings.TrimLeft(line, " \t")) || templateItem(line))
 	}
 	return true
+}
+
+// isHeading은 뒤의 공백을 뗀 줄이 제목인지다. 절 제목을 읽는 곳처럼 `##` 뒤에 빈칸만 있는 줄은 제목이 아니다.
+func isHeading(line string) bool {
+	return headingLine.MatchString(strings.TrimRightFunc(line, unicode.IsSpace))
 }
 
 // templateItem은 줄이 양식의 `범위 밖`이나 `보호 경로` 항목인지다. 이름 뒤에는 아무것도 없거나 쌍점이 와야 한다.

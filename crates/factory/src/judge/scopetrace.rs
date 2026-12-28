@@ -178,6 +178,7 @@ fn skipped_comment(text: &str, at: usize) -> Option<usize> {
 
 /// 이름만의 항목 `item` 뒤에 값이 없는지다. 뒷줄 `rest`에서 빈 줄과 건너뛰는 주석을 지난 첫 글이 없거나, 제목이거나,
 /// 양식의 다음 항목이어야 한다. 제목과 항목은 `item`보다 깊지 않아야 한다. 그 밖의 글은 경로처럼 보이지 않아도 적은 것이다.
+/// 제목과 항목은 보이지 않는 문자를 빼지 않은 원문 줄에서 본다. 그 문자가 앞에 붙은 줄은 GitHub 화면에서 글로 나온다.
 /// `around`는 `item`이 든 주석의 끝이다. 그 주석의 뒷줄은 `item`에게 글이고 닫는 기호만 뺀다.
 fn unfilled(
     text: &str,
@@ -200,12 +201,12 @@ fn unfilled(
             skip = close;
             continue;
         }
-        let line = strip_spans(&text[l.start..end], Vec::new());
-        if line.trim().is_empty() {
+        let line = &text[l.start..end];
+        if strip_spans(line, Vec::new()).trim().is_empty() {
             continue;
         }
-        return indent(&line) <= indent(item)
-            && (is_heading(line.trim_start_matches([' ', '\t'])) || template_item(&line));
+        return indent(line) <= indent(item)
+            && (is_heading(line.trim_start_matches([' ', '\t'])) || template_item(line));
     }
     true
 }
