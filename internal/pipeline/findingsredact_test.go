@@ -47,7 +47,7 @@ func TestRun_RedactsSecretsInFindings(t *testing.T) {
 		return core.AgentFunc(func(context.Context, string, string) (string, error) {
 			answer := list[0]
 			list = list[1:]
-			return answer, nil
+			return done(answer), nil
 		})
 	}
 	d.Reviewer = answers(changesJSON(t, "토큰 "+fakeSecret+"이 로그에 찍힘", "끝에 줄바꿈"), approveJSON, approveJSON)

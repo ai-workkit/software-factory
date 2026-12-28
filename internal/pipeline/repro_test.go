@@ -134,7 +134,7 @@ func TestRun_ChecksNewTestsAgainstBaseForAllTasks(t *testing.T) {
 	var reviewPrompt string
 	d.Reviewer = core.AgentFunc(func(_ context.Context, _, prompt string) (string, error) {
 		reviewPrompt = prompt
-		return `{"verdict":"approve","issues":[]}`, nil
+		return done(`{"verdict":"approve","issues":[]}`), nil
 	})
 
 	res, err := Run(context.Background(), d, "T-1")

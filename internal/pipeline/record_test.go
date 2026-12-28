@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,12 +14,21 @@ import (
 )
 
 // reviewerSays는 시도마다 차례로 답한다. 답이 모자라면 마지막 답을 되풀이한다.
+// done은 끝까지 온 것을 종료 사유로 확인한 claude의 JSON 결과다.
+func done(answer string) string {
+	out, err := json.Marshal(map[string]string{"result": answer, "stop_reason": "end_turn"})
+	if err != nil {
+		panic(err)
+	}
+	return string(out)
+}
+
 func reviewerSays(answers ...string) core.Agent {
 	n := 0
 	return core.AgentFunc(func(context.Context, string, string) (string, error) {
 		a := answers[min(n, len(answers)-1)]
 		n++
-		return a, nil
+		return done(a), nil
 	})
 }
 

@@ -12,7 +12,7 @@ const budgetOut = `{"type":"result","subtype":"error_max_budget_usd","is_error":
 
 // result가 없어도 오류 결과면 비용, 턴 수, subtype을 읽는다. 답은 출력 그대로다.
 func TestParse_ErrorResult(t *testing.T) {
-	want := Result{Text: budgetOut, CostMicros: 84400, Turns: 3, Subtype: SubtypeMaxBudget}
+	want := Result{Ending: EndingCut, Text: budgetOut, CostMicros: 84400, Turns: 3, Subtype: SubtypeMaxBudget}
 	if got := Parse(budgetOut); got != want {
 		t.Errorf("%+v, 기대 %+v", got, want)
 	}

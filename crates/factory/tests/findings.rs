@@ -110,7 +110,7 @@ impl Project {
             let kept = kept.display();
             script(
                 &path,
-                &format!("cat > {kept}\necho '{{\"verdict\": \"approve\", \"issues\": []}}'"),
+                &format!("cat > {kept}\nprintf '%s\\n' FACTORY_VERDICT_BEGIN '{{\"verdict\": \"approve\", \"issues\": []}}' FACTORY_VERDICT_END"),
             );
             commands.push(path.display().to_string());
         }

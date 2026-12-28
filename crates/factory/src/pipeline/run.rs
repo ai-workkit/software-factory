@@ -22,7 +22,7 @@ use crate::io::workspace::{
 };
 use crate::judge::answer::{
     blocked_reason, deletes, doc_mismatches, keyed_issues, parse_keys, parse_review_criteria,
-    parse_spec_check, questions, AgentOutput, Verdict, SUBTYPE_MAX_BUDGET,
+    parse_spec_check, questions, verdict_text, AgentOutput, Verdict, SUBTYPE_MAX_BUDGET,
 };
 use crate::judge::diff::{
     code_spans, count_test_changes, dependency_note, leaked_secrets, size, test_files, TestChange,
@@ -745,7 +745,8 @@ impl<'a> Making<'a> {
             }
         }
         let read = match &answered {
-            Ok(answer) => parse_spec_check(&answer.text)
+            Ok(answer) => verdict_text(answer)
+                .and_then(parse_spec_check)
                 .map_err(|e| Exit::broken(Some(Cause::AgentError), format!("명세 검사: {e}"))),
             Err(e) => Err(Exit::agent("명세 검사", e)),
         };
@@ -1204,7 +1205,8 @@ impl<'a> Making<'a> {
                 return Err(Exit::agent("리뷰 에이전트", &e));
             }
         };
-        let review = match parse_review_criteria(&answer.text, &pass.criteria) {
+        let read = verdict_text(&answer);
+        let review = match read.and_then(|text| parse_review_criteria(text, &pass.criteria)) {
             Ok(review) => review,
             Err(e) => {
                 let why = e.to_string();

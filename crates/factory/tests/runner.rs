@@ -323,7 +323,7 @@ fn agent_retries_match_go() {
         assert_eq!(runner.calls.load(Ordering::Relaxed), c.calls, "{}", c.name);
         assert_eq!(*lines.lock().unwrap(), c.logs, "{}", c.name);
         assert_eq!(answer.text, c.text, "{}", c.name);
-        let usage = (answer.cost_micros, answer.turns, answer.model.as_str());
+        let usage = (answer.cost_micros, answer.turns, &*answer.model);
         let want = (c.cost_micros, c.turns, c.model.as_str());
         assert_eq!(usage, want, "{}", c.name);
     }

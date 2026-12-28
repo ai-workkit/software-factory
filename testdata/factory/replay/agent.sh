@@ -19,9 +19,11 @@ title=$(printf '%s\n' "$prompt" | sed -n 's/^제목: //p' | head -1)
 
 # claude가 --output-format json으로 내는 모양이다. $1은 JSON 글자로 적은 답, $2는 비용
 json() {
-  printf '{"type":"result","subtype":"%s","result":"%s","total_cost_usd":%s,"num_turns":3,"modelUsage":{"model-b":{},"model-a":{}}}\n' "${3:-success}" "$1" "$2"
+  printf '{"type":"result","subtype":"%s","result":"%s","stop_reason":"end_turn","total_cost_usd":%s,"num_turns":3,"modelUsage":{"model-b":{},"model-a":{}}}\n' "${3:-success}" "$1" "$2"
 }
 approve() { json '좋습니다.\n{\"verdict\": \"approve\", \"issues\": [], \"criteria\": [true, true]}' 0.05; }
+# 종료 사유가 없는 글 답의 판정은 표시 두 줄 사이에 적는다
+marked() { printf '%s\n' FACTORY_VERDICT_BEGIN "$1" FACTORY_VERDICT_END; }
 add() {
   echo 'echo new' > sample/new.sh
   echo 'test "$(sh sample/new.sh)" = new' > tests/new.sh
@@ -37,10 +39,10 @@ review() {
     '리뷰대로 고침')
       case "$prompt" in
         *'+echo fixed'*) approve ;;
-        *) printf '%s\n' '{"verdict": "request_changes", "issues": ["첫 지적 @someone #12", "둘째 지적\n이어지는 줄"], "criteria": [true, true]}' ;;
+        *) marked '{"verdict": "request_changes", "issues": ["첫 지적 @someone #12", "둘째 지적\n이어지는 줄"], "criteria": [true, true]}' ;;
       esac ;;
     '리뷰에서 계속 짐') json '{\"verdict\": \"request_changes\", \"issues\": [\"늘 지적함\"], \"criteria\": [true, true]}' 0.1 ;;
-    '완료 조건을 못 채움') echo '{"verdict": "approve", "issues": [], "criteria": [true, false]}' ;;
+    '완료 조건을 못 채움') marked '{"verdict": "approve", "issues": [], "criteria": [true, false]}' ;;
     '리뷰 답을 읽지 못함') echo '좋아 보입니다' ;;
     '리뷰 명령 실패') echo '리뷰어가 넘어짐'; exit 4 ;;
     *) approve ;;
@@ -52,10 +54,10 @@ review2() {
     '두 번째 리뷰대로 고침')
       case "$prompt" in
         *'+echo fixed'*) approve ;;
-        *) echo '{"verdict": "request_changes", "issues": ["보안: 입력을 검사하지 않음"]}' ;;
+        *) marked '{"verdict": "request_changes", "issues": ["보안: 입력을 검사하지 않음"]}' ;;
       esac ;;
-    '보안 지적만 있음') echo '{"verdict": "request_changes", "issues": ["보안: 입력을 검사하지 않음 ``` #7", "보안: 입력을 검사하지 않음 ``` #7"]}' ;;
-    '보안이 아닌 지적도 있음') echo '{"verdict": "request_changes", "issues": ["보안: 하나", "빈 값을 받지 못함"]}' ;;
+    '보안 지적만 있음') marked '{"verdict": "request_changes", "issues": ["보안: 입력을 검사하지 않음 ``` #7", "보안: 입력을 검사하지 않음 ``` #7"]}' ;;
+    '보안이 아닌 지적도 있음') marked '{"verdict": "request_changes", "issues": ["보안: 하나", "빈 값을 받지 못함"]}' ;;
     *) approve ;;
   esac
 }
@@ -64,7 +66,7 @@ spec() {
   case "$title" in
     '명세 검사의 질문') json '{\"ready\": false, \"questions\": [\"어느 말로 인사하나?\", \"줄바꿈은?\"]}' 0.02 ;;
     '명세 검사 답을 읽지 못함') echo '문제없음' ;;
-    *) echo '{"ready": true, "questions": []}' ;;
+    *) marked '{"ready": true, "questions": []}' ;;
   esac
 }
 

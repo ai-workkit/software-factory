@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"software-factory/internal/agent"
 	"software-factory/internal/core"
 	"software-factory/internal/workspace"
 )
@@ -233,6 +234,35 @@ func (c promptCase) prompt(t *testing.T) promptCase {
 	return c
 }
 
+// verdictCase는 에이전트 명령의 출력 전체에서 판정까지 읽은 것이다.
+type verdictCase struct {
+	Name   string  `json:"name"`
+	Output string  `json:"output"`
+	Ending string  `json:"ending"`
+	Review verdict `json:"review"`
+	Spec   string  `json:"spec"` // 명세 검사의 결과. ready, not_ready, 읽지 못했으면 오류 글
+}
+
+func (c verdictCase) read() verdictCase {
+	answer := agent.Parse(c.Output)
+	text, err := verdictText(answer)
+	c.Ending = string(answer.Ending)
+	if err != nil {
+		c.Review, c.Spec = verdict{Error: err.Error()}, err.Error()
+		return c
+	}
+	c.Review = verdictOf(ParseReview(text))
+	switch spec, err := ParseSpecCheck(text); {
+	case err != nil:
+		c.Spec = err.Error()
+	case spec.Ready:
+		c.Spec = "ready"
+	default:
+		c.Spec = "not_ready"
+	}
+	return c
+}
+
 // verdict는 답 하나의 판정이다. 읽지 못했으면 Error만 있다.
 type verdict struct {
 	Verdict  string   `json:"verdict,omitempty"`
@@ -356,7 +386,7 @@ func TestJudge_SharedCases(t *testing.T) {
 			case "Status", "Outcome", "Cause":
 				c.Words = coreWords(t, c.Kind)
 			case "Marker":
-				c.Words = []string{BlockedMarker, QuestionMarker, DeleteMarker, MismatchMarker, securityMark, allowTestDeletion, NoIssueGiven}
+				c.Words = []string{BlockedMarker, QuestionMarker, DeleteMarker, MismatchMarker, securityMark, allowTestDeletion, NoIssueGiven, verdictBegin, verdictEnd}
 			default:
 				t.Fatalf("모르는 종류 %q", c.Kind)
 			}
@@ -371,6 +401,9 @@ func TestJudge_SharedCases(t *testing.T) {
 	})
 	t.Run("prompt", func(t *testing.T) {
 		sharedCases(t, "prompt.json", 30, func(t *testing.T, c promptCase) promptCase { return c.prompt(t) })
+	})
+	t.Run("verdict", func(t *testing.T) {
+		sharedCases(t, "verdict.json", 20, func(_ *testing.T, c verdictCase) verdictCase { return c.read() })
 	})
 	t.Run("answer", func(t *testing.T) {
 		sharedCases(t, "answer.json", 100, func(_ *testing.T, c answerCase) answerCase { return c.read() })

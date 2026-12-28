@@ -189,6 +189,10 @@ record: {prompt_max_bytes: 65536}
   - 비용이 적힌 올라간 실행이 없으면 그 줄은 나오지 않음
   - 그 밖의 출력은 전처럼 글자 그대로 읽고 두 값은 0임
   - JSON 출력에 `modelUsage`가 있으면 모델 이름도 `steps.model`에 적음
+- 리뷰와 명세 검사의 답은 끝까지 온 것만 읽음
+  - `claude`의 JSON 출력은 `stop_reason`이 `end_turn`인지 봄. 다른 값이거나 `"is_error": true`면 승인 객체가 있어도 읽지 않음
+  - 종료 사유가 없는 답(글로 답하는 `claude -p`, `codex exec`, 그 밖의 명령)은 `FACTORY_VERDICT_BEGIN`, `FACTORY_VERDICT_END` 줄 사이의 객체만 읽음
+  - 지시가 이 표시를 요구함. 직접 만든 리뷰어 명령은 표시를 함께 내야 함
 - 출력 모양과 상관없이 늘 적는 것
   - 지시 글의 SHA-256(`steps.prompt_sha`)
   - 작업 폴더를 만든 base 커밋(`runs.base_sha`)
@@ -610,6 +614,7 @@ second_reviewer:
   - `--json`이면 표준 출력이 이벤트 줄(JSONL)이 됨
   - 팩토리는 마지막 `item.completed`의 `agent_message` 글을 답으로 읽고 `turn.completed`의 개수를 턴 수로 셈
   - 리뷰 판정 JSON은 이 답 글에서 찾음
+  - codex의 이벤트에는 종료 사유가 없어 답 끝의 `FACTORY_VERDICT_BEGIN`, `FACTORY_VERDICT_END` 줄 사이만 읽음. 지시가 이 모양을 요구함
 - Codex는 비용을 내지 않아 저널의 비용은 0임
   - 토큰 수는 남기지 않음
 - 구현 에이전트로 쓸 때는 `-s workspace-write`로 작업 폴더에 쓰게 함

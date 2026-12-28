@@ -44,7 +44,7 @@ func TestRun_RecordsProvenance(t *testing.T) {
 	var reviewPrompt string
 	d.Reviewer = core.AgentFunc(func(_ context.Context, _, prompt string) (string, error) {
 		reviewPrompt = prompt
-		return `{"verdict":"approve","issues":[]}`, nil
+		return done(`{"verdict":"approve","issues":[]}`), nil
 	})
 	if res, err := Run(context.Background(), d, "T-1"); err != nil || res.Outcome != core.OutcomePublished {
 		t.Fatalf("결과 = %+v, 오류 = %v", res, err)

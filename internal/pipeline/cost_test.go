@@ -65,7 +65,7 @@ func TestRun_RecordsCostFromJSONOutput(t *testing.T) {
 			os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("ok\n"), 0o644)
 	})
 	d.Reviewer = core.AgentFunc(func(context.Context, string, string) (string, error) {
-		return `{"result":"살펴봤습니다. {\"verdict\":\"approve\",\"issues\":[]}","total_cost_usd":0.02,"num_turns":2}`, nil
+		return `{"result":"살펴봤습니다. {\"verdict\":\"approve\",\"issues\":[]}","stop_reason":"end_turn","total_cost_usd":0.02,"num_turns":2}`, nil
 	})
 
 	res, err := Run(context.Background(), d, "T-1")

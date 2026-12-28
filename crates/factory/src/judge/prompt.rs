@@ -163,8 +163,10 @@ pub fn review(input: ReviewInput, criteria: &[String]) -> String {
                 "\n## 완료 조건 항목\n\n{}",
                 numbered(criteria.iter().map(String::as_str))
             ),
-            "\n위 task 태그 끝의 완료 조건 항목 순서대로 이 변경이 항목마다 충족하는지 판단한다. 답의 마지막 JSON은 위 모양 대신 아래 모양으로 적고 `\"criteria\"`에는 그 순서대로 충족 여부를 적는다. 충족하지 못한 항목이 있으면 판정과 상관없이 고칠 점으로 본다.\n\
-            {\"verdict\": \"approve\" 또는 \"request_changes\", \"issues\": [\"고칠 점\"], \"criteria\": [항목마다 true 또는 false]}\n",
+            "\n위 task 태그 끝의 완료 조건 항목 순서대로 이 변경이 항목마다 충족하는지 판단한다. 답의 마지막 JSON은 위 모양 대신 아래 모양으로 표시 두 줄 사이에 적고 `\"criteria\"`에는 그 순서대로 충족 여부를 적는다. 충족하지 못한 항목이 있으면 판정과 상관없이 고칠 점으로 본다.\n\
+            FACTORY_VERDICT_BEGIN\n\
+            {\"verdict\": \"approve\" 또는 \"request_changes\", \"issues\": [\"고칠 점\"], \"criteria\": [항목마다 true 또는 false]}\n\
+            FACTORY_VERDICT_END\n",
         )
     };
     format!(
@@ -189,8 +191,10 @@ pub fn review(input: ReviewInput, criteria: &[String]) -> String {
 
 /// 리뷰 답의 모양. 두 리뷰 지시가 함께 쓴다.
 const VERDICT_SHAPE: &str =
-    "답의 마지막에 아래 모양의 JSON만 한 번 적는다. 위 사유가 없으면 approve다.\n\
-    {\"verdict\": \"approve\" 또는 \"request_changes\", \"issues\": [\"고칠 점\"]}\n";
+    "답의 마지막에 아래 모양으로 한 번 적는다. 표시 두 줄은 그대로 적고 끝 표시 뒤에는 아무것도 적지 않는다. 위 사유가 없으면 approve다.\n\
+    FACTORY_VERDICT_BEGIN\n\
+    {\"verdict\": \"approve\" 또는 \"request_changes\", \"issues\": [\"고칠 점\"]}\n\
+    FACTORY_VERDICT_END\n";
 
 /// 두 번째 리뷰어의 지시다. 받는 자료와 답의 모양은 `review`와 같고, 고칠 사유를 완료 조건 밖의 결함으로 한정한다.
 /// 같은 것을 묻는 리뷰어 둘은 같은 곳에서 틀리기 때문이다.
@@ -292,8 +296,10 @@ pub fn spec_check(t: &Task) -> String {
         - 코드의 기존 방식을 따르면 정해지는 것\n\
         - 이름, 문체, 구성의 취향\n\
         - 일감이 범위 밖이라고 적은 것\n\n\
-        질문은 다섯 개까지이고 답이 하나로 정해지게 쓴다. 답의 마지막에 아래 모양의 JSON만 한 번 적는다. 빈칸이 없으면 ready는 true, questions는 빈 목록이다.\n\
-        {{\"ready\": true 또는 false, \"questions\": [\"질문\"]}}\n",
+        질문은 다섯 개까지이고 답이 하나로 정해지게 쓴다. 답의 마지막에 아래 모양으로 한 번 적는다. 표시 두 줄은 그대로 적고 끝 표시 뒤에는 아무것도 적지 않는다. 빈칸이 없으면 ready는 true, questions는 빈 목록이다.\n\
+        FACTORY_VERDICT_BEGIN\n\
+        {{\"ready\": true 또는 false, \"questions\": [\"질문\"]}}\n\
+        FACTORY_VERDICT_END\n",
         t.id,
         task_fence(t, "")
     )

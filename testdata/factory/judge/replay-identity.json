@@ -15,7 +15,7 @@
   {
     "name": "모든 지시",
     "config": "agent: {command: [claude, -p], ask_questions: true}\nreviewer: {command: [r], criteria: true}\nsecond_reviewer: {command: [s]}\nspec_check: {command: [c]}\n",
-    "sha": "4ef3f42df73beef8c43d72bb44ae1b97a098786195052dce01a9d52a41ac7ac7",
+    "sha": "6bdf2ccfcf2c8e21b1b2ede4df886dcefb383f74149231e5ccf266ccce6ee8b1",
     "error": ""
   },
   {
@@ -116,13 +116,13 @@
   {
     "name": "앵커와 병합 키",
     "config": "agent: &a {command: &c [claude, -p], retries: 2}\nreviewer: {command: *c}\nspec_check: {command: [x]}\n",
-    "sha": "810e31ba4f59ad7cf56c53b3f7cdcf46c2d2fc1cf6af736af363fc6c41054931",
+    "sha": "f36e906a6940cedfd43f33dccb32e0de0b824788b0fea56f7ff2e28b3e9c955d",
     "error": ""
   },
   {
     "name": "펼친 병합 키",
     "config": "agent: {command: [x]}\nreviewer: &r {command: [r]}\nsecond_reviewer: {<<: *r, observe_until: \"2027-01-05\"}\n",
-    "sha": "3d1549cc9871ece2fafe85f4e3628c5ad70cbcd5b4c15fdd3373310ba2e8ab83",
+    "sha": "1007f5d651ee16d66ba8bf1afdf647a8d2f47fe4679d2afc40044089e78f9e01",
     "error": ""
   },
   {
