@@ -25,7 +25,7 @@ var scopeLabels = []string{
 
 var (
 	// labelLead는 이름 앞에 올 수 있는 표시다. 주석 머리, Jira 매크로, HTML 태그, 체크박스, 번호, 마크다운과 괄호 기호.
-	labelLead = regexp.MustCompile("^(?:<!--|<!|\\{[^{}]*\\}|<[^<>]*>|\\[x?\\]|[0-9]+[.)]|[>#*+_~|\\\\\"'`「」『』【】\\[\\]()（）•·▶■□●○※-])+")
+	labelLead = regexp.MustCompile("^(?:<!|\\{[^{}]*\\}|<[^<>]*>|\\[x?\\]|[0-9]+[.)]|[>#*+_~|\\\\\"'`「」『』【】\\[\\]()（）•·▶■□●○※-])+")
 	labelNote = regexp.MustCompile(`^[(（][^()（）]*[)）]`)
 	// pathLike는 이름 뒤의 글에 경로를 적은 것으로 보이는 글자다.
 	pathLike = regexp.MustCompile("[/*`]|\\.[a-z]")
