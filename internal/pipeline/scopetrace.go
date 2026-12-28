@@ -110,61 +110,73 @@ func listsScope(body string) bool {
 func dropNameOnly(body string) string {
 	text := normalizeNewlines(body)
 	lines := readLines(text)
-	var closed []span
-	for _, c := range markdownComments(text, lines) {
-		// 닫히지 않은 주석은 뒤의 글을 가리지 않는다
-		if strings.HasSuffix(text[c.start:c.end], commentClose) {
-			closed = append(closed, c.span)
-		}
-	}
+	comments := markdownComments(text, lines)
 	out := strings.Split(text, "\n")
-	bare := make([]string, len(lines))
-	for n, l := range lines {
-		bare[n] = lineWithout(text, l.span, closed)
-	}
 	for i, l := range lines {
 		item := text[l.start:l.end]
-		if !nameOnly(item) {
-			continue
-		}
-		next := func(n int) string { return bare[n] }
-		// 주석 안의 항목에게 같은 주석의 뒷줄은 글이다. 닫는 기호만 뺀다
-		if at := slices.IndexFunc(closed, func(c span) bool { return c.start <= l.end && l.end < c.end }); at >= 0 {
-			end := closed[at].end
-			next = func(n int) string {
-				if lines[n].start >= end {
-					return bare[n]
-				}
-				return lineWithout(text, lines[n].span, []span{{end - len(commentClose), end}})
-			}
-		}
-		if unfilled(item, i+1, len(lines), next) {
+		if nameOnly(item) && unfilled(text, lines[i+1:], item, commentAround(text, comments, l.end)) {
 			out[i] = ""
 		}
 	}
 	return strings.Join(out, "\n")
 }
 
-// lineWithout은 줄에서 구간들과 보이지 않는 문자를 뺀 것이다.
-func lineWithout(text string, line span, spans []span) string {
-	var here []span
-	for _, s := range spans {
-		if from, to := max(s.start, line.start), min(s.end, line.end); from < to {
-			here = append(here, span{from - line.start, to - line.start})
+// commentAround는 at이 건너뛰는 주석(skippedComment) 안이면 그 주석의 끝이다. 아니면 0이다.
+func commentAround(text string, comments []comment, at int) int {
+	for _, c := range comments {
+		if c.start <= at && at < c.end {
+			if end, ok := skippedComment(text, strings.LastIndexByte(text[:c.start], '\n')+1); ok && at < end {
+				return end
+			}
 		}
 	}
-	return stripInvisible(cut(text[line.start:line.end], here))
+	return 0
 }
 
-// unfilled는 이름만의 항목 item 뒤에 값이 없는지다. from번째 줄부터 빈 줄을 건너뛴 첫 글이 없거나, 제목이거나,
+// skippedComment는 at에서 시작하는 줄이 건너뛰는 주석을 여는지와 그 주석의 끝이다. 빈칸 세 개 이하 뒤에서 `<!--`로 열고,
+// 처음 나오는 `-->` 뒤에 그 줄의 빈칸만 있어야 한다. 숨은 글을 지우기 전의 원문을 본다.
+// HTML은 `--!>`에서도 주석을 닫으므로 그것이 든 주석은 건너뛰지 않는다.
+func skippedComment(text string, at int) (end int, ok bool) {
+	open := at + len(text[at:]) - len(strings.TrimLeft(text[at:], " "))
+	if open-at > 3 || !strings.HasPrefix(text[open:], commentOpen) {
+		return 0, false
+	}
+	// `<!-->`는 여는 기호의 `--`에서 닫힌다
+	from := open + len("<!")
+	i := strings.Index(text[from:], commentClose)
+	if i < 0 {
+		return 0, false
+	}
+	end = from + i + len(commentClose)
+	tail, _, _ := strings.Cut(text[end:], "\n")
+	return end, strings.Trim(tail, " \t\r") == "" && !strings.Contains(text[open:end], "--!>")
+}
+
+// unfilled는 이름만의 항목 item 뒤에 값이 없는지다. 뒷줄 rest에서 빈 줄과 건너뛰는 주석을 지난 첫 글이 없거나, 제목이거나,
 // 양식의 다음 항목이어야 한다. 제목과 항목은 item보다 깊지 않아야 한다. 그 밖의 글은 경로처럼 보이지 않아도 적은 것이다.
-func unfilled(item string, from, to int, line func(int) string) bool {
-	for n := from; n < to; n++ {
-		text := line(n)
-		if strings.TrimSpace(text) == "" {
+// around는 item이 든 주석의 끝이다. 그 주석의 뒷줄은 item에게 글이고 닫는 기호만 뺀다.
+func unfilled(text string, rest []textLine, item string, around int) bool {
+	skip := 0 // 건너뛰는 주석의 끝
+	for _, l := range rest {
+		line := text[l.start:l.end]
+		switch {
+		case l.start < skip:
+			continue
+		case l.start < around:
+			if l.end >= around-len(commentClose) {
+				line = text[l.start:max(l.start, around-len(commentClose))]
+			}
+		default:
+			if end, ok := skippedComment(text, l.start); ok {
+				skip = end
+				continue
+			}
+		}
+		line = stripInvisible(line)
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		return indent(text) <= indent(item) && (headingLine.MatchString(strings.TrimLeft(text, " \t")) || templateItem(text))
+		return indent(line) <= indent(item) && (headingLine.MatchString(strings.TrimLeft(line, " \t")) || templateItem(line))
 	}
 	return true
 }

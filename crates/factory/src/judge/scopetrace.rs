@@ -1,6 +1,5 @@
 //! 적은 허용 경로를 읽지 못한 일감을 알아본다. Go `internal/pipeline/scopetrace.go`와 같다.
 
-use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -129,55 +128,84 @@ fn lists_scope(body: &str) -> bool {
 fn drop_name_only(body: &str) -> String {
     let text = normalize_newlines(body);
     let lines = read_lines(&text);
-    let closed: Vec<Range<usize>> = markdown_comments(&text, &lines)
+    let comments: Vec<Range<usize>> = markdown_comments(&text, &lines)
         .into_iter()
         .map(|c| c.span)
-        // 닫히지 않은 주석은 뒤의 글을 가리지 않는다
-        .filter(|c| text[c.clone()].ends_with(COMMENT_CLOSE))
         .collect();
-    let without = |line: &Range<usize>, spans: &[Range<usize>]| {
-        let here = spans
-            .iter()
-            .map(|s| s.start.max(line.start)..s.end.min(line.end))
-            .filter(|s| s.start < s.end)
-            .map(|s| s.start - line.start..s.end - line.start)
-            .collect();
-        strip_spans(&text[line.clone()], here)
-    };
-    let bare: Vec<String> = lines.iter().map(|l| without(&l.span, &closed)).collect();
     let mut out: Vec<&str> = text.split('\n').collect();
     for (i, l) in lines.iter().enumerate() {
         let item = &text[l.span.clone()];
         if !name_only(item) {
             continue;
         }
-        // 주석 안의 항목에게 같은 주석의 뒷줄은 글이다. 닫는 기호만 뺀다
-        let around = closed
-            .iter()
-            .find(|c| c.start <= l.span.end && l.span.end < c.end);
-        let next = (i + 1..lines.len()).map(|n| match around {
-            Some(c) if lines[n].span.start < c.end => {
-                let closer = c.end - COMMENT_CLOSE.len()..c.end;
-                Cow::Owned(without(&lines[n].span, std::slice::from_ref(&closer)))
-            }
-            _ => Cow::Borrowed(bare[n].as_str()),
-        });
-        if unfilled(item, next) {
+        let around = comment_around(&text, &comments, l.span.end);
+        let rest = lines[i + 1..].iter().map(|l| l.span.clone());
+        if unfilled(&text, rest, item, around) {
             out[i] = "";
         }
     }
     out.join("\n")
 }
 
-/// 이름만의 항목 `item` 뒤에 값이 없는지다. 뒷줄에서 빈 줄을 건너뛴 첫 글이 없거나, 제목이거나,
+/// `at`이 건너뛰는 주석(`skipped_comment`) 안이면 그 주석의 끝이다. 아니면 0이다.
+fn comment_around(text: &str, comments: &[Range<usize>], at: usize) -> usize {
+    comments
+        .iter()
+        .filter(|c| c.contains(&at))
+        .filter_map(|c| {
+            let line = text[..c.start].rfind('\n').map_or(0, |n| n + 1);
+            skipped_comment(text, line)
+        })
+        .find(|&end| at < end)
+        .unwrap_or(0)
+}
+
+/// `at`에서 시작하는 줄이 건너뛰는 주석을 열면 그 주석의 끝이다. 빈칸 세 개 이하 뒤에서 `<!--`로 열고,
+/// 처음 나오는 `-->` 뒤에 그 줄의 빈칸만 있어야 한다. 숨은 글을 지우기 전의 원문을 본다.
+/// HTML은 `--!>`에서도 주석을 닫으므로 그것이 든 주석은 건너뛰지 않는다.
+fn skipped_comment(text: &str, at: usize) -> Option<usize> {
+    let open = text.len() - text[at..].trim_start_matches(' ').len();
+    if open - at > 3 || !text[open..].starts_with("<!--") {
+        return None;
+    }
+    // `<!-->`는 여는 기호의 `--`에서 닫힌다
+    let from = open + "<!".len();
+    let end = from + text[from..].find(COMMENT_CLOSE)? + COMMENT_CLOSE.len();
+    let tail = text[end..].split('\n').next().unwrap_or_default();
+    (tail.trim_matches([' ', '\t', '\r']).is_empty() && !text[open..end].contains("--!>"))
+        .then_some(end)
+}
+
+/// 이름만의 항목 `item` 뒤에 값이 없는지다. 뒷줄 `rest`에서 빈 줄과 건너뛰는 주석을 지난 첫 글이 없거나, 제목이거나,
 /// 양식의 다음 항목이어야 한다. 제목과 항목은 `item`보다 깊지 않아야 한다. 그 밖의 글은 경로처럼 보이지 않아도 적은 것이다.
-fn unfilled<'a>(item: &str, rest: impl Iterator<Item = Cow<'a, str>>) -> bool {
-    for text in rest {
-        if text.trim().is_empty() {
+/// `around`는 `item`이 든 주석의 끝이다. 그 주석의 뒷줄은 `item`에게 글이고 닫는 기호만 뺀다.
+fn unfilled(
+    text: &str,
+    rest: impl Iterator<Item = Range<usize>>,
+    item: &str,
+    around: usize,
+) -> bool {
+    let mut skip = 0; // 건너뛰는 주석의 끝
+    for l in rest {
+        if l.start < skip {
             continue;
         }
-        return indent(&text) <= indent(item)
-            && (is_heading(text.trim_start_matches([' ', '\t'])) || template_item(&text));
+        let mut end = l.end;
+        if l.start < around {
+            let closer = around - COMMENT_CLOSE.len();
+            if l.end >= closer {
+                end = closer.max(l.start);
+            }
+        } else if let Some(close) = skipped_comment(text, l.start) {
+            skip = close;
+            continue;
+        }
+        let line = strip_spans(&text[l.start..end], Vec::new());
+        if line.trim().is_empty() {
+            continue;
+        }
+        return indent(&line) <= indent(item)
+            && (is_heading(line.trim_start_matches([' ', '\t'])) || template_item(&line));
     }
     true
 }
