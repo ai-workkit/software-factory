@@ -322,7 +322,7 @@ fn list_item(body: &str, interrupts: bool) -> Option<(usize, String)> {
 }
 
 /// 표의 한 줄로 볼 때의 칸 수다. `|` 하나뿐인 줄은 표의 머리가 되지 못한다.
-fn columns(line: &str) -> usize {
+pub(super) fn columns(line: &str) -> usize {
     if line.trim() == "|" {
         return 0;
     }

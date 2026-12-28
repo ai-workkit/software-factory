@@ -39,7 +39,7 @@ func Sanitize(s string) string {
 	for _, d := range defs {
 		defined[foldLabel(d.label)] = true
 	}
-	found := scanMarkup(text, lines, defined)
+	found := scanMarkup(text, lines, defs, defined)
 	within := func(spans []span, at int) bool {
 		return slices.ContainsFunc(spans, func(s span) bool { return s.start <= at && at < s.end })
 	}
@@ -160,9 +160,10 @@ func quoted(open, marks, end string) string {
 // linkDefinition은 글에서 찾은 링크 정의다. address는 주소가 끝나는 자리다.
 type linkDefinition struct {
 	span
-	label   string
-	address int
-	spaced  bool // 주소에 빈칸이 있다
+	label       string
+	address     int
+	destination string // 적은 주소
+	spaced      bool   // 주소에 빈칸이 있다
 }
 
 // hiddenDefinitions는 링크 정의에서 화면에 나오지 않는 구간이다.
@@ -305,7 +306,8 @@ func readDefinition(text string, start int) (d linkDefinition, end int, ok bool)
 	if text[last-1] == '\n' {
 		last--
 	}
-	return linkDefinition{span{start, last}, label, start + m[5], spaced(text[start+m[4] : start+m[5]])}, end, true
+	address := text[start+m[4] : start+m[5]]
+	return linkDefinition{span{start, last}, label, start + m[5], address, spaced(address)}, end, true
 }
 
 func closesFence(line, fence string) bool {

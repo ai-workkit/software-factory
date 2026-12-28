@@ -5,7 +5,7 @@ use std::ops::Range;
 use redact::hidden::strip_spans;
 
 use super::blocks::{note_lines, prose_lines, read_lines, LineKind, TextLine};
-use super::hidden::normalize_newlines;
+use super::hidden::{definitions, normalize_newlines};
 use super::spec::{grants, scope_in_note, scope_of};
 use super::unseen::scan_markup;
 
@@ -31,7 +31,7 @@ fn close(text: &str, from: usize, to: usize) -> Option<usize> {
 /// 문장 안에서 짝이 없는 `<!--`도 화면에는 나오지만 주석으로 보고 지운다. 그래서 범위 절이 달라지면 `keep_scope`가 일감을 멈춘다.
 pub(super) fn markdown_comments(text: &str, lines: &[TextLine]) -> Vec<Comment> {
     let (code, sure) = inline_code(text, lines);
-    let html = scan_markup(text, lines, &Default::default()).html;
+    let html = scan_markup(text, lines, &definitions(text, &[]), &Default::default()).html;
     let mut out = Vec::new();
     let (mut at, mut n) = (0, 0);
     while let Some(i) = text[at..].find(OPEN) {

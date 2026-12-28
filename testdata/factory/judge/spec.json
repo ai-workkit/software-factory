@@ -1833,7 +1833,7 @@
     ],
     "allowed_paths": [],
     "allows_test_deletion": false,
-    "sanitized": "| a |\n|---|\n| `| d |\n\n## 완료 조건\n\n- a\n",
+    "sanitized": "| a |\n|---|\n| `|\n\n## 완료 조건\n\n- a\n",
     "title": "| a |\n|---|\n| `| d |\n\n## 완료 조건\n\n- a\n"
   },
   {

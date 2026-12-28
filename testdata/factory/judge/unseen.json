@@ -263,5 +263,145 @@
     "name": "백틱: 너무 긴 묶음은 코드가 아님",
     "in": "````````````````````````````````````````````````````````````````````````````````` [a](u \"숨은 지시\") `````````````````````````````````````````````````````````````````````````````````",
     "out": "````````````````````````````````````````````````````````````````````````````````` [a](u) `````````````````````````````````````````````````````````````````````````````````"
+  },
+  {
+    "name": "정의 구간: 화면 표기 1",
+    "in": "[a]: /u`x\n<span title=\"가 나\">글</span> `끝\n\n[a]\n",
+    "out": "[a]: /u`x\n<span>글</span> `끝\n\n[a]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 2",
+    "in": "[b]: /v\n[a]: /u`x\n<span title=\"가 나\">글</span> `끝\n\n[a] [b]\n",
+    "out": "[b]: /v\n[a]: /u`x\n<span>글</span> `끝\n\n[a] [b]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 3",
+    "in": "[a]: /u`x\n`<span title=\"가 나\">` 끝\n\n[a]\n",
+    "out": "[a]: /u`x\n`<span title=\"가 나\">` 끝\n\n[a]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 4",
+    "in": "글\n[a]: /u `x\n<span title=\"가 나\">` 끝\n",
+    "out": "글\n[a]: /u `x\n<span title=\"가 나\">` 끝\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 5",
+    "in": "[a]: /u)`x\n<span title=\"가 나\">` 끝\n\n[a]\n",
+    "out": "[a]: /u)`x\n<span title=\"가 나\">` 끝\n\n[a]\n"
+  },
+  {
+    "name": "표: 화면 표기 1",
+    "in": "| h1 | h2 |\n|---|---|\n| 1 | 2 | 가 나 |\n",
+    "out": "| h1 | h2 |\n|---|---|\n| 1 | 2 |\n"
+  },
+  {
+    "name": "표: 화면 표기 2",
+    "in": "h1 | h2\n-|-\n1 | 2 | 가 | 나\n",
+    "out": "h1 | h2\n-|-\n1 | 2 |\n"
+  },
+  {
+    "name": "표: 화면 표기 3",
+    "in": "| h1 | h2 |\n|---|---|\n|| 2 | 가 |\n",
+    "out": "| h1 | h2 |\n|---|---|\n|| 2 |\n"
+  },
+  {
+    "name": "표: 화면 표기 4",
+    "in": "| h1 | h2 |\n|---|---|\n| a \\| b | 2 |\n| 1 |\n| 1 | 2 |  |\n",
+    "out": "| h1 | h2 |\n|---|---|\n| a \\| b | 2 |\n| 1 |\n| 1 | 2 |  |\n"
+  },
+  {
+    "name": "표: 화면 표기 5",
+    "in": "| h |\n|---|\n| 1 | [^n] |\n\n[^n]: 설명\n",
+    "out": "| h |\n|---|\n| 1 |\n\n\n"
+  },
+  {
+    "name": "코드 블록 머리: 전각 빈칸",
+    "in": "```go　가　나\nx\n```\n",
+    "out": "```go\nx\n```\n"
+  },
+  {
+    "name": "태그 이름: 전각 빈칸",
+    "in": "<div>\n<x　가　나>글</x>\n</div>\n",
+    "out": "<div>\n<x>글</x>\n</div>\n"
+  },
+  {
+    "name": "각주 이름: 전각 빈칸",
+    "in": "본문[^a　가　나]\n\n[^a　가　나]: 설명\n",
+    "out": "본문[^a]\n\n[^a]: 설명\n"
+  },
+  {
+    "name": "코드 블록 머리: 줄 바꿈 없는 빈칸",
+    "in": "```go 가 나\nx\n```\n",
+    "out": "```go\nx\n```\n"
+  },
+  {
+    "name": "태그 이름: 줄 바꿈 없는 빈칸",
+    "in": "<div>\n<x 가 나>글</x>\n</div>\n",
+    "out": "<div>\n<x>글</x>\n</div>\n"
+  },
+  {
+    "name": "각주 이름: 줄 바꿈 없는 빈칸",
+    "in": "본문[^a 가 나]\n\n[^a 가 나]: 설명\n",
+    "out": "본문[^a]\n\n[^a]: 설명\n"
+  },
+  {
+    "name": "코드 블록 머리: 긴 빈칸",
+    "in": "```go 가 나\nx\n```\n",
+    "out": "```go\nx\n```\n"
+  },
+  {
+    "name": "태그 이름: 긴 빈칸",
+    "in": "<div>\n<x 가 나>글</x>\n</div>\n",
+    "out": "<div>\n<x>글</x>\n</div>\n"
+  },
+  {
+    "name": "각주 이름: 긴 빈칸",
+    "in": "본문[^a 가 나]\n\n[^a 가 나]: 설명\n",
+    "out": "본문[^a]\n\n[^a]: 설명\n"
+  },
+  {
+    "name": "각주 이름: 화면 표기 1",
+    "in": "본문[^a　가] [^b　나]\n\n> [^a　가]: [^b　나]: 설명\n",
+    "out": "본문[^a] [^b]\n\n> [^a]: [^b]: 설명\n"
+  },
+  {
+    "name": "각주 이름: 화면 표기 2",
+    "in": "본문[^a　가]\n",
+    "out": "본문[^a　가]\n"
+  },
+  {
+    "name": "각주 이름: 화면 표기 3",
+    "in": "본문[^a　가]\n\n[^a　　가]: 설명\n",
+    "out": "본문[^a　가]\n\n\n"
+  },
+  {
+    "name": "태그 이름: 화면 표기 1",
+    "in": "<div>\n</x　가>\n</div>\n\n글 <x　가>\n",
+    "out": "<div>\n</x>\n</div>\n\n글 <x　가>\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 6",
+    "in": "[a\n- b]: /u`x\n  `<span title=\"가 나\">t</span>`\n\n[a - b]\n",
+    "out": "[a\n- b]: /u`x\n  `<span>t</span>`\n\n[a - b]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 7",
+    "in": "[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]: /u`x\n`<span title=\"가 나\">t</span>`\n\n[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]\n",
+    "out": "[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]: /u`x\n`<span>t</span>`\n\n[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 8",
+    "in": "[a]: /u`x\n|-|\n\n[a]\n",
+    "out": "[a]: /u`x\n|-|\n\n[a]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 9",
+    "in": "(글)\n[a]: /u`x\n`<span title=\"가 나\">t</span>`\n\n[a]\n",
+    "out": "(글)\n[a]: /u`x\n`<span>t</span>`\n\n[a]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 10",
+    "in": "[a]: /u|h\n-|-\n1|2\n\n[a]\n",
+    "out": "[a]: /u|h\n-|-\n1|2\n\n[a]\n"
   }
 ]

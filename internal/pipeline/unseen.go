@@ -1,6 +1,8 @@
 package pipeline
 
 import (
+	"bytes"
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -9,7 +11,8 @@ import (
 
 // GitHub 화면에 나오지 않지만 주석, 보이지 않는 문자, 링크 정의가 아닌 것을 찾는다(SPEC §5).
 // 링크 제목, 빈칸이 든 링크·그림의 주소, 빈칸이 든 그림의 대체 글, HTML 태그의 속성, `<? ?>` 같은 주석 밖의 HTML,
-// 코드 블록 머리의 언어 이름 뒤 글, 부르지 않는 각주와 이름이 같은 둘째 각주다.
+// 코드 블록 머리의 언어 이름 뒤 글, 부르지 않는 각주와 이름이 같은 둘째 각주, 표의 머리글보다 많은 칸이다.
+// 코드 블록의 언어 이름, HTML 태그 이름, 각주 이름은 유니코드 빈칸에서 끝난 것으로 본다.
 
 // markup은 Markdown의 문단과 HTML 블록을 읽어 찾은 것이다.
 type markup struct {
@@ -35,8 +38,8 @@ var (
 	noteStart    = regexp.MustCompile(`^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*(\[\^([^\] \t]+)\]:)`)
 	nextNote     = regexp.MustCompile(`^[ \t]*\[\^([^\] \t]+)\]:`)
 	continuation = regexp.MustCompile(`^[ \t]*(?:>[ \t]*)*`)
-	// 여는 울타리와 언어 이름까지
-	fenceHead = regexp.MustCompile("(?:`{3,}|~{3,})[ \t]*[^ \t]*")
+	// 여는 울타리. 뒤의 첫 낱말이 언어 이름이다
+	fenceHead = regexp.MustCompile("(?:`{3,}|~{3,})[ \t]*")
 	// 목록의 체크박스. 같은 이름의 링크 정의가 있어도 링크를 부르지 않는다
 	checkbox = regexp.MustCompile(`(?m)^(?:[ \t]*>)*[ \t]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)+(\[[ \txX]\])(?:[ \t]|$)`)
 )
@@ -48,9 +51,16 @@ type segment struct {
 	note bool // 각주 안이다
 }
 
-func (s *segment) add(text string, from, to int) {
+func (s *segment) add(text string, skip []span, from, to int) {
+	// skip은 겹치지 않고 앞에서부터다
+	n, _ := slices.BinarySearchFunc(skip, from, func(p span, at int) int { return cmp.Compare(p.end, at+1) })
 	for i := from; i < to; i++ {
-		s.text, s.at = append(s.text, text[i]), append(s.at, i)
+		for n < len(skip) && skip[n].end <= i {
+			n++
+		}
+		if n == len(skip) || i < skip[n].start {
+			s.text, s.at = append(s.text, text[i]), append(s.at, i)
+		}
 	}
 }
 
@@ -58,8 +68,9 @@ func (s *segment) add(text string, from, to int) {
 func (s *segment) from(i, j int) span { return span{s.at[i], s.at[j-1] + 1} }
 
 // segments는 문단과 HTML 블록을 하나씩 모은다. 표의 줄은 칸마다 나눈다. raw면 HTML 블록만, 아니면 그 밖의 글만 모은다.
-func segments(text string, lines []textLine, raw bool) []segment {
-	var out []segment
+// skip은 읽지 않는 구간이다. extra는 표의 머리글보다 많아 화면에 나오지 않는 칸이다.
+func segments(text string, lines []textLine, raw bool, skip []span) (out []segment, extra []span) {
+	shown := 0 // 읽고 있는 표의 머리글 칸 수
 	for n := 0; n < len(lines); {
 		first := lines[n]
 		if first.raw != raw || !raw && first.kind != lineProse {
@@ -68,43 +79,152 @@ func segments(text string, lines []textLine, raw bool) []segment {
 		}
 		var s segment
 		s.note = first.note
-		s.add(text, first.start+len(blockPrefix.FindString(text[first.start:first.end])), first.end)
+		s.add(text, skip, first.start+len(blockPrefix.FindString(text[first.start:first.end])), first.end)
 		row := func(i int) bool { return i < len(lines) && lines[i].table }
 		if !raw && (row(n) || row(n+1)) {
-			out = append(out, cells(s)...)
+			if !row(n) {
+				shown = columns(string(s.text))
+			}
+			found, rest := cells(s, shown)
+			out, extra = append(out, found...), append(extra, rest...)
 			n++
 			continue
 		}
 		for n++; n < len(lines) && lines[n].join && lines[n].raw == raw && !row(n) && !row(n+1); n++ {
 			l := lines[n]
-			s.add(text, l.start-1, l.start) // 앞줄의 줄바꿈
-			s.add(text, l.start+len(continuation.FindString(text[l.start:l.end])), l.end)
+			s.add(text, skip, l.start-1, l.start) // 앞줄의 줄바꿈
+			s.add(text, skip, l.start+len(continuation.FindString(text[l.start:l.end])), l.end)
 		}
 		out = append(out, s)
 	}
-	return out
+	return out, extra
 }
 
 // cells는 표의 한 줄을 `\|`가 아닌 `|`에서 나눈다. 코드 안의 `|`도 칸을 나눈다.
-func cells(row segment) []segment {
-	var out []segment
+// shown칸까지가 화면에 나온다. 그 뒤에 글이 있으면 extra로 낸다.
+func cells(row segment, shown int) (out []segment, extra []span) {
+	// 줄을 여는 `|`는 칸을 나누지 않는다
+	lead := len(row.text) - len(bytes.TrimLeft(row.text, " \t"))
 	from := 0
-	for i := 0; i <= len(row.text); i++ {
-		if i == len(row.text) || row.text[i] == '|' && (i == 0 || row.text[i-1] != '\\') {
-			out = append(out, segment{row.text[from:i], row.at[from:i], row.note})
-			from = i + 1
+	if lead < len(row.text) && row.text[lead] == '|' {
+		from = lead + 1
+	}
+	for i := from; i <= len(row.text); i++ {
+		if i < len(row.text) && (row.text[i] != '|' || i > 0 && row.text[i-1] == '\\') {
+			continue
 		}
+		out = append(out, segment{row.text[from:i], row.at[from:i], row.note})
+		from = i + 1
+		if len(out) == shown && i < len(row.text) {
+			end := len(bytes.TrimRight(row.text, " \t"))
+			if len(bytes.Trim(row.text[from:], " \t|")) > 0 {
+				extra = append(extra, row.from(from, end))
+			}
+			break
+		}
+	}
+	return out, extra
+}
+
+// noteHead는 각주를 여는 줄에서 연 각주 이름의 자리다. 한 줄에 겹쳐 열 수 있다.
+func noteHead(line string) []span {
+	head := noteStart.FindStringSubmatchIndex(line)
+	if head == nil {
+		return nil
+	}
+	labels := []span{{head[4], head[5]}}
+	for at := head[3]; ; {
+		next := nextNote.FindStringSubmatchIndex(line[at:])
+		if next == nil {
+			return labels
+		}
+		labels = append(labels, span{at + next[2], at + next[3]})
+		at += next[1]
+	}
+}
+
+// noteNames는 글에 있는 각주의 이름이다.
+func noteNames(text string, lines []textLine) map[string]bool {
+	names := map[string]bool{}
+	for _, l := range lines {
+		if !l.note || l.kind == lineCode {
+			continue
+		}
+		line := text[l.start:l.end]
+		for _, label := range noteHead(line) {
+			names[strings.ToLower(line[label.start:label.end])] = true
+		}
+	}
+	return names
+}
+
+// maxLabel은 GitHub이 링크 정의의 이름으로 읽는 가장 긴 길이다.
+const maxLabel = 1000
+
+// readAsDefinitions는 GitHub이 링크 정의로 읽는 것이 확실해 인라인 표기를 읽을 때 빼는 구간이다.
+// 정의는 문단의 첫머리나 다른 정의 바로 뒤에서만 읽힌다. 문단 가운데와 표의 같은 글은 화면에 나오므로 뺄 수 없다.
+func readAsDefinitions(text string, lines []textLine, defs []linkDefinition) []span {
+	var out []span
+	n, end := 0, -1
+	for _, d := range defs {
+		for n+1 < len(lines) && lines[n+1].start <= d.start {
+			n++
+		}
+		l := lines[n]
+		header := n+1 < len(lines) && lines[n+1].table
+		if l.kind != lineProse || l.raw || l.table || header || l.join && end != l.start-1 {
+			continue
+		}
+		if len(d.label) > maxLabel || !destination(d.destination) {
+			continue
+		}
+		// 여러 줄인 정의는 한 문단 안에 있어야 한다. 제목이나 목록이 끊으면 정의가 아니다
+		cut := false
+		for k := n + 1; k < len(lines) && lines[k].start < d.end; k++ {
+			cut = cut || !lines[k].join || lines[k].table
+		}
+		if cut {
+			continue
+		}
+		out, end = append(out, d.span), d.end
 	}
 	return out
 }
 
-// scanMarkup은 글의 태그, 링크, 각주 부르기를 읽는다. defined는 링크 정의가 있는 이름이다. text는 줄바꿈을 LF로 맞춘 글이다.
-func scanMarkup(text string, lines []textLine, defined map[string]bool) markup {
-	var m markup
-	for _, s := range segments(text, lines, false) {
-		m.inline(&s, defined)
+// destination은 정의의 주소를 GitHub도 주소로 읽는지다. 짝 없는 `)`나 너무 깊은 괄호가 있으면 아니다.
+func destination(address string) bool {
+	if strings.HasPrefix(address, "<") {
+		return true
 	}
-	for _, s := range segments(text, lines, true) {
+	depth := 0
+	for i := 0; i < len(address); i++ {
+		switch c := address[i]; {
+		case c == '\\' && i+1 < len(address) && isPunct(address[i+1]):
+			i++
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		}
+		if depth < 0 || depth > maxParens {
+			return false
+		}
+	}
+	return true
+}
+
+// scanMarkup은 글의 태그, 링크, 각주 부르기를 읽는다. defs는 링크 정의, defined는 그 이름이다. text는 줄바꿈을 LF로 맞춘 글이다.
+func scanMarkup(text string, lines []textLine, defs []linkDefinition, defined map[string]bool) markup {
+	var m markup
+	// 링크 정의로 읽힌 구간은 빼고 읽는다
+	prose, extra := segments(text, lines, false, readAsDefinitions(text, lines, defs))
+	m.hidden = extra
+	notes := noteNames(text, lines)
+	for _, s := range prose {
+		m.inline(&s, defined, notes)
+	}
+	blocks, _ := segments(text, lines, true, nil)
+	for _, s := range blocks {
 		m.block(&s)
 	}
 	// 여는 울타리의 언어 이름 뒤 글은 화면에 나오지 않는다
@@ -112,8 +232,13 @@ func scanMarkup(text string, lines []textLine, defined map[string]bool) markup {
 		if l.kind != lineOpens || l.raw {
 			continue
 		}
-		if head := fenceHead.FindStringIndex(text[l.start:l.end]); head != nil && !blank(text[l.start+head[1]:l.end]) {
-			m.hidden = append(m.hidden, span{l.start + head[1], l.end})
+		head := fenceHead.FindStringIndex(text[l.start:l.end])
+		if head == nil {
+			continue
+		}
+		from := l.start + head[1]
+		if name := strings.IndexFunc(text[from:l.end], unicode.IsSpace); name >= 0 && !blank(text[from+name:l.end]) {
+			m.hidden = append(m.hidden, span{from + name, l.end})
 		}
 	}
 	return m
@@ -125,7 +250,7 @@ type bracket struct {
 }
 
 // inline은 문단 하나를 앞에서부터 읽는다. 코드, 태그, 자동 링크가 링크보다 먼저 묶인다(CommonMark).
-func (m *markup) inline(s *segment, defined map[string]bool) {
+func (m *markup) inline(s *segment, defined, notes map[string]bool) {
 	text := string(s.text)
 	var open []bracket
 	drop := func(i, j int) {
@@ -232,8 +357,15 @@ func (m *markup) inline(s *segment, defined map[string]bool) {
 					end += len(ref)
 				}
 			} else {
-				if !b.image && !s.note && len(label) > 1 && label[0] == '^' && !spaced(label) {
-					m.calls = append(m.calls, noteCall{foldLabel(label[1:]), s.at[i]})
+				if len(label) > 1 && label[0] == '^' && !strings.ContainsAny(label, " \t\n") {
+					name := strings.ToLower(label[1:])
+					// 각주 이름의 유니코드 빈칸 뒤 글은 화면에 나오지 않는다. 각주가 없으면 글자 그대로 보인다
+					if at := strings.IndexFunc(label, unicode.IsSpace); at >= 0 && notes[name] {
+						drop(b.at+1+at, i)
+					}
+					if !b.image && !s.note {
+						m.calls = append(m.calls, noteCall{name, s.at[i]})
+					}
 				}
 				i++
 				continue
@@ -357,7 +489,12 @@ func (m *markup) tag(s *segment, i int, end bool) int {
 			at++
 		}
 	}
+	name := at
 	until("/>")
+	// 태그 이름의 유니코드 빈칸 뒤 글은 화면에 나오지 않는다
+	if space := bytes.IndexFunc(text[name:at], unicode.IsSpace); space >= 0 {
+		m.hidden = append(m.hidden, s.from(name+space, at))
+	}
 	for {
 		from := at
 		for at < len(text) && (htmlSpace(text[at]) || text[at] == '/') {
@@ -437,6 +574,7 @@ func (m *markup) block(s *segment) {
 }
 
 // hiddenNotes는 화면에 나오지 않는 각주의 줄이다. 부르지 않는 각주와 이름이 같은 둘째 각주다.
+// 남는 각주도 이름의 유니코드 빈칸 뒤 글은 지운다.
 // called는 각주 밖의 화면에 나오는 자리에서 부른 이름이다. 다른 각주 안에서만 부른 각주도 지운다.
 func hiddenNotes(text string, lines []textLine, called map[string]bool) []span {
 	var out []span
@@ -449,18 +587,22 @@ func hiddenNotes(text string, lines []textLine, called map[string]bool) []span {
 		}
 		line := text[l.start:l.end]
 		from := 0
-		if head := noteStart.FindStringSubmatchIndex(line); head != nil && l.kind == lineProse {
-			from, hidden = head[2], false
+		var labels []span
+		if l.kind != lineCode {
+			labels = noteHead(line)
+		}
+		for _, label := range labels {
+			if at := strings.IndexFunc(line[label.start:label.end], unicode.IsSpace); at >= 0 {
+				out = append(out, span{l.start + label.start + at, l.start + label.end})
+			}
+		}
+		if len(labels) > 0 && l.kind == lineProse {
+			from, hidden = labels[0].start-len("[^"), false
 			// 한 줄에 겹쳐 연 각주는 하나라도 화면에 없으면 지운다
-			for label, rest := line[head[4]:head[5]], line[head[3]:]; ; {
-				name := foldLabel(label)
+			for _, label := range labels {
+				name := strings.ToLower(line[label.start:label.end])
 				hidden = hidden || !called[name] || seen[name]
 				seen[name] = true
-				next := nextNote.FindStringSubmatch(rest)
-				if next == nil {
-					break
-				}
-				label, rest = next[1], rest[len(next[0]):]
 			}
 		}
 		if hidden && from < len(line) {

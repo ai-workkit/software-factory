@@ -45,7 +45,7 @@ const (
 // 문장 안에서 짝이 없는 `<!--`도 화면에는 나오지만 주석으로 보고 지운다. 그래서 범위 절이 달라지면 keepScope가 일감을 멈춘다.
 func markdownComments(text string, lines []textLine) []comment {
 	code, sure := inlineCode(text, lines)
-	html := scanMarkup(text, lines, nil).html
+	html := scanMarkup(text, lines, definitions(text, nil), nil).html
 	var out []comment
 	n := 0
 	for at := 0; ; {

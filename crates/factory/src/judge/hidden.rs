@@ -59,7 +59,7 @@ pub fn sanitize(s: &str) -> String {
     let comments: Vec<Range<usize>> = comments.into_iter().map(|c| c.span).collect();
     let defs = definitions(&text, &comments);
     let defined = defs.iter().map(|d| fold_label(&d.label)).collect();
-    let found = scan_markup(&text, &lines, &defined);
+    let found = scan_markup(&text, &lines, &defs, &defined);
     let in_definition = |at: usize| defs.iter().any(|d| d.span.contains(&at));
     let mut spans = found.hidden;
     let called = found.calls.into_iter().filter(|(_, at)| {
@@ -74,11 +74,13 @@ pub fn sanitize(s: &str) -> String {
 }
 
 /// 글에서 찾은 링크 정의다.
-struct Definition {
-    span: Range<usize>,
-    label: String,
+pub(super) struct Definition {
+    pub(super) span: Range<usize>,
+    pub(super) label: String,
     /// 주소가 끝나는 자리
     address: usize,
+    /// 적은 주소의 구간
+    pub(super) destination: Range<usize>,
     /// 주소에 빈칸이 있다
     spaced: bool,
 }
@@ -124,7 +126,7 @@ pub(super) fn normalize_newlines(s: &str) -> String {
 
 /// GitHub이 링크 정의로 읽어 화면에 내지 않는 자리를 찾는다. 코드 블록 안과 문단 가운데의 같은 글은 화면에 나오므로 뺀다.
 /// Markdown 전체를 읽지는 않는다. 코드 블록이나 문단인지 확실하지 않으면 정의로 본다(보이는 글이 지워질 수는 있어도 숨은 글은 남지 않는다).
-fn definitions(text: &str, comments: &[Range<usize>]) -> Vec<Definition> {
+pub(super) fn definitions(text: &str, comments: &[Range<usize>]) -> Vec<Definition> {
     let mut out = Vec::new();
     // 열린 코드 블록의 울타리
     let mut fence = "";
@@ -222,6 +224,7 @@ fn read_definition(text: &str, start: usize) -> Option<(Definition, usize)> {
         span: start..start + end.len(),
         label: label.as_str().to_string(),
         address: start + address.end(),
+        destination: start + address.start()..start + address.end(),
         spaced: spaced(address.as_str()),
     };
     Some((read, start + whole.end()))
