@@ -28,7 +28,7 @@ var (
 func SpecProblem(body string, required []string) string {
 	criteria, titles, found := readCriteria(body)
 	switch {
-	case strings.HasPrefix(body, lostScopeSection):
+	case strings.HasPrefix(body, lostScopeSection), strings.HasPrefix(body, unreadScopeSection):
 		return AllowedPathProblem(body)
 	case !found:
 		return "설명에 `## 완료 조건` 절이 없습니다."
@@ -96,7 +96,7 @@ func AllowedPaths(body string) []string {
 	return paths
 }
 
-// AllowedPathProblem은 고쳐도 되는 경로에 패턴으로 볼 수 없는 값이 있으면 그 사유다. 문제가 없으면 빈 문자열이다.
+// AllowedPathProblem은 고쳐도 되는 경로에 패턴으로 볼 수 없는 값이 있거나 적은 경로를 읽지 못했으면 그 사유다. 문제가 없으면 빈 문자열이다.
 // 값은 옮겨 적지 않고 몇 번째인지만 적는다.
 func AllowedPathProblem(body string) string {
 	_, problem := readAllowedPaths(body)
@@ -141,23 +141,21 @@ func scopeInNote(lines iter.Seq[string]) bool {
 
 // scopeOf는 코드 블록과 각주 밖의 줄에서 고쳐도 되는 경로와 그 문제를 읽는다.
 func scopeOf(lines iter.Seq[string]) (paths []string, problem string) {
-	inSection, n := false, 0
-	for line := range lines {
-		if m := headingLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
-			title := strings.ToLower(m[1])
-			inSection = strings.Contains(title, "범위") || strings.Contains(title, "scope")
+	n := 0
+	for item := range sectionItems(lines) {
+		if !allowedItem.MatchString(item) {
 			continue
 		}
-		m := listItem.FindStringSubmatch(line)
-		if !inSection || m == nil || !allowedItem.MatchString(m[1]) {
-			continue
-		}
-		if m[1] == lostScopeItem {
+		if item == lostScopeItem {
 			problem = cmp.Or(problem, "화면에 보이는 `고쳐도 되는 경로`가 숨은 글을 지우면 달라집니다. 본문의 `<!--`와 `-->`를 지우거나 코드 블록 안에 적고, 범위 절은 HTML 태그와 링크 정의 밖에 적어 주세요.")
 			continue
 		}
-		values := backticked.FindAllStringSubmatch(m[1], -1)
-		if len(values) == 0 && strings.Contains(m[1], "`") {
+		if item == unreadScopeItem {
+			problem = cmp.Or(problem, unreadScopeProblem)
+			continue
+		}
+		values := backticked.FindAllStringSubmatch(item, -1)
+		if len(values) == 0 && strings.Contains(item, "`") {
 			problem = cmp.Or(problem, "`고쳐도 되는 경로` 항목의 백틱 안에서 값을 읽지 못했습니다.")
 		}
 		for _, b := range values {
@@ -172,6 +170,24 @@ func scopeOf(lines iter.Seq[string]) (paths []string, problem string) {
 		}
 	}
 	return paths, problem
+}
+
+// sectionItems는 범위 절의 목록 항목의 글이다.
+func sectionItems(lines iter.Seq[string]) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		inSection := false
+		for line := range lines {
+			if m := headingLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+				title := strings.ToLower(m[1])
+				inSection = strings.Contains(title, "범위") || strings.Contains(title, "scope")
+				continue
+			}
+			m := listItem.FindStringSubmatch(line)
+			if inSection && m != nil && !yield(m[1]) {
+				return
+			}
+		}
+	}
 }
 
 // patternProblem은 값이 경로 패턴일 수 없는 까닭이다. 패턴의 문법은 보지 않는다. 문법이 틀린 패턴은 아무것도 허용하지 않는다.

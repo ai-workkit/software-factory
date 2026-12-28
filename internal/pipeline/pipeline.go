@@ -148,7 +148,8 @@ func Run(ctx context.Context, d Deps, taskID string) (Result, error) {
 		return d.stop(ctx, task, 0, 0, core.OutcomeSkipped, "", headSkipped, detail), nil
 	}
 	// 명세 검사를 켜면 여기서 거르지 않고 실행을 연 뒤 implement가 같은 문제를 질문으로 남긴다.
-	if d.SpecChecker == nil {
+	// 허용 경로를 읽지 못한 일감은 명세 검사 세션도 부르지 않고 여기서 거른다.
+	if d.SpecChecker == nil || strings.HasPrefix(task.Body, unreadScopeSection) {
 		if problem := SpecProblem(task.Body, d.requiredSections(ctx, task)); problem != "" {
 			return d.stop(ctx, task, 0, 0, core.OutcomeSkipped, "", headSkipped, problem), nil
 		}
@@ -187,8 +188,9 @@ func (d Deps) requiredSections(ctx context.Context, task core.Task) []string {
 // visible은 일감에서 사람 눈에 안 보이는 글을 지운다. 관문과 지시가 사람이 본 것과 같은 글을 보게 한다.
 // 제목은 Markdown으로 그리지 않아 링크 정의 꼴의 글도 화면에 나오므로 남긴다.
 // 화면에 보이는 범위 절을 지키지 못한 일감은 AllowedPathProblem이 멈추게 표시를 남긴다(keepScope).
+// 원문에 적은 허용 경로를 읽지 못한 일감도 같다(keepUnread).
 func visible(task core.Task) core.Task {
-	task.Title, task.Body = StripHidden(task.Title), keepScope(task.Body, Sanitize(task.Body))
+	task.Title, task.Body = StripHidden(task.Title), keepUnread(task.Body, keepScope(task.Body, Sanitize(task.Body)))
 	return task
 }
 
@@ -357,7 +359,8 @@ func (d Deps) implement(ctx context.Context, task core.Task, run int64, human st
 		d.Logf("저널에 버전을 적지 못함: %v", err)
 	}
 	// 빈 명세에 준비와 기준선 검증 시간을 쓰지 않게 준비 전에 본다. 재작업은 사람이 이미 지적을 남긴 실행이라 묻지 않는다.
-	if d.SpecChecker != nil && human == "" {
+	// 처음부터 다시 하는 실행은 관문을 지나지 않으므로 읽지 못한 허용 경로는 명세 검사 세션 앞에서 본다.
+	if d.SpecChecker != nil && human == "" && !strings.HasPrefix(task.Body, unreadScopeSection) {
 		if halt, err := d.specCheck(ctx, task, run, ws); err != nil || halt.outcome != "" {
 			return halt, err
 		}
