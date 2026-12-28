@@ -29,6 +29,10 @@ var (
 	labelNote = regexp.MustCompile(`^[(（][^()（）]*[)）]`)
 	// pathLike는 이름 뒤의 글에 경로를 적은 것으로 보이는 글자다.
 	pathLike = regexp.MustCompile("[/*`]|\\.[a-z]")
+	// itemMarker는 목록 항목의 머리다.
+	itemMarker = regexp.MustCompile(`^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]+`)
+	// nextLead는 다음 줄의 첫 낱말 앞에 오는 빈칸, 주석 머리, HTML 태그, 목록과 인용 기호, 번호, 체크박스, 굵게 표시다.
+	nextLead = regexp.MustCompile(`^(?:[ \t]+|<!--|<[^<>]*>|[-+>]|[0-9]+[.)]|\[[ xX]?\]|\*+)+`)
 )
 
 // labelClosers는 이름 바로 뒤에서 닫는 기호다.
@@ -99,11 +103,57 @@ func listsScope(body string) bool {
 	return false
 }
 
+// dropNameOnly는 값도 하위 목록도 없는 이름만의 목록 항목을 빈 줄로 바꾼다. 채우지 않은 양식의 항목이라 적지 않은 것으로 본다.
+func dropNameOnly(body string) string {
+	lines := strings.Split(normalizeNewlines(body), "\n")
+	out := slices.Clone(lines)
+	for i, line := range lines {
+		if nameOnly(line) && !continues(line, lines[i+1:]) {
+			out[i] = ""
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// nameOnly는 줄이 허용 경로의 이름만 적은 목록 항목인지다. 이름 뒤에는 닫는 기호, 복수형 `들`, 쌍점만 올 수 있다.
+func nameOnly(line string) bool {
+	if !itemMarker.MatchString(line) {
+		return false
+	}
+	head := labelLead.ReplaceAllString(compact(line), "")
+	return slices.ContainsFunc(scopeLabels, func(label string) bool {
+		rest, ok := strings.CutPrefix(head, label)
+		rest = strings.TrimPrefix(strings.TrimLeft(rest, labelClosers), "들")
+		rest = strings.TrimLeft(rest, labelClosers+":：")
+		return ok && rest == ""
+	})
+}
+
+// continues는 item 다음의 첫 글 있는 줄이 item의 값인지다. 더 깊이 들여썼거나, 첫 낱말이 경로처럼 보이거나
+// 줄이 한글 없는 낱말 하나(`Makefile`)면 값이다.
+func continues(item string, rest []string) bool {
+	for _, line := range rest {
+		text := stripInvisible(line)
+		words := strings.Fields(strings.TrimSuffix(strings.TrimSpace(nextLead.ReplaceAllString(text, "")), "-->"))
+		if len(words) == 0 {
+			continue
+		}
+		return indent(text) > indent(item) || pathLike.MatchString(words[0]) ||
+			len(words) == 1 && !strings.ContainsFunc(words[0], func(r rune) bool { return unicode.Is(unicode.Hangul, r) })
+	}
+	return false
+}
+
+func indent(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " \t"))
+}
+
 // keepUnread는 raw에 허용 경로를 적은 흔적(범위 절의 항목 포함)이 있는데 clean에서 읽은 패턴도 문제도 없으면 unreadScopeSection을 앞에 붙인다.
 // 그대로 두면 적지 않은 일감과 같아 범위를 검사하지 않고 돈다.
 func keepUnread(raw, clean string) string {
 	paths, problem := readAllowedPaths(clean)
-	written := scopeWritten(raw) || listsScope(normalizeNewlines(raw)) || listsScope(clean)
+	filled := dropNameOnly(raw)
+	written := scopeWritten(filled) || listsScope(filled) || listsScope(dropNameOnly(clean))
 	if len(paths) > 0 || problem != "" || !written {
 		return clean
 	}

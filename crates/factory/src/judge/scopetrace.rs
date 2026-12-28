@@ -49,6 +49,12 @@ static LABEL_NOTE: LazyLock<Regex> = LazyLock::new(|| re(r"^[(（][^()（）]*[)
 /// 이름 뒤의 글에 경로를 적은 것으로 보이는 글자다.
 static PATH_LIKE: LazyLock<Regex> = LazyLock::new(|| re(r"[/*`]|\.[a-z]"));
 static HANGUL: LazyLock<Regex> = LazyLock::new(|| re(r"^\p{Hangul}"));
+static ANY_HANGUL: LazyLock<Regex> = LazyLock::new(|| re(r"\p{Hangul}"));
+/// 목록 항목의 머리다.
+static ITEM_MARKER: LazyLock<Regex> = LazyLock::new(|| re(r"^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]+"));
+/// 다음 줄의 첫 낱말 앞에 오는 빈칸, 주석 머리, HTML 태그, 목록과 인용 기호, 번호, 체크박스, 굵게 표시다.
+static NEXT_LEAD: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^(?:[ \t]+|<!--|<[^<>]*>|[-+>]|[0-9]+[.)]|\[[ xX]?\]|\*+)+"));
 
 /// 이름 바로 뒤에서 닫는 기호다.
 const LABEL_CLOSERS: [char; 10] = ['*', '_', '~', '`', '"', '\'', '」', '』', '】', ']'];
@@ -116,12 +122,71 @@ fn lists_scope(body: &str) -> bool {
     })
 }
 
+/// 값도 하위 목록도 없는 이름만의 목록 항목을 빈 줄로 바꾼다. 채우지 않은 양식의 항목이라 적지 않은 것으로 본다.
+fn drop_name_only(body: &str) -> String {
+    let normalized = normalize_newlines(body);
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let kept: Vec<&str> = lines
+        .iter()
+        .enumerate()
+        .map(|(i, &line)| {
+            if name_only(line) && !continues(line, &lines[i + 1..]) {
+                ""
+            } else {
+                line
+            }
+        })
+        .collect();
+    kept.join("\n")
+}
+
+/// 줄이 허용 경로의 이름만 적은 목록 항목인지다. 이름 뒤에는 닫는 기호, 복수형 `들`, 쌍점만 올 수 있다.
+fn name_only(line: &str) -> bool {
+    if !ITEM_MARKER.is_match(line) {
+        return false;
+    }
+    let s = compact(line);
+    let head = LABEL_LEAD.replace(&s, "");
+    SCOPE_LABELS.iter().any(|label| {
+        head.strip_prefix(label).is_some_and(|rest| {
+            let rest = rest.trim_start_matches(LABEL_CLOSERS);
+            let rest = rest.strip_prefix('들').unwrap_or(rest);
+            rest.trim_start_matches(|c| LABEL_CLOSERS.contains(&c) || matches!(c, ':' | '：'))
+                .is_empty()
+        })
+    })
+}
+
+/// `item` 다음의 첫 글 있는 줄이 `item`의 값인지다. 더 깊이 들여썼거나, 첫 낱말이 경로처럼 보이거나
+/// 줄이 한글 없는 낱말 하나(`Makefile`)면 값이다.
+fn continues(item: &str, rest: &[&str]) -> bool {
+    for line in rest {
+        let text = strip_spans(line, Vec::new());
+        let content = NEXT_LEAD.replace(&text, "");
+        let content = content.trim_end();
+        let content = content.strip_suffix("-->").unwrap_or(content);
+        let mut words = content.split_whitespace();
+        let Some(first) = words.next() else {
+            continue;
+        };
+        return indent(&text) > indent(item)
+            || PATH_LIKE.is_match(first)
+            || words.next().is_none() && !ANY_HANGUL.is_match(first);
+    }
+    false
+}
+
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start_matches([' ', '\t']).len()
+}
+
 /// `raw`에 허용 경로를 적은 흔적(범위 절의 항목 포함)이 있는데 `clean`에서 읽은 패턴도 문제도 없으면 `UNREAD_SCOPE_SECTION`을 앞에 붙인다.
 /// 그대로 두면 적지 않은 일감과 같아 범위를 검사하지 않고 돈다.
 pub(super) fn keep_unread(raw: &str, clean: String) -> String {
     let (paths, problem) = read_allowed_paths(&clean);
+    let filled = drop_name_only(raw);
     let written =
-        scope_written(raw) || lists_scope(&normalize_newlines(raw)) || lists_scope(&clean);
+        scope_written(&filled) || lists_scope(&filled) || lists_scope(&drop_name_only(&clean));
     if !paths.is_empty() || problem.is_some() || !written {
         return clean;
     }
