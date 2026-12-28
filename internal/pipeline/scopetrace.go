@@ -31,9 +31,12 @@ var (
 	pathLike = regexp.MustCompile("[/*`]|\\.[a-z]")
 	// itemMarker는 목록 항목의 머리다.
 	itemMarker = regexp.MustCompile(`^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]+`)
-	// nextLead는 다음 줄의 첫 낱말 앞에 오는 빈칸, 주석 머리, HTML 태그, 목록과 인용 기호, 번호, 체크박스, 굵게 표시다.
-	nextLead = regexp.MustCompile(`^(?:[ \t]+|<!--|<[^<>]*>|[-+>]|[0-9]+[.)]|\[[ xX]?\]|\*+)+`)
+	// templateLead는 양식 항목의 이름 앞에 올 수 있는 체크박스와 굵게, 기울임, 취소선 표시다. 빈칸을 뺀 꼴에서 본다.
+	templateLead = regexp.MustCompile(`^(?:\[x?\])?[*_~]*`)
 )
+
+// templateNames는 일감 양식에서 허용 경로 항목 뒤에 오는 항목의 이름이다. 빈칸을 뺀 꼴이다.
+var templateNames = []string{"범위밖", "보호경로"}
 
 // labelClosers는 이름 바로 뒤에서 닫는 기호다.
 const labelClosers = "*_~`\"'」』】]"
@@ -103,16 +106,81 @@ func listsScope(body string) bool {
 	return false
 }
 
-// dropNameOnly는 값도 하위 목록도 없는 이름만의 목록 항목을 빈 줄로 바꾼다. 채우지 않은 양식의 항목이라 적지 않은 것으로 본다.
+// dropNameOnly는 채우지 않은 양식의 항목을 빈 줄로 바꾼다. 적지 않은 것으로 보는 이름만의 목록 항목이다(unfilled).
 func dropNameOnly(body string) string {
-	lines := strings.Split(normalizeNewlines(body), "\n")
-	out := slices.Clone(lines)
-	for i, line := range lines {
-		if nameOnly(line) && !continues(line, lines[i+1:]) {
+	text := normalizeNewlines(body)
+	lines := readLines(text)
+	var closed []span
+	for _, c := range markdownComments(text, lines) {
+		// 닫히지 않은 주석은 뒤의 글을 가리지 않는다
+		if strings.HasSuffix(text[c.start:c.end], commentClose) {
+			closed = append(closed, c.span)
+		}
+	}
+	out := strings.Split(text, "\n")
+	bare := make([]string, len(lines))
+	for n, l := range lines {
+		bare[n] = lineWithout(text, l.span, closed)
+	}
+	for i, l := range lines {
+		item := text[l.start:l.end]
+		if !nameOnly(item) {
+			continue
+		}
+		next := func(n int) string { return bare[n] }
+		// 주석 안의 항목에게 같은 주석의 뒷줄은 글이다. 닫는 기호만 뺀다
+		if at := slices.IndexFunc(closed, func(c span) bool { return c.start <= l.end && l.end < c.end }); at >= 0 {
+			end := closed[at].end
+			next = func(n int) string {
+				if lines[n].start >= end {
+					return bare[n]
+				}
+				return lineWithout(text, lines[n].span, []span{{end - len(commentClose), end}})
+			}
+		}
+		if unfilled(item, i+1, len(lines), next) {
 			out[i] = ""
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+// lineWithout은 줄에서 구간들과 보이지 않는 문자를 뺀 것이다.
+func lineWithout(text string, line span, spans []span) string {
+	var here []span
+	for _, s := range spans {
+		if from, to := max(s.start, line.start), min(s.end, line.end); from < to {
+			here = append(here, span{from - line.start, to - line.start})
+		}
+	}
+	return stripInvisible(cut(text[line.start:line.end], here))
+}
+
+// unfilled는 이름만의 항목 item 뒤에 값이 없는지다. from번째 줄부터 빈 줄을 건너뛴 첫 글이 없거나, 제목이거나,
+// 양식의 다음 항목이어야 한다. 제목과 항목은 item보다 깊지 않아야 한다. 그 밖의 글은 경로처럼 보이지 않아도 적은 것이다.
+func unfilled(item string, from, to int, line func(int) string) bool {
+	for n := from; n < to; n++ {
+		text := line(n)
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		return indent(text) <= indent(item) && (headingLine.MatchString(strings.TrimLeft(text, " \t")) || templateItem(text))
+	}
+	return true
+}
+
+// templateItem은 줄이 양식의 `범위 밖`이나 `보호 경로` 항목인지다. 이름 뒤에는 아무것도 없거나 쌍점이 와야 한다.
+func templateItem(line string) bool {
+	marker := itemMarker.FindString(line)
+	if marker == "" {
+		return false
+	}
+	head := templateLead.ReplaceAllString(compact(line[len(marker):]), "")
+	return slices.ContainsFunc(templateNames, func(name string) bool {
+		rest, ok := strings.CutPrefix(head, name)
+		rest = strings.TrimLeft(rest, "*_~")
+		return ok && (rest == "" || strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, "："))
+	})
 }
 
 // nameOnly는 줄이 허용 경로의 이름만 적은 목록 항목인지다. 이름 뒤에는 닫는 기호, 복수형 `들`, 쌍점만 올 수 있다.
@@ -127,21 +195,6 @@ func nameOnly(line string) bool {
 		rest = strings.TrimLeft(rest, labelClosers+":：")
 		return ok && rest == ""
 	})
-}
-
-// continues는 item 다음의 첫 글 있는 줄이 item의 값인지다. 더 깊이 들여썼거나, 첫 낱말이 경로처럼 보이거나
-// 줄이 한글 없는 낱말 하나(`Makefile`)면 값이다.
-func continues(item string, rest []string) bool {
-	for _, line := range rest {
-		text := stripInvisible(line)
-		words := strings.Fields(strings.TrimSuffix(strings.TrimSpace(nextLead.ReplaceAllString(text, "")), "-->"))
-		if len(words) == 0 {
-			continue
-		}
-		return indent(text) > indent(item) || pathLike.MatchString(words[0]) ||
-			len(words) == 1 && !strings.ContainsFunc(words[0], func(r rune) bool { return unicode.Is(unicode.Hangul, r) })
-	}
-	return false
 }
 
 func indent(line string) int {

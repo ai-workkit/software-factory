@@ -1,15 +1,18 @@
 //! 적은 허용 경로를 읽지 못한 일감을 알아본다. Go `internal/pipeline/scopetrace.go`와 같다.
 
+use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use gocompat::gofmt::to_lower;
 use redact::hidden::strip_spans;
 use regex::Regex;
 
-use super::blocks::{all_prose_lines, prose_lines};
+use super::blocks::{all_prose_lines, prose_lines, read_lines};
+use super::comments::{markdown_comments, COMMENT_CLOSE};
 use super::hidden::normalize_newlines;
 use super::re;
-use super::spec::{read_allowed_paths, section_items};
+use super::spec::{is_heading, read_allowed_paths, section_items};
 
 /// 허용 경로를 적은 흔적이 있는데 읽은 패턴이 없다는 항목이다. 이 항목이 있는 일감은 `allowed_path_problem`이 멈춘다.
 pub(super) const UNREAD_SCOPE_ITEM: &str = "고쳐도 되는 경로: (읽지 못함)";
@@ -49,12 +52,12 @@ static LABEL_NOTE: LazyLock<Regex> = LazyLock::new(|| re(r"^[(（][^()（）]*[)
 /// 이름 뒤의 글에 경로를 적은 것으로 보이는 글자다.
 static PATH_LIKE: LazyLock<Regex> = LazyLock::new(|| re(r"[/*`]|\.[a-z]"));
 static HANGUL: LazyLock<Regex> = LazyLock::new(|| re(r"^\p{Hangul}"));
-static ANY_HANGUL: LazyLock<Regex> = LazyLock::new(|| re(r"\p{Hangul}"));
 /// 목록 항목의 머리다.
 static ITEM_MARKER: LazyLock<Regex> = LazyLock::new(|| re(r"^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]+"));
-/// 다음 줄의 첫 낱말 앞에 오는 빈칸, 주석 머리, HTML 태그, 목록과 인용 기호, 번호, 체크박스, 굵게 표시다.
-static NEXT_LEAD: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^(?:[ \t]+|<!--|<[^<>]*>|[-+>]|[0-9]+[.)]|\[[ xX]?\]|\*+)+"));
+/// 양식 항목의 이름 앞에 올 수 있는 체크박스와 굵게, 기울임, 취소선 표시다. 빈칸을 뺀 꼴에서 본다.
+static TEMPLATE_LEAD: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:\[x?\])?[*_~]*"));
+/// 일감 양식에서 허용 경로 항목 뒤에 오는 항목의 이름이다. 빈칸을 뺀 꼴이다.
+const TEMPLATE_NAMES: [&str; 2] = ["범위밖", "보호경로"];
 
 /// 이름 바로 뒤에서 닫는 기호다.
 const LABEL_CLOSERS: [char; 10] = ['*', '_', '~', '`', '"', '\'', '」', '』', '】', ']'];
@@ -122,22 +125,76 @@ fn lists_scope(body: &str) -> bool {
     })
 }
 
-/// 값도 하위 목록도 없는 이름만의 목록 항목을 빈 줄로 바꾼다. 채우지 않은 양식의 항목이라 적지 않은 것으로 본다.
+/// 채우지 않은 양식의 항목을 빈 줄로 바꾼다. 적지 않은 것으로 보는 이름만의 목록 항목이다(`unfilled`).
 fn drop_name_only(body: &str) -> String {
-    let normalized = normalize_newlines(body);
-    let lines: Vec<&str> = normalized.split('\n').collect();
-    let kept: Vec<&str> = lines
-        .iter()
-        .enumerate()
-        .map(|(i, &line)| {
-            if name_only(line) && !continues(line, &lines[i + 1..]) {
-                ""
-            } else {
-                line
-            }
-        })
+    let text = normalize_newlines(body);
+    let lines = read_lines(&text);
+    let closed: Vec<Range<usize>> = markdown_comments(&text, &lines)
+        .into_iter()
+        .map(|c| c.span)
+        // 닫히지 않은 주석은 뒤의 글을 가리지 않는다
+        .filter(|c| text[c.clone()].ends_with(COMMENT_CLOSE))
         .collect();
-    kept.join("\n")
+    let without = |line: &Range<usize>, spans: &[Range<usize>]| {
+        let here = spans
+            .iter()
+            .map(|s| s.start.max(line.start)..s.end.min(line.end))
+            .filter(|s| s.start < s.end)
+            .map(|s| s.start - line.start..s.end - line.start)
+            .collect();
+        strip_spans(&text[line.clone()], here)
+    };
+    let bare: Vec<String> = lines.iter().map(|l| without(&l.span, &closed)).collect();
+    let mut out: Vec<&str> = text.split('\n').collect();
+    for (i, l) in lines.iter().enumerate() {
+        let item = &text[l.span.clone()];
+        if !name_only(item) {
+            continue;
+        }
+        // 주석 안의 항목에게 같은 주석의 뒷줄은 글이다. 닫는 기호만 뺀다
+        let around = closed
+            .iter()
+            .find(|c| c.start <= l.span.end && l.span.end < c.end);
+        let next = (i + 1..lines.len()).map(|n| match around {
+            Some(c) if lines[n].span.start < c.end => {
+                let closer = c.end - COMMENT_CLOSE.len()..c.end;
+                Cow::Owned(without(&lines[n].span, std::slice::from_ref(&closer)))
+            }
+            _ => Cow::Borrowed(bare[n].as_str()),
+        });
+        if unfilled(item, next) {
+            out[i] = "";
+        }
+    }
+    out.join("\n")
+}
+
+/// 이름만의 항목 `item` 뒤에 값이 없는지다. 뒷줄에서 빈 줄을 건너뛴 첫 글이 없거나, 제목이거나,
+/// 양식의 다음 항목이어야 한다. 제목과 항목은 `item`보다 깊지 않아야 한다. 그 밖의 글은 경로처럼 보이지 않아도 적은 것이다.
+fn unfilled<'a>(item: &str, rest: impl Iterator<Item = Cow<'a, str>>) -> bool {
+    for text in rest {
+        if text.trim().is_empty() {
+            continue;
+        }
+        return indent(&text) <= indent(item)
+            && (is_heading(text.trim_start_matches([' ', '\t'])) || template_item(&text));
+    }
+    true
+}
+
+/// 줄이 양식의 `범위 밖`이나 `보호 경로` 항목인지다. 이름 뒤에는 아무것도 없거나 쌍점이 와야 한다.
+fn template_item(line: &str) -> bool {
+    let Some(marker) = ITEM_MARKER.find(line) else {
+        return false;
+    };
+    let s = compact(&line[marker.end()..]);
+    let head = TEMPLATE_LEAD.replace(&s, "");
+    TEMPLATE_NAMES.iter().any(|name| {
+        head.strip_prefix(name).is_some_and(|rest| {
+            let rest = rest.trim_start_matches(['*', '_', '~']);
+            rest.is_empty() || rest.starts_with([':', '：'])
+        })
+    })
 }
 
 /// 줄이 허용 경로의 이름만 적은 목록 항목인지다. 이름 뒤에는 닫는 기호, 복수형 `들`, 쌍점만 올 수 있다.
@@ -155,25 +212,6 @@ fn name_only(line: &str) -> bool {
                 .is_empty()
         })
     })
-}
-
-/// `item` 다음의 첫 글 있는 줄이 `item`의 값인지다. 더 깊이 들여썼거나, 첫 낱말이 경로처럼 보이거나
-/// 줄이 한글 없는 낱말 하나(`Makefile`)면 값이다.
-fn continues(item: &str, rest: &[&str]) -> bool {
-    for line in rest {
-        let text = strip_spans(line, Vec::new());
-        let content = NEXT_LEAD.replace(&text, "");
-        let content = content.trim_end();
-        let content = content.strip_suffix("-->").unwrap_or(content);
-        let mut words = content.split_whitespace();
-        let Some(first) = words.next() else {
-            continue;
-        };
-        return indent(&text) > indent(item)
-            || PATH_LIKE.is_match(first)
-            || words.next().is_none() && !ANY_HANGUL.is_match(first);
-    }
-    false
 }
 
 fn indent(line: &str) -> usize {
