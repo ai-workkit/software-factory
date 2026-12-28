@@ -105,7 +105,7 @@ func TestShadowMerge_NeverCallsMergeAPI(t *testing.T) {
 	http.DefaultTransport = toFake{to: to, next: old}
 	t.Cleanup(func() { http.DefaultTransport = old })
 
-	approve := `[sh, -c, "cat >/dev/null; echo '{\"verdict\":\"approve\",\"issues\":[]}'"]`
+	approve := `[sh, -c, "cat >/dev/null; printf '%s\\n' FACTORY_VERDICT_BEGIN '{\"verdict\":\"approve\",\"issues\":[]}' FACTORY_VERDICT_END"]`
 	cfg := writeFile(t, filepath.Join(dir, "factory.yaml"), "repo: {url: \""+origin+"\", base: main}\n"+
 		"tracker: {kind: github, owner: o, repo: r, allowed_authors: [me]}\npublisher: {kind: github}\n"+
 		"notifier: {kind: log}\nsandbox: {kind: host}\nshadow_merge: true\n"+

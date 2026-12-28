@@ -45,8 +45,8 @@ func SpecCheckPrompt(t core.Task) string {
 		"- 코드의 기존 방식을 따르면 정해지는 것\n"+
 		"- 이름, 문체, 구성의 취향\n"+
 		"- 일감이 범위 밖이라고 적은 것\n\n"+
-		"질문은 다섯 개까지이고 답이 하나로 정해지게 쓴다. 답의 마지막에 아래 모양의 JSON만 한 번 적는다. 빈칸이 없으면 ready는 true, questions는 빈 목록이다.\n"+
-		"{\"ready\": true 또는 false, \"questions\": [\"질문\"]}\n",
+		"질문은 다섯 개까지이고 답이 하나로 정해지게 쓴다. 답의 마지막에 아래 모양으로 한 번 적는다. 표시 두 줄은 그대로 적고 끝 표시 뒤에는 아무것도 적지 않는다. 빈칸이 없으면 ready는 true, questions는 빈 목록이다.\n"+
+		verdictShape("{\"ready\": true 또는 false, \"questions\": [\"질문\"]}"),
 		t.ID, fence("task", "제목: "+t.Title+"\n\n"+t.Body))
 }
 
@@ -107,8 +107,12 @@ func (d Deps) specCheck(ctx context.Context, task core.Task, run int64, ws *work
 	raw, err := d.SpecChecker.Run(ctx, dir, prompt)
 	answer := agent.Parse(raw)
 	var spec SpecAnswer
+	var verdict string
 	if err == nil {
-		spec, err = ParseSpecCheck(answer.Text)
+		verdict, err = verdictText(answer)
+	}
+	if err == nil {
+		spec, err = ParseSpecCheck(verdict)
 	}
 	if err != nil {
 		d.agentStep(run, 0, journal.StepSpecCheck, started, false, err.Error(), prompt, answer)

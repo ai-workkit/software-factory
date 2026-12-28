@@ -22,6 +22,7 @@ use factory::io::host;
 use factory::io::runner::Host;
 use factory::io::state::{PromptDir, StateFile};
 use factory::io::workspace::{branch_for, RepoRef};
+use factory::judge::answer::Ending;
 use factory::judge::outgoing::{Masked, Masker, Secrets};
 use factory::judge::paths::DEFAULT_PROTECTED;
 use factory::judge::prompt::SECURITY_MARK;
@@ -311,8 +312,12 @@ fn answer(text: &str) -> AgentAnswer {
     }
 }
 
+/// 끝까지 온 것을 종료 사유로 확인한 답이다. 표시가 없는 판정도 읽는다.
 fn says(text: &str) -> Answer {
-    Ok(answer(text))
+    Ok(AgentAnswer {
+        ending: Ending::Complete,
+        ..answer(text)
+    })
 }
 
 /// `hello.txt`에 `body`를 쓰는 에이전트다.
@@ -1631,6 +1636,41 @@ fn review_issues_are_keyed_and_sent_back() {
     );
 }
 
+/// 종료 사유로 끝까지 온 것을 확인하지 못한 답은 표시 없이는 승인이 아니고, 잘렸다고 확인한 답은 표시가 있어도 승인이 아니다.
+#[test]
+fn an_unverified_or_cut_answer_is_not_an_approval() {
+    let marked = format!("살펴봤습니다.\nFACTORY_VERDICT_BEGIN\n{APPROVE}\nFACTORY_VERDICT_END\n");
+    let said = |text: &str, ending: Ending| {
+        let text = text.to_string();
+        Bot::new(move |_, _, _, _| {
+            Ok(AgentAnswer {
+                ending,
+                ..answer(&text)
+            })
+        })
+    };
+    for (given, ending) in [(APPROVE, Ending::Unknown), (marked.as_str(), Ending::Cut)] {
+        let lab = Lab::plain();
+        let mut d = lab.deps(&writes("ok\n"), &[]);
+        d.reviewer = Some(said(given, ending));
+        go(&d).unwrap_err();
+        assert_eq!(lab.end(), ["failed|review_unreadable|1"], "{given}");
+        assert!(!lab.pushed());
+
+        let lab = Lab::plain();
+        let agent = writes("ok\n");
+        let mut d = lab.deps(&agent, &[]);
+        d.spec_checker = Some(said(&given.replace(APPROVE, r#"{"ready":true}"#), ending));
+        go(&d).unwrap_err();
+        assert!(agent.prompts().is_empty(), "{given}");
+    }
+
+    let lab = Lab::plain();
+    let mut d = lab.deps(&writes("ok\n"), &[]);
+    d.reviewer = Some(said(&marked, Ending::Unknown));
+    ended(&d, Outcome::Published);
+}
+
 /// 읽지 못한 리뷰는 통과로 치지 않는다.
 #[test]
 fn an_unreadable_review_is_not_an_approval() {
@@ -2176,7 +2216,7 @@ fn every_sink_masks_planted_secrets() {
             write(dir.join("second.txt"), &format!("{n}\n"));
         }
         let mut said = answer(&format!("문서 불일치: 답 {SECRET}\n문서 불일치: {LINES}"));
-        said.model = format!("모델 {SECRET}");
+        said.model = format!("모델 {SECRET}").into();
         Ok(said)
     });
     let secrets = [("KEY", SECRET), ("LINES", LINES), ("KEYLIKE", KEYLIKE)];

@@ -148,7 +148,7 @@ func TestRun_ReviewerSeesOnlyPromptInEmptyDir(t *testing.T) {
 				t.Errorf("리뷰 지시에 %q가 없음", want)
 			}
 		}
-		return `{"verdict":"approve"}`, nil
+		return done(`{"verdict":"approve"}`), nil
 	})
 	if res, err := Run(context.Background(), d, "T-1"); err != nil || res.Outcome != core.OutcomePublished {
 		t.Fatalf("결과 = %+v, 오류 = %v", res, err)

@@ -32,7 +32,7 @@ func TestReviewPrompt_CriteriaListsItems(t *testing.T) {
 	if strings.Contains(off, "완료 조건 항목") || strings.Contains(off, "criteria") {
 		t.Errorf("끈 리뷰 지시에 항목별 판정이 들어감:\n%s", off)
 	}
-	if want := "{\"verdict\": \"approve\" 또는 \"request_changes\", \"issues\": [\"고칠 점\"]}\n"; !strings.HasSuffix(off, want) {
+	if want := "FACTORY_VERDICT_BEGIN\n{\"verdict\": \"approve\" 또는 \"request_changes\", \"issues\": [\"고칠 점\"]}\nFACTORY_VERDICT_END\n"; !strings.HasSuffix(off, want) {
 		t.Errorf("끈 리뷰 지시의 끝이 바뀜:\n%s", off)
 	}
 }
@@ -85,7 +85,7 @@ func TestRun_ReviewCriteriaUnmetItemGoesToNextAttempt(t *testing.T) {
 	var prompts []string
 	d.Reviewer = core.AgentFunc(func(_ context.Context, _, prompt string) (string, error) {
 		prompts = append(prompts, prompt)
-		return answers[len(prompts)-1], nil
+		return done(answers[len(prompts)-1]), nil
 	})
 
 	res, err := Run(context.Background(), d, "T-1")
@@ -108,7 +108,7 @@ func TestRun_ReviewCriteriaLengthMismatchIsUnreadable(t *testing.T) {
 	d.ReviewCriteria = true
 	d.Agent = writer(f, "ok\n")
 	d.Reviewer = core.AgentFunc(func(context.Context, string, string) (string, error) {
-		return `{"verdict":"approve","issues":[],"criteria":[true]}`, nil
+		return done(`{"verdict":"approve","issues":[],"criteria":[true]}`), nil
 	})
 
 	res, err := Run(context.Background(), d, "T-1")

@@ -312,6 +312,8 @@ fn words_match_go() {
                 prompt::SECURITY_MARK,
                 spec::ALLOW_TEST_DELETION,
                 answer::NO_ISSUE_GIVEN,
+                answer::VERDICT_BEGIN,
+                answer::VERDICT_END,
             ],
             kind => panic!("모르는 종류 {kind}"),
         };
@@ -530,6 +532,21 @@ fn cut_right_after_brace_is_never_a_pass() {
 fn patterns(sources: &[&str]) -> Vec<Regex> {
     let compile = |s: &&str| Regex::new(s).expect("기본 패턴이 틀림");
     sources.iter().map(compile).collect()
+}
+
+#[test]
+fn verdicts_match_go() {
+    check("verdict.json", |case| {
+        let out = answer::parse_agent_output(text(case, "output"));
+        let read = answer::verdict_text(&out);
+        let review = read.clone().and_then(answer::parse_review);
+        let spec = match read.and_then(answer::parse_spec_check) {
+            Ok(s) if s.ready => "ready".to_string(),
+            Ok(_) => "not_ready".to_string(),
+            Err(e) => e.to_string(),
+        };
+        json!({"ending": out.ending.as_str(), "review": verdict(review), "spec": spec})
+    });
 }
 
 #[test]

@@ -637,7 +637,11 @@ func (d Deps) implement(ctx context.Context, task core.Task, run int64, human st
 					d.agentStep(run, attempt, p.step, started, false, err.Error(), p.prompt, answer)
 					return work{attempts: attempt, cause: core.CauseAgentError}, fmt.Errorf("리뷰 에이전트: %w", err)
 				}
-				review, err := ParseReviewCriteria(answer.Text, p.criteria)
+				var review Review
+				verdict, err := verdictText(answer)
+				if err == nil {
+					review, err = ParseReviewCriteria(verdict, p.criteria)
+				}
 				if err != nil {
 					d.agentStep(run, attempt, p.step, started, false, err.Error(), p.prompt, answer)
 					return work{attempts: attempt, cause: core.CauseReviewUnreadable}, err

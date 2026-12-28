@@ -307,7 +307,7 @@ func TestRun_ReviewRequestsChangesThenApproves(t *testing.T) {
 			t.Errorf("리뷰 지시에 diff가 없음")
 		}
 		reviews++
-		return answers[reviews-1], nil
+		return done(answers[reviews-1]), nil
 	})
 
 	res, err := Run(context.Background(), d, "T-1")

@@ -1,0 +1,287 @@
+[
+  {
+    "name": "글 답: 표시 사이의 승인",
+    "output": "살펴봤습니다.\nFACTORY_VERDICT_BEGIN\n{\"verdict\":\"approve\",\"issues\":[]}\nFACTORY_VERDICT_END",
+    "ending": "",
+    "review": {
+      "verdict": "approve"
+    },
+    "spec": "명세 검사 답에서 결과(JSON)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 표시 사이의 반려",
+    "output": "FACTORY_VERDICT_BEGIN\n{\"verdict\":\"request_changes\",\"issues\":[\"빈 입력에서 패닉\"]}\nFACTORY_VERDICT_END\n",
+    "ending": "",
+    "review": {
+      "verdict": "request_changes",
+      "issues": [
+        "빈 입력에서 패닉"
+      ]
+    },
+    "spec": "명세 검사 답에서 결과(JSON)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 표시 사이의 명세 검사 통과",
+    "output": "FACTORY_VERDICT_BEGIN\n{\"ready\":true,\"questions\":[]}\nFACTORY_VERDICT_END",
+    "ending": "",
+    "review": {
+      "error": "리뷰 답에서 판정(JSON)을 읽지 못했습니다"
+    },
+    "spec": "ready"
+  },
+  {
+    "name": "글 답: 표시를 감싼 코드 블록",
+    "output": "```\nFACTORY_VERDICT_BEGIN\n{\"verdict\":\"approve\",\"issues\":[]}\nFACTORY_VERDICT_END\n```\n",
+    "ending": "",
+    "review": {
+      "verdict": "approve"
+    },
+    "spec": "명세 검사 답에서 결과(JSON)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 표시 안의 코드 블록",
+    "output": "FACTORY_VERDICT_BEGIN\n```json\n{\"verdict\":\"approve\",\"issues\":[]}\n```\nFACTORY_VERDICT_END",
+    "ending": "",
+    "review": {
+      "verdict": "approve"
+    },
+    "spec": "명세 검사 답에서 결과(JSON)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: CRLF",
+    "output": "FACTORY_VERDICT_BEGIN\r\n{\"verdict\":\"approve\",\"issues\":[]}\r\nFACTORY_VERDICT_END",
+    "ending": "",
+    "review": {
+      "verdict": "approve"
+    },
+    "spec": "명세 검사 답에서 결과(JSON)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 마지막 표시 쌍을 읽음",
+    "output": "FACTORY_VERDICT_BEGIN\n{\"verdict\":\"request_changes\",\"issues\":[\"빈 입력에서 패닉\"]}\nFACTORY_VERDICT_END\n다시 봄\nFACTORY_VERDICT_BEGIN\n{\"verdict\":\"approve\",\"issues\":[]}\nFACTORY_VERDICT_END",
+    "ending": "",
+    "review": {
+      "verdict": "approve"
+    },
+    "spec": "명세 검사 답에서 결과(JSON)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 표시 없는 승인",
+    "output": "{\"verdict\":\"approve\",\"issues\":[]}",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 잘린 반려 안의 승인 객체",
+    "output": "{\n# 사유\n\"verdict\":\"request_changes\",\"issues\":[\"a\"],\"sample\":{\"verdict\":\"approve\",\"issues\":[]}",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 시작 표시 뒤에서 잘림",
+    "output": "FACTORY_VERDICT_BEGIN\n{\n# 사유\n\"verdict\":\"request_changes\",\"issues\":[\"a\"],\"sample\":{\"verdict\":\"approve\",\"issues\":[]}",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 끝 표시가 없음",
+    "output": "FACTORY_VERDICT_BEGIN\n{\"verdict\":\"approve\",\"issues\":[]}",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 시작 표시가 없음",
+    "output": "{\"verdict\":\"approve\",\"issues\":[]}\nFACTORY_VERDICT_END",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 끝 표시 뒤의 글",
+    "output": "FACTORY_VERDICT_BEGIN\n{\"verdict\":\"approve\",\"issues\":[]}\nFACTORY_VERDICT_END\n덧붙임",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 끝 표시 줄에 다른 글",
+    "output": "FACTORY_VERDICT_BEGIN\n{\"verdict\":\"approve\",\"issues\":[]}\nFACTORY_VERDICT_END```",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 표시가 줄 전체가 아님",
+    "output": "FACTORY_VERDICT_BEGIN {\"verdict\":\"approve\",\"issues\":[]} FACTORY_VERDICT_END",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 표시 사이에 객체 앞의 글",
+    "output": "FACTORY_VERDICT_BEGIN\n{\n# 사유\n\"verdict\":\"request_changes\",\"issues\":[\"a\"],\"sample\":{\"verdict\":\"approve\",\"issues\":[]}\nFACTORY_VERDICT_END",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 표시 사이에 객체 뒤의 글",
+    "output": "FACTORY_VERDICT_BEGIN\n{\"verdict\":\"approve\",\"issues\":[]} 뒤\nFACTORY_VERDICT_END",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 표시 사이가 빔",
+    "output": "FACTORY_VERDICT_BEGIN\nFACTORY_VERDICT_END",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "글 답: 한 줄 코드 블록",
+    "output": "FACTORY_VERDICT_BEGIN\n```{\"verdict\":\"approve\",\"issues\":[]}```\nFACTORY_VERDICT_END",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "claude JSON end_turn: 표시 없는 승인",
+    "output": "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"{\\\"verdict\\\":\\\"approve\\\",\\\"issues\\\":[]}\",\"stop_reason\":\"end_turn\"}",
+    "ending": "complete",
+    "review": {
+      "verdict": "approve"
+    },
+    "spec": "명세 검사 답에서 결과(JSON)를 읽지 못했습니다"
+  },
+  {
+    "name": "claude JSON end_turn: 표시 있는 반려",
+    "output": "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"FACTORY_VERDICT_BEGIN\\n{\\\"verdict\\\":\\\"request_changes\\\",\\\"issues\\\":[\\\"빈 입력에서 패닉\\\"]}\\nFACTORY_VERDICT_END\",\"stop_reason\":\"end_turn\"}",
+    "ending": "complete",
+    "review": {
+      "verdict": "request_changes",
+      "issues": [
+        "빈 입력에서 패닉"
+      ]
+    },
+    "spec": "명세 검사 답에서 결과(JSON)를 읽지 못했습니다"
+  },
+  {
+    "name": "claude JSON max_tokens: 승인 객체",
+    "output": "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"{\\n# 사유\\n\\\"verdict\\\":\\\"request_changes\\\",\\\"issues\\\":[\\\"a\\\"],\\\"sample\\\":{\\\"verdict\\\":\\\"approve\\\",\\\"issues\\\":[]}\",\"stop_reason\":\"max_tokens\"}",
+    "ending": "cut",
+    "review": {
+      "error": "답이 끝까지 오지 않아 판정을 읽지 않았습니다"
+    },
+    "spec": "답이 끝까지 오지 않아 판정을 읽지 않았습니다"
+  },
+  {
+    "name": "claude JSON max_tokens: 표시까지 있는 승인",
+    "output": "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"FACTORY_VERDICT_BEGIN\\n{\\\"verdict\\\":\\\"approve\\\",\\\"issues\\\":[]}\\nFACTORY_VERDICT_END\",\"stop_reason\":\"max_tokens\"}",
+    "ending": "cut",
+    "review": {
+      "error": "답이 끝까지 오지 않아 판정을 읽지 않았습니다"
+    },
+    "spec": "답이 끝까지 오지 않아 판정을 읽지 않았습니다"
+  },
+  {
+    "name": "claude JSON stop_sequence",
+    "output": "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"{\\\"verdict\\\":\\\"approve\\\",\\\"issues\\\":[]}\",\"stop_reason\":\"stop_sequence\"}",
+    "ending": "cut",
+    "review": {
+      "error": "답이 끝까지 오지 않아 판정을 읽지 않았습니다"
+    },
+    "spec": "답이 끝까지 오지 않아 판정을 읽지 않았습니다"
+  },
+  {
+    "name": "claude JSON 오류 결과",
+    "output": "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"{\\\"verdict\\\":\\\"approve\\\",\\\"issues\\\":[]}\",\"stop_reason\":\"end_turn\",\"is_error\":true}",
+    "ending": "cut",
+    "review": {
+      "error": "답이 끝까지 오지 않아 판정을 읽지 않았습니다"
+    },
+    "spec": "답이 끝까지 오지 않아 판정을 읽지 않았습니다"
+  },
+  {
+    "name": "claude JSON 글자가 아닌 종료 사유",
+    "output": "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"{\\\"verdict\\\":\\\"approve\\\",\\\"issues\\\":[]}\",\"stop_reason\":1}",
+    "ending": "cut",
+    "review": {
+      "error": "답이 끝까지 오지 않아 판정을 읽지 않았습니다"
+    },
+    "spec": "답이 끝까지 오지 않아 판정을 읽지 않았습니다"
+  },
+  {
+    "name": "claude JSON 종료 사유 없음: 표시 없는 승인",
+    "output": "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"{\\\"verdict\\\":\\\"approve\\\",\\\"issues\\\":[]}\"}",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "claude JSON 종료 사유 null: 표시 없는 승인",
+    "output": "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"{\\\"verdict\\\":\\\"approve\\\",\\\"issues\\\":[]}\",\"stop_reason\":null}",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "claude JSON 종료 사유 없음: 표시 있는 승인",
+    "output": "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"FACTORY_VERDICT_BEGIN\\n{\\\"verdict\\\":\\\"approve\\\",\\\"issues\\\":[]}\\nFACTORY_VERDICT_END\"}",
+    "ending": "",
+    "review": {
+      "verdict": "approve"
+    },
+    "spec": "명세 검사 답에서 결과(JSON)를 읽지 못했습니다"
+  },
+  {
+    "name": "codex: 표시 없는 승인",
+    "output": "{\"type\": \"item.completed\", \"item\": {\"type\": \"agent_message\", \"text\": \"{\\\"verdict\\\":\\\"approve\\\",\\\"issues\\\":[]}\"}}\n{\"type\":\"turn.completed\"}",
+    "ending": "",
+    "review": {
+      "error": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+    },
+    "spec": "답에서 판정 표시(FACTORY_VERDICT_BEGIN, FACTORY_VERDICT_END)를 읽지 못했습니다"
+  },
+  {
+    "name": "codex: 표시 있는 승인",
+    "output": "{\"type\": \"item.completed\", \"item\": {\"type\": \"agent_message\", \"text\": \"FACTORY_VERDICT_BEGIN\\n{\\\"verdict\\\":\\\"approve\\\",\\\"issues\\\":[]}\\nFACTORY_VERDICT_END\"}}\n{\"type\":\"turn.completed\"}",
+    "ending": "",
+    "review": {
+      "verdict": "approve"
+    },
+    "spec": "명세 검사 답에서 결과(JSON)를 읽지 못했습니다"
+  }
+]

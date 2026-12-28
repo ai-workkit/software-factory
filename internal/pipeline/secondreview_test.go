@@ -24,7 +24,7 @@ const (
 func answering(prompts *[]string, answers ...string) core.Agent {
 	return core.AgentFunc(func(_ context.Context, _, prompt string) (string, error) {
 		*prompts = append(*prompts, prompt)
-		return answers[min(len(*prompts), len(answers))-1], nil
+		return done(answers[min(len(*prompts), len(answers))-1]), nil
 	})
 }
 
@@ -221,7 +221,7 @@ func TestRun_EachReviewGetsEmptyFolder(t *testing.T) {
 			}
 			seen = append(seen, len(entries))
 			n++
-			return answers[min(n, len(answers))-1], os.WriteFile(filepath.Join(dir, fmt.Sprintf("note-%d.txt", len(seen))), []byte("의견"), 0o644)
+			return done(answers[min(n, len(answers))-1]), os.WriteFile(filepath.Join(dir, fmt.Sprintf("note-%d.txt", len(seen))), []byte("의견"), 0o644)
 		})
 	}
 	d.Reviewer = leave(approveJSON)
@@ -290,12 +290,12 @@ func TestRun_SecondReviewObservePeriod(t *testing.T) {
 		d, f := setup(t, ready("T-1"))
 		d.Agent = writer(f, "ok\n", "ok\n", "ok\n")
 		d.Reviewer = core.AgentFunc(func(context.Context, string, string) (string, error) {
-			return `{"verdict":"approve","issues":[]}`, nil
+			return done(`{"verdict":"approve","issues":[]}`), nil
 		})
 		var prompt string
 		d.SecondReviewer = core.AgentFunc(func(_ context.Context, _, p string) (string, error) {
 			prompt = p
-			return `{"verdict":"request_changes","issues":` + c.issues + `}`, nil
+			return done(`{"verdict":"request_changes","issues":` + c.issues + `}`), nil
 		})
 		d.SecondObserveUntil = d.Now().Add(-time.Hour)
 		if c.observing {

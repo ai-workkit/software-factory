@@ -366,8 +366,8 @@ func ReviewPrompt(t core.Task, diff, verifyOutput, testChanges string, criteria 
 		fmt.Fprintf(&items, "%d. %s\n", i+1, c)
 	}
 	return reviewPrompt(t, items.String(), diff, verifyOutput, testChanges) +
-		"\n위 task 태그 끝의 완료 조건 항목 순서대로 이 변경이 항목마다 충족하는지 판단한다. 답의 마지막 JSON은 위 모양 대신 아래 모양으로 적고 `\"criteria\"`에는 그 순서대로 충족 여부를 적는다. 충족하지 못한 항목이 있으면 판정과 상관없이 고칠 점으로 본다.\n" +
-		"{\"verdict\": \"approve\" 또는 \"request_changes\", \"issues\": [\"고칠 점\"], \"criteria\": [항목마다 true 또는 false]}\n"
+		"\n위 task 태그 끝의 완료 조건 항목 순서대로 이 변경이 항목마다 충족하는지 판단한다. 답의 마지막 JSON은 위 모양 대신 아래 모양으로 표시 두 줄 사이에 적고 `\"criteria\"`에는 그 순서대로 충족 여부를 적는다. 충족하지 못한 항목이 있으면 판정과 상관없이 고칠 점으로 본다.\n" +
+		verdictShape("{\"verdict\": \"approve\" 또는 \"request_changes\", \"issues\": [\"고칠 점\"], \"criteria\": [항목마다 true 또는 false]}")
 }
 
 // reviewPrompt는 첫 리뷰 지시의 본문이다. items는 task 태그 안 일감 글 뒤에 붙일 글이다.
@@ -385,8 +385,8 @@ func reviewPrompt(t core.Task, items, diff, verifyOutput, testChanges string) st
 		"- 이 변경이 건드리지 않은 코드의 문제\n"+
 		"- 일어날 조건을 구체적으로 댈 수 없는 위험, 완료 조건에 없는 추가 방어\n"+
 		"고칠 점마다 변경의 어느 줄이 어떤 입력에서 무엇을 잘못하는지 적는다. 그렇게 적을 수 없으면 고칠 점이 아니다.\n\n"+
-		"답의 마지막에 아래 모양의 JSON만 한 번 적는다. 위 사유가 없으면 approve다.\n"+
-		"{\"verdict\": \"approve\" 또는 \"request_changes\", \"issues\": [\"고칠 점\"]}\n",
+		"답의 마지막에 아래 모양으로 한 번 적는다. 표시 두 줄은 그대로 적고 끝 표시 뒤에는 아무것도 적지 않는다. 위 사유가 없으면 approve다.\n"+
+		verdictShape("{\"verdict\": \"approve\" 또는 \"request_changes\", \"issues\": [\"고칠 점\"]}"),
 		t.ID, fence("task", "제목: "+t.Title+"\n\n"+t.Body+items), fence("diff", diff), fence("verify", verifyOutput), testChanges)
 }
 
@@ -420,8 +420,8 @@ func SecondReviewPrompt(t core.Task, diff, verifyOutput, testChanges, threatMode
 		"- 일어날 입력을 구체적으로 댈 수 없는 위험\n"+
 		"고칠 점마다 변경의 어느 줄이 어떤 입력에서 무엇을 잘못하는지 적는다. 그렇게 적을 수 없으면 고칠 점이 아니다.\n\n"+
 		"%s%s"+
-		"답의 마지막에 아래 모양의 JSON만 한 번 적는다. 위 사유가 없으면 approve다.\n"+
-		"{\"verdict\": \"approve\" 또는 \"request_changes\", \"issues\": [\"고칠 점\"]}\n",
+		"답의 마지막에 아래 모양으로 한 번 적는다. 표시 두 줄은 그대로 적고 끝 표시 뒤에는 아무것도 적지 않는다. 위 사유가 없으면 approve다.\n"+
+		verdictShape("{\"verdict\": \"approve\" 또는 \"request_changes\", \"issues\": [\"고칠 점\"]}"),
 		t.ID, fence("task", "제목: "+t.Title+"\n\n"+t.Body), fence("diff", diff), fence("verify", verifyOutput), testChanges, threatModelNote(threatModel), mark)
 }
 
