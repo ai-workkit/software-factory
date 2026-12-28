@@ -14,7 +14,8 @@ type textLine struct {
 	join  bool // 앞줄과 같은 문단이나 HTML 블록에 든다
 	note  bool // 각주 안이다
 	table bool // 표의 구분 줄이나 내용 줄이다
-	noted bool // 이 줄이 각주를 열었다
+	noted int  // 이 줄에서 연 각주 수
+	depth int  // 이 줄을 감싼 각주의 수
 }
 
 // readLines는 줄바꿈을 LF로 맞춘 글의 줄마다 블록을 읽는다.
@@ -24,7 +25,7 @@ func readLines(text string) []textLine {
 	at := 0
 	for line := range strings.SplitSeq(text, "\n") {
 		kind := b.next(line)
-		out = append(out, textLine{span{at, at + len(line)}, kind, b.raw, b.join, b.inNote(), b.table, b.noted})
+		out = append(out, textLine{span{at, at + len(line)}, kind, b.raw, b.join, b.inNote(), b.table, b.noted, b.noteDepth()})
 		at += len(line) + 1
 	}
 	return out

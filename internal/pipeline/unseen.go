@@ -170,15 +170,19 @@ func foldCase(label string) string {
 	return b.String()
 }
 
+// openedNotes는 블록을 읽는 코드가 이 줄에서 연 각주의 이름 자리다. 각주를 열지 않은 줄의 같은 글은 이름이 아니다.
+// 이름 모으기, 부른 이름 판정, 둘째 정의 판정이 모두 이것을 쓴다.
+func openedNotes(line string, l textLine) []span {
+	labels := noteHead(line)
+	return labels[:min(l.noted, len(labels))]
+}
+
 // noteNames는 글에 있는 각주의 이름이다.
 func noteNames(text string, lines []textLine) map[string]bool {
 	names := map[string]bool{}
 	for _, l := range lines {
-		if !l.note || l.kind == lineCode && !l.noted {
-			continue
-		}
 		line := text[l.start:l.end]
-		for _, label := range noteHead(line) {
+		for _, label := range openedNotes(line, l) {
 			names[foldCase(line[label.start:label.end])] = true
 		}
 	}
@@ -603,37 +607,64 @@ func (m *markup) block(s *segment) {
 // hiddenNotes는 화면에 나오지 않는 각주의 줄이다. 부르지 않는 각주와 이름이 같은 둘째 각주다.
 // 남는 각주도 이름의 유니코드 빈칸 뒤 글은 지운다.
 // called는 각주 밖의 화면에 나오는 자리에서 부른 이름이다. 다른 각주 안에서만 부른 각주도 지운다.
+// 각주는 겹쳐 열린다. 줄의 글은 가장 안쪽 각주의 것이다. 이름이 같으면 GitHub은 먼저 닫힌 각주를 내므로 안쪽이 바깥을 이긴다.
 func hiddenNotes(text string, lines []textLine, called map[string]bool) []span {
-	var out []span
-	seen := map[string]bool{}
-	hidden := false
-	for _, l := range lines {
-		if !l.note {
-			hidden = false
-			continue
+	var names []string // 각주마다의 이름
+	first := map[string]int{}
+	var open []int
+	closeTo := func(depth int) {
+		for len(open) > depth {
+			n := open[len(open)-1]
+			open = open[:len(open)-1]
+			if _, ok := first[names[n]]; !ok {
+				first[names[n]] = n
+			}
 		}
-		line := text[l.start:l.end]
-		from := 0
-		var labels []span
-		// 이미 열린 코드 블록 안의 글은 각주를 열지 않는다. 각주를 여는 줄은 본문이 어떤 블록으로 시작해도 본다
-		if l.kind != lineCode || l.noted {
-			labels = noteHead(line)
-		}
+	}
+	type noteLine struct {
+		labels []span // 이 줄에서 연 각주의 이름 자리
+		notes  []int  // 그 각주
+		inner  int    // 가장 안쪽 각주. 각주 밖이면 -1
+	}
+	read := make([]noteLine, len(lines))
+	for i, l := range lines {
+		labels := openedNotes(text[l.start:l.end], l)
+		closeTo(l.depth - len(labels))
+		r := noteLine{labels: labels, inner: -1}
 		for _, label := range labels {
+			names = append(names, foldCase(text[l.start+label.start:l.start+label.end]))
+			open = append(open, len(names)-1)
+			r.notes = append(r.notes, len(names)-1)
+		}
+		if len(open) > 0 {
+			r.inner = open[len(open)-1]
+		}
+		read[i] = r
+	}
+	closeTo(0)
+	shown := func(n int) bool { return called[names[n]] && first[names[n]] == n }
+
+	var out []span
+	for i, l := range lines {
+		r := read[i]
+		line := text[l.start:l.end]
+		for k, label := range r.labels {
 			if at := strings.IndexFunc(line[label.start:label.end], unicode.IsSpace); at >= 0 {
 				out = append(out, span{l.start + label.start + at, l.start + label.end})
 			}
-		}
-		if len(labels) > 0 {
-			from, hidden = labels[0].start-len("[^"), false
-			// 한 줄에 겹쳐 연 각주는 하나라도 화면에 없으면 지운다
-			for _, label := range labels {
-				name := foldCase(line[label.start:label.end])
-				hidden = hidden || !called[name] || seen[name]
-				seen[name] = true
+			// 화면에 없는 바깥 각주는 머리만 지운다. 뒤의 글은 안쪽 각주의 것이다
+			if !shown(r.notes[k]) && r.notes[k] != r.inner {
+				out = append(out, span{l.start + label.start - len("[^"), l.start + label.end + len("]:")})
 			}
 		}
-		if hidden && from < len(line) {
+		if r.inner < 0 || shown(r.inner) {
+			continue
+		}
+		from := 0
+		if len(r.labels) > 0 {
+			from = r.labels[len(r.labels)-1].start - len("[^")
+		}
+		if from < len(line) {
 			out = append(out, span{l.start + from, l.end})
 		}
 	}

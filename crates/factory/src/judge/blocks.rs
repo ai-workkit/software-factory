@@ -66,8 +66,8 @@ struct BlockReader {
     raw: bool,
     /// 방금 읽은 줄이 앞줄의 문단이나 HTML 블록에 이어진다
     join: bool,
-    /// 방금 읽은 줄이 각주를 열었다
-    noted: bool,
+    /// 방금 읽은 줄에서 연 각주 수
+    noted: usize,
 }
 
 /// 원래 글의 한 줄이다. 줄바꿈은 넣지 않는다.
@@ -82,8 +82,10 @@ pub(super) struct TextLine {
     pub note: bool,
     /// 표의 구분 줄이나 내용 줄이다
     pub table: bool,
-    /// 이 줄이 각주를 열었다
-    pub noted: bool,
+    /// 이 줄에서 연 각주 수
+    pub noted: usize,
+    /// 이 줄을 감싼 각주의 수
+    pub depth: usize,
 }
 
 /// 줄바꿈을 LF로 맞춘 글의 줄마다 블록을 읽는다.
@@ -102,6 +104,7 @@ pub(super) fn read_lines(text: &str) -> Vec<TextLine> {
             note: reader.in_note(),
             table: reader.table,
             noted: reader.noted,
+            depth: reader.note_depth(),
         }
     });
     lines.collect()
@@ -155,7 +158,7 @@ impl BlockReader {
     fn next(&mut self, line: &str) -> LineKind {
         let expanded = expand_tabs(line.strip_suffix('\r').unwrap_or(line));
         let mut rest = Cow::Borrowed(expanded.as_ref());
-        (self.raw, self.join, self.noted) = (false, false, false);
+        (self.raw, self.join, self.noted) = (false, false, 0);
         let mut depth = 0;
         while let Some(&nest) = self.nest.get(depth) {
             let empty = self.empty && depth + 1 == self.nest.len();
@@ -229,7 +232,7 @@ impl BlockReader {
                 self.nest.truncate(depth);
                 return LineKind::Prose;
             } else if let Some(head) = FOOTNOTE_HEAD.find(body).filter(|_| opened < MAX_OPENS) {
-                self.noted = true;
+                self.noted += 1;
                 (Nest::Note, body[head.end()..].to_string())
             } else if let Some((width, inner)) =
                 list_item(body, interrupts.is_some()).filter(|_| opened < MAX_OPENS)
@@ -280,6 +283,11 @@ impl BlockReader {
         let end = &*BLANK_END;
         self.html = Some(Html { end, pre: false });
         true
+    }
+
+    /// 방금 읽은 줄을 감싼 각주의 수다. 그 줄에서 연 각주도 센다.
+    fn note_depth(&self) -> usize {
+        self.nest.iter().filter(|n| matches!(n, Nest::Note)).count()
     }
 
     /// 방금 읽은 줄이 각주 안인지다. 각주를 여는 줄도 안이다.

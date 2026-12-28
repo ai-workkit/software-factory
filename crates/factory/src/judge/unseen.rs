@@ -4,7 +4,7 @@
 //! 코드 블록 머리의 언어 이름 뒤 글, 부르지 않는 각주와 이름이 같은 둘째 각주, 표의 머리글보다 많은 칸이다.
 //! 코드 블록의 언어 이름, HTML 태그 이름, 각주 이름은 유니코드 빈칸에서 끝난 것으로 본다.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -210,6 +210,14 @@ fn note_head(line: &str) -> Vec<Range<usize>> {
     labels
 }
 
+/// 블록을 읽는 코드가 이 줄에서 연 각주의 이름 자리다. 각주를 열지 않은 줄의 같은 글은 이름이 아니다.
+/// 이름 모으기, 부른 이름 판정, 둘째 정의 판정이 모두 이것을 쓴다.
+fn opened_notes(line: &str, l: &TextLine) -> Vec<Range<usize>> {
+    let mut labels = note_head(line);
+    labels.truncate(l.noted);
+    labels
+}
+
 /// 유니코드의 대소문자 접기에는 있지만 GitHub은 접지 않는 새 글자인지다.
 fn unfolded(c: char) -> bool {
     matches!(c,
@@ -235,12 +243,13 @@ pub(super) fn fold_case(label: &str) -> String {
 /// 글에 있는 각주의 이름이다.
 fn note_names(text: &str, lines: &[TextLine]) -> HashSet<String> {
     let mut names = HashSet::new();
-    for l in lines
-        .iter()
-        .filter(|l| l.note && (l.kind != LineKind::Code || l.noted))
-    {
+    for l in lines {
         let line = &text[l.span.clone()];
-        names.extend(note_head(line).into_iter().map(|r| fold_case(&line[r])));
+        names.extend(
+            opened_notes(line, l)
+                .into_iter()
+                .map(|r| fold_case(&line[r])),
+        );
     }
     names
 }
@@ -716,43 +725,60 @@ impl Markup {
 /// 화면에 나오지 않는 각주의 줄이다. 부르지 않는 각주와 이름이 같은 둘째 각주다.
 /// 남는 각주도 이름의 유니코드 빈칸 뒤 글은 지운다.
 /// `called`는 각주 밖의 화면에 나오는 자리에서 부른 이름이다. 다른 각주 안에서만 부른 각주도 지운다.
+/// 각주는 겹쳐 열린다. 줄의 글은 가장 안쪽 각주의 것이다. 이름이 같으면 GitHub은 먼저 닫힌 각주를 내므로 안쪽이 바깥을 이긴다.
 pub(super) fn hidden_notes(
     text: &str,
     lines: &[TextLine],
     called: &HashSet<String>,
 ) -> Vec<Range<usize>> {
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    let mut hidden = false;
-    for l in lines {
-        if !l.note {
-            hidden = false;
-            continue;
+    // 각주마다의 이름
+    let mut names: Vec<String> = Vec::new();
+    let mut first: HashMap<String, usize> = HashMap::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut close_to = |open: &mut Vec<usize>, names: &[String], depth: usize| {
+        while open.len() > depth {
+            if let Some(n) = open.pop() {
+                first.entry(names[n].clone()).or_insert(n);
+            }
         }
+    };
+    // 줄마다 이 줄에서 연 각주의 이름 자리와 번호, 가장 안쪽 각주
+    let mut read = Vec::with_capacity(lines.len());
+    for l in lines {
         let line = &text[l.span.clone()];
-        let mut from = 0;
-        // 이미 열린 코드 블록 안의 글은 각주를 열지 않는다. 각주를 여는 줄은 본문이 어떤 블록으로 시작해도 본다
-        let labels = if l.kind == LineKind::Code && !l.noted {
-            Vec::new()
-        } else {
-            note_head(line)
-        };
-        for label in &labels {
+        let labels = opened_notes(line, l);
+        close_to(&mut open, &names, l.depth.saturating_sub(labels.len()));
+        let mut opened = Vec::with_capacity(labels.len());
+        for label in labels {
+            names.push(fold_case(&line[label.clone()]));
+            open.push(names.len() - 1);
+            opened.push((label, names.len() - 1));
+        }
+        read.push((opened, open.last().copied()));
+    }
+    close_to(&mut open, &names, 0);
+    let shown = |n: usize| called.contains(&names[n]) && first.get(&names[n]) == Some(&n);
+
+    let mut out = Vec::new();
+    for (l, (opened, inner)) in lines.iter().zip(read) {
+        let line = &text[l.span.clone()];
+        for (label, n) in &opened {
             if let Some(at) = line[label.clone()].find(char::is_whitespace) {
                 out.push(l.span.start + label.start + at..l.span.start + label.end);
             }
-        }
-        if let Some(first) = labels.first() {
-            from = first.start - "[^".len();
-            hidden = false;
-            // 한 줄에 겹쳐 연 각주는 하나라도 화면에 없으면 지운다
-            for label in &labels {
-                let name = fold_case(&line[label.clone()]);
-                hidden = hidden || !called.contains(&name) || seen.contains(&name);
-                seen.insert(name);
+            // 화면에 없는 바깥 각주는 머리만 지운다. 뒤의 글은 안쪽 각주의 것이다
+            if !shown(*n) && Some(*n) != inner {
+                let head = label.start - "[^".len()..label.end + "]:".len();
+                out.push(l.span.start + head.start..l.span.start + head.end);
             }
         }
-        if hidden && from < line.len() {
+        if inner.is_none_or(shown) {
+            continue;
+        }
+        let from = opened
+            .last()
+            .map_or(0, |(label, _)| label.start - "[^".len());
+        if from < line.len() {
             out.push(l.span.start + from..l.span.end);
         }
     }

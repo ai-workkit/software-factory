@@ -43,7 +43,7 @@ type blockReader struct {
 	table     bool           // 앞줄이 표다. 문단과 달리 들여쓴 줄이 이어지지 않는다
 	raw       bool           // 방금 읽은 줄이 HTML 블록의 줄이다
 	join      bool           // 방금 읽은 줄이 앞줄의 문단이나 HTML 블록에 이어진다
-	noted     bool           // 방금 읽은 줄이 각주를 열었다
+	noted     int            // 방금 읽은 줄에서 연 각주 수
 }
 
 var (
@@ -71,7 +71,7 @@ var (
 // next는 다음 줄을 읽는다.
 func (b *blockReader) next(line string) lineKind {
 	rest := expandTabs(strings.TrimSuffix(line, "\r"))
-	b.raw, b.join, b.noted = false, false, false
+	b.raw, b.join, b.noted = false, false, 0
 	depth := 0
 	for ; depth < len(b.nest); depth++ {
 		inner, ok := b.inside(rest, b.nest[depth], b.empty && depth == len(b.nest)-1)
@@ -149,7 +149,7 @@ func (b *blockReader) next(line string) lineKind {
 		}
 		if m := footnoteHead.FindString(body); m != "" && opened < maxOpens {
 			open(noteBlock)
-			b.noted = true
+			b.noted++
 			rest = body[len(m):]
 			continue
 		}
@@ -188,6 +188,16 @@ func (b *blockReader) next(line string) lineKind {
 
 // inNote는 방금 읽은 줄이 각주 안인지다. 각주를 여는 줄도 안이다.
 func (b *blockReader) inNote() bool { return slices.Contains(b.nest, noteBlock) }
+
+// noteDepth는 방금 읽은 줄을 감싼 각주의 수다. 그 줄에서 연 각주도 센다.
+func (b *blockReader) noteDepth() (depth int) {
+	for _, width := range b.nest {
+		if width == noteBlock {
+			depth++
+		}
+	}
+	return depth
+}
 
 // columns는 표의 한 줄로 볼 때의 칸 수다. `|` 하나뿐인 줄은 표의 머리가 되지 못한다.
 func columns(line string) int {
