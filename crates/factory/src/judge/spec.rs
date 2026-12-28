@@ -162,22 +162,29 @@ pub(super) fn scope_in_note<S: AsRef<str>>(mut lines: impl Iterator<Item = S>) -
     })
 }
 
+/// 범위 절의 목록 항목의 글이다.
+pub(super) fn section_items<S: AsRef<str>>(
+    lines: impl Iterator<Item = S>,
+) -> impl Iterator<Item = String> {
+    let mut in_section = false;
+    lines.filter_map(move |line| {
+        let line = line.as_ref();
+        if let Some(title) = heading(line) {
+            in_section = title.contains("범위") || title.contains("scope");
+            return None;
+        }
+        list_item(line).filter(|_| in_section).map(str::to_string)
+    })
+}
+
 /// 코드 블록 밖의 줄에서 고쳐도 되는 경로와 그 문제를 읽는다.
 pub(super) fn scope_of<S: AsRef<str>>(
     lines: impl Iterator<Item = S>,
 ) -> (Vec<String>, Option<String>) {
     let (mut paths, mut problem) = (Vec::new(), None);
     let mut n = 0;
-    let mut in_section = false;
-    for line in lines {
-        let line = line.as_ref();
-        if let Some(title) = heading(line) {
-            in_section = title.contains("범위") || title.contains("scope");
-            continue;
-        }
-        let Some(item) = list_item(line).filter(|i| in_section && ALLOWED_ITEM.is_match(i)) else {
-            continue;
-        };
+    for item in section_items(lines).filter(|i| ALLOWED_ITEM.is_match(i)) {
+        let item = item.as_str();
         if item == LOST_SCOPE_ITEM {
             problem.get_or_insert_with(|| {
                 "화면에 보이는 `고쳐도 되는 경로`가 숨은 글을 지우면 달라집니다. 본문의 `<!--`와 `-->`를 지우거나 코드 블록 안에 적고, 범위 절은 HTML 태그와 링크 정의 밖에 적어 주세요.".to_string()

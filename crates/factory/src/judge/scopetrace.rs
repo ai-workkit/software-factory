@@ -6,10 +6,10 @@ use gocompat::gofmt::to_lower;
 use redact::hidden::strip_spans;
 use regex::Regex;
 
-use super::blocks::all_prose_lines;
+use super::blocks::{all_prose_lines, prose_lines};
 use super::hidden::normalize_newlines;
 use super::re;
-use super::spec::read_allowed_paths;
+use super::spec::{read_allowed_paths, section_items};
 
 /// 허용 경로를 적은 흔적이 있는데 읽은 패턴이 없다는 항목이다. 이 항목이 있는 일감은 `allowed_path_problem`이 멈춘다.
 pub(super) const UNREAD_SCOPE_ITEM: &str = "고쳐도 되는 경로: (읽지 못함)";
@@ -63,9 +63,7 @@ fn scope_written(raw: &str) -> bool {
 /// 경로처럼 보이는 글이 와야 한다. 줄 가운데의 이름은 따옴표와 백틱이 앞에 없고 뒤가 쌍점이거나 「는 …경로」일 때만 본다.
 /// 이름을 말하기만 하는 문장(「…경로를 읽는다」)은 세지 않는다.
 fn names_scope(line: &str) -> bool {
-    let visible = strip_spans(line, Vec::new());
-    let joined: String = visible.split_whitespace().collect();
-    let s = to_lower(&joined);
+    let s = compact(line);
     let head = LABEL_LEAD.replace(&s, "");
     SCOPE_LABELS.iter().any(|label| {
         head.strip_prefix(label)
@@ -74,6 +72,13 @@ fn names_scope(line: &str) -> bool {
                 !before.contains(['`', '"', '\'', '「', '『']) && writes_paths(rest, false)
             })
     })
+}
+
+/// 이름을 견줄 때의 꼴이다. 폭 없는 문자와 빈칸을 빼고 소문자로 바꾼다.
+fn compact(line: &str) -> String {
+    let visible = strip_spans(line, Vec::new());
+    let joined: String = visible.split_whitespace().collect();
+    to_lower(&joined)
 }
 
 /// 이름 뒤의 글 `rest`가 경로를 적는 꼴인지다. `head`는 이름이 줄 머리에 있었는지다.
@@ -101,11 +106,23 @@ fn writes_paths(rest: &str, head: bool) -> bool {
     }
 }
 
-/// `raw`에 허용 경로를 적은 흔적이 있는데 `clean`에서 읽은 패턴도 문제도 없으면 `UNREAD_SCOPE_SECTION`을 앞에 붙인다.
+/// 범위 절에 「고쳐도 되는 경로」나 allowed paths로 시작하는 목록 항목이 있는지다. 이름 앞의 표시와 빈칸은 빼고 보고,
+/// 이름 뒤의 모양은 보지 않는다.
+fn lists_scope(body: &str) -> bool {
+    section_items(prose_lines(body)).any(|item| {
+        let s = compact(&item);
+        let head = LABEL_LEAD.replace(&s, "");
+        head.starts_with("고쳐도되는경로") || head.starts_with("allowedpaths")
+    })
+}
+
+/// `raw`에 허용 경로를 적은 흔적(범위 절의 항목 포함)이 있는데 `clean`에서 읽은 패턴도 문제도 없으면 `UNREAD_SCOPE_SECTION`을 앞에 붙인다.
 /// 그대로 두면 적지 않은 일감과 같아 범위를 검사하지 않고 돈다.
 pub(super) fn keep_unread(raw: &str, clean: String) -> String {
     let (paths, problem) = read_allowed_paths(&clean);
-    if !paths.is_empty() || problem.is_some() || !scope_written(raw) {
+    let written =
+        scope_written(raw) || lists_scope(&normalize_newlines(raw)) || lists_scope(&clean);
+    if !paths.is_empty() || problem.is_some() || !written {
         return clean;
     }
     UNREAD_SCOPE_SECTION.to_string() + &clean

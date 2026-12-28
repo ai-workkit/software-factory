@@ -50,7 +50,7 @@ func scopeWritten(raw string) bool {
 // 경로처럼 보이는 글이 와야 한다. 줄 가운데의 이름은 따옴표와 백틱이 앞에 없고 뒤가 쌍점이거나 「는 …경로」일 때만 본다.
 // 이름을 말하기만 하는 문장(「…경로를 읽는다」)은 세지 않는다.
 func namesScope(line string) bool {
-	s := strings.ToLower(strings.Join(strings.FieldsFunc(stripInvisible(line), unicode.IsSpace), ""))
+	s := compact(line)
 	head := labelLead.ReplaceAllString(s, "")
 	return slices.ContainsFunc(scopeLabels, func(label string) bool {
 		if rest, ok := strings.CutPrefix(head, label); ok && writesPaths(rest, true) {
@@ -59,6 +59,11 @@ func namesScope(line string) bool {
 		before, rest, ok := strings.Cut(s, label)
 		return ok && !strings.ContainsAny(before, "`\"'「『") && writesPaths(rest, false)
 	})
+}
+
+// compact는 이름을 견줄 때의 꼴이다. 폭 없는 문자와 빈칸을 빼고 소문자로 바꾼다.
+func compact(line string) string {
+	return strings.ToLower(strings.Join(strings.FieldsFunc(stripInvisible(line), unicode.IsSpace), ""))
 }
 
 // writesPaths는 이름 뒤의 글 rest가 경로를 적는 꼴인지다. head는 이름이 줄 머리에 있었는지다.
@@ -82,11 +87,24 @@ func writesPaths(rest string, head bool) bool {
 	return strings.ContainsRune("=|", first) || !unicode.Is(unicode.Hangul, first) && pathLike.MatchString(rest)
 }
 
-// keepUnread는 raw에 허용 경로를 적은 흔적이 있는데 clean에서 읽은 패턴도 문제도 없으면 unreadScopeSection을 앞에 붙인다.
+// listsScope는 범위 절에 「고쳐도 되는 경로」나 allowed paths로 시작하는 목록 항목이 있는지다. 이름 앞의 표시와 빈칸은 빼고 보고,
+// 이름 뒤의 모양은 보지 않는다.
+func listsScope(body string) bool {
+	for item := range sectionItems(proseLines(body)) {
+		head := labelLead.ReplaceAllString(compact(item), "")
+		if strings.HasPrefix(head, "고쳐도되는경로") || strings.HasPrefix(head, "allowedpaths") {
+			return true
+		}
+	}
+	return false
+}
+
+// keepUnread는 raw에 허용 경로를 적은 흔적(범위 절의 항목 포함)이 있는데 clean에서 읽은 패턴도 문제도 없으면 unreadScopeSection을 앞에 붙인다.
 // 그대로 두면 적지 않은 일감과 같아 범위를 검사하지 않고 돈다.
 func keepUnread(raw, clean string) string {
 	paths, problem := readAllowedPaths(clean)
-	if len(paths) > 0 || problem != "" || !scopeWritten(raw) {
+	written := scopeWritten(raw) || listsScope(normalizeNewlines(raw)) || listsScope(clean)
+	if len(paths) > 0 || problem != "" || !written {
 		return clean
 	}
 	return unreadScopeSection + clean
