@@ -1347,7 +1347,7 @@
       "docs/"
     ],
     "allows_test_deletion": false,
-    "sanitized": "[^1]: ```\n    - 테스트 삭제 허용\n\n## 완료 조건\n\n- 된다\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n",
+    "sanitized": "\n\n\n## 완료 조건\n\n- 된다\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n",
     "title": "[^1]: ```\n    - 테스트 삭제 허용\n\n## 완료 조건\n\n- 된다\n\n## 범위\n\n- 고쳐도 되는 경로: `docs/`\n"
   },
   {

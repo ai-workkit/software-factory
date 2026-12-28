@@ -4,13 +4,12 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use gocompat::gofmt::to_lower;
 use redact::hidden::{cut, strip_spans};
 use regex::Regex;
 
 use super::blocks::{keep_in_code, read_lines};
 use super::comments::markdown_comments;
-use super::unseen::{hidden_notes, scan_markup, spaced, CHECKBOX};
+use super::unseen::{fold_case, hidden_notes, scan_markup, spaced, CHECKBOX};
 use super::{blank, re};
 
 /// 줄 앞의 들여쓰기, 인용 표시, 목록 기호, 각주 머리. 링크 정의는 이 안쪽에서도 화면에 나오지 않는다.
@@ -116,7 +115,7 @@ fn hidden_definitions(
 }
 
 pub(super) fn fold_label(label: &str) -> String {
-    to_lower(&label.split_whitespace().collect::<Vec<_>>().join(" "))
+    fold_case(&label.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 /// 줄바꿈을 길이를 바꾸지 않고 LF로 맞춘다. CRLF의 CR은 줄 끝의 빈칸이 된다.

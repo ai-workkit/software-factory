@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use gocompat::gofmt::to_lower;
+use caseless::Caseless;
 use regex::Regex;
 
 use super::blocks::{columns, LineKind, TextLine};
@@ -54,7 +54,9 @@ static LINK_LABEL: LazyLock<Regex> = LazyLock::new(|| re(r"^\[(?:\\(?s:.)|[^\[\]
 static NOTE_START: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*(\[\^([^\] \t]+)\]:)")
 });
-static NEXT_NOTE: LazyLock<Regex> = LazyLock::new(|| re(r"^[ \t]*\[\^([^\] \t]+)\]:"));
+static NEXT_NOTE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*\[\^([^\] \t]+)\]:")
+});
 static CONTINUATION: LazyLock<Regex> = LazyLock::new(|| re(r"^[ \t]*(?:>[ \t]*)*"));
 /// 여는 울타리. 뒤의 첫 낱말이 언어 이름이다
 static FENCE_HEAD: LazyLock<Regex> = LazyLock::new(|| re(r"(?:`{3,}|~{3,})[ \t]*"));
@@ -208,12 +210,37 @@ fn note_head(line: &str) -> Vec<Range<usize>> {
     labels
 }
 
+/// 유니코드의 대소문자 접기에는 있지만 GitHub은 접지 않는 새 글자인지다.
+fn unfolded(c: char) -> bool {
+    matches!(c,
+        '\u{1c89}' | '\u{1c90}'..='\u{1cbf}' | '\u{2c2f}' | '\u{a7b8}'..='\u{a7f5}'
+        | '\u{10570}'..='\u{10595}' | '\u{10d50}'..='\u{10d65}' | '\u{16e40}'..='\u{16e5f}'
+        | '\u{16ea0}'..='\u{16eb8}')
+}
+
+/// 각주와 링크의 이름을 비교하는 꼴이다. GitHub처럼 유니코드 전체 대소문자 접기를 한다(`ß`와 `SS`는 같은 이름이다).
+/// 각주의 부름, 정의, 둘째 정의와 링크의 부름, 정의를 모두 이것으로 비교한다.
+pub(super) fn fold_case(label: &str) -> String {
+    let mut name = String::new();
+    for c in label.chars() {
+        if unfolded(c) {
+            name.push(c);
+        } else {
+            name.extend(std::iter::once(c).default_case_fold());
+        }
+    }
+    name
+}
+
 /// 글에 있는 각주의 이름이다.
 fn note_names(text: &str, lines: &[TextLine]) -> HashSet<String> {
     let mut names = HashSet::new();
-    for l in lines.iter().filter(|l| l.note && l.kind != LineKind::Code) {
+    for l in lines
+        .iter()
+        .filter(|l| l.note && (l.kind != LineKind::Code || l.noted))
+    {
         let line = &text[l.span.clone()];
-        names.extend(note_head(line).into_iter().map(|r| to_lower(&line[r])));
+        names.extend(note_head(line).into_iter().map(|r| fold_case(&line[r])));
     }
     names
 }
@@ -503,7 +530,7 @@ impl Markup {
                         let label = &text[bracket.at + 1..i];
                         let name = label.strip_prefix('^').filter(|n| !n.is_empty());
                         if let Some(name) = name.filter(|_| !label.contains([' ', '\t', '\n'])) {
-                            let name = to_lower(name);
+                            let name = fold_case(name);
                             // 각주 이름의 유니코드 빈칸 뒤 글은 화면에 나오지 않는다. 각주가 없으면 글자 그대로 보인다
                             if let Some(at) = label.find(char::is_whitespace) {
                                 if notes.contains(&name) {
@@ -704,7 +731,8 @@ pub(super) fn hidden_notes(
         }
         let line = &text[l.span.clone()];
         let mut from = 0;
-        let labels = if l.kind == LineKind::Code {
+        // 이미 열린 코드 블록 안의 글은 각주를 열지 않는다. 각주를 여는 줄은 본문이 어떤 블록으로 시작해도 본다
+        let labels = if l.kind == LineKind::Code && !l.noted {
             Vec::new()
         } else {
             note_head(line)
@@ -714,12 +742,12 @@ pub(super) fn hidden_notes(
                 out.push(l.span.start + label.start + at..l.span.start + label.end);
             }
         }
-        if let Some(first) = labels.first().filter(|_| l.kind == LineKind::Prose) {
+        if let Some(first) = labels.first() {
             from = first.start - "[^".len();
             hidden = false;
             // 한 줄에 겹쳐 연 각주는 하나라도 화면에 없으면 지운다
             for label in &labels {
-                let name = to_lower(&line[label.clone()]);
+                let name = fold_case(&line[label.clone()]);
                 hidden = hidden || !called.contains(&name) || seen.contains(&name);
                 seen.insert(name);
             }

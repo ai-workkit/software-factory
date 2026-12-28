@@ -43,6 +43,7 @@ type blockReader struct {
 	table     bool           // 앞줄이 표다. 문단과 달리 들여쓴 줄이 이어지지 않는다
 	raw       bool           // 방금 읽은 줄이 HTML 블록의 줄이다
 	join      bool           // 방금 읽은 줄이 앞줄의 문단이나 HTML 블록에 이어진다
+	noted     bool           // 방금 읽은 줄이 각주를 열었다
 }
 
 var (
@@ -70,7 +71,7 @@ var (
 // next는 다음 줄을 읽는다.
 func (b *blockReader) next(line string) lineKind {
 	rest := expandTabs(strings.TrimSuffix(line, "\r"))
-	b.raw, b.join = false, false
+	b.raw, b.join, b.noted = false, false, false
 	depth := 0
 	for ; depth < len(b.nest); depth++ {
 		inner, ok := b.inside(rest, b.nest[depth], b.empty && depth == len(b.nest)-1)
@@ -148,6 +149,7 @@ func (b *blockReader) next(line string) lineKind {
 		}
 		if m := footnoteHead.FindString(body); m != "" && opened < maxOpens {
 			open(noteBlock)
+			b.noted = true
 			rest = body[len(m):]
 			continue
 		}

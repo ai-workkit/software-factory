@@ -66,6 +66,8 @@ struct BlockReader {
     raw: bool,
     /// 방금 읽은 줄이 앞줄의 문단이나 HTML 블록에 이어진다
     join: bool,
+    /// 방금 읽은 줄이 각주를 열었다
+    noted: bool,
 }
 
 /// 원래 글의 한 줄이다. 줄바꿈은 넣지 않는다.
@@ -80,6 +82,8 @@ pub(super) struct TextLine {
     pub note: bool,
     /// 표의 구분 줄이나 내용 줄이다
     pub table: bool,
+    /// 이 줄이 각주를 열었다
+    pub noted: bool,
 }
 
 /// 줄바꿈을 LF로 맞춘 글의 줄마다 블록을 읽는다.
@@ -97,6 +101,7 @@ pub(super) fn read_lines(text: &str) -> Vec<TextLine> {
             join: reader.join,
             note: reader.in_note(),
             table: reader.table,
+            noted: reader.noted,
         }
     });
     lines.collect()
@@ -150,7 +155,7 @@ impl BlockReader {
     fn next(&mut self, line: &str) -> LineKind {
         let expanded = expand_tabs(line.strip_suffix('\r').unwrap_or(line));
         let mut rest = Cow::Borrowed(expanded.as_ref());
-        (self.raw, self.join) = (false, false);
+        (self.raw, self.join, self.noted) = (false, false, false);
         let mut depth = 0;
         while let Some(&nest) = self.nest.get(depth) {
             let empty = self.empty && depth + 1 == self.nest.len();
@@ -224,6 +229,7 @@ impl BlockReader {
                 self.nest.truncate(depth);
                 return LineKind::Prose;
             } else if let Some(head) = FOOTNOTE_HEAD.find(body).filter(|_| opened < MAX_OPENS) {
+                self.noted = true;
                 (Nest::Note, body[head.end()..].to_string())
             } else if let Some((width, inner)) =
                 list_item(body, interrupts.is_some()).filter(|_| opened < MAX_OPENS)

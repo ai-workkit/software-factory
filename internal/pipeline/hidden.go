@@ -200,7 +200,7 @@ func hiddenDefinitions(text string, defs []linkDefinition, unseen []span) []span
 }
 
 func foldLabel(label string) string {
-	return strings.ToLower(strings.Join(strings.Fields(label), " "))
+	return foldCase(strings.Join(strings.Fields(label), " "))
 }
 
 // normalizeNewlines는 줄바꿈을 길이를 바꾸지 않고 LF로 맞춘다. CRLF의 CR은 줄 끝의 빈칸이 된다.

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/cases"
 )
 
 // GitHub 화면에 나오지 않지만 주석, 보이지 않는 문자, 링크 정의가 아닌 것을 찾는다(SPEC §5).
@@ -36,7 +38,7 @@ var (
 	declaration  = regexp.MustCompile(`(?s)^<(?:\?.*?\?>|!\[CDATA\[.*?\]\]>|![A-Za-z][^>]*>)`)
 	linkLabel    = regexp.MustCompile(`^\[(?:\\(?s:.)|[^\[\]\\])*\]`)
 	noteStart    = regexp.MustCompile(`^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*(\[\^([^\] \t]+)\]:)`)
-	nextNote     = regexp.MustCompile(`^[ \t]*\[\^([^\] \t]+)\]:`)
+	nextNote     = regexp.MustCompile(`^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*\[\^([^\] \t]+)\]:`)
 	continuation = regexp.MustCompile(`^[ \t]*(?:>[ \t]*)*`)
 	// 여는 울타리. 뒤의 첫 낱말이 언어 이름이다
 	fenceHead = regexp.MustCompile("(?:`{3,}|~{3,})[ \t]*")
@@ -143,16 +145,41 @@ func noteHead(line string) []span {
 	}
 }
 
+// unfolded는 유니코드의 대소문자 접기에는 있지만 GitHub은 접지 않는 새 글자다.
+var unfolded = &unicode.RangeTable{
+	R16: []unicode.Range16{{0x1c89, 0x1c89, 1}, {0x1c90, 0x1cbf, 1}, {0x2c2f, 0x2c2f, 1}, {0xa7b8, 0xa7f5, 1}},
+	R32: []unicode.Range32{{0x10570, 0x10595, 1}, {0x10d50, 0x10d65, 1}, {0x16e40, 0x16e5f, 1}, {0x16ea0, 0x16eb8, 1}},
+}
+
+// foldCase는 각주와 링크의 이름을 비교하는 꼴이다. GitHub처럼 유니코드 전체 대소문자 접기를 한다(`ß`와 `SS`는 같은 이름이다).
+// 각주의 부름, 정의, 둘째 정의와 링크의 부름, 정의를 모두 이것으로 비교한다.
+func foldCase(label string) string {
+	fold := cases.Fold()
+	var b strings.Builder
+	for _, r := range label {
+		switch {
+		case unicode.Is(unfolded, r):
+			b.WriteRune(r)
+		case unicode.Is(unicode.Cherokee, r):
+			// cases.Fold는 체로키 글자의 대문자와 소문자를 서로 바꿔 같은 이름이 달라진다
+			b.WriteRune(unicode.ToUpper(r))
+		default:
+			b.WriteString(fold.String(string(r)))
+		}
+	}
+	return b.String()
+}
+
 // noteNames는 글에 있는 각주의 이름이다.
 func noteNames(text string, lines []textLine) map[string]bool {
 	names := map[string]bool{}
 	for _, l := range lines {
-		if !l.note || l.kind == lineCode {
+		if !l.note || l.kind == lineCode && !l.noted {
 			continue
 		}
 		line := text[l.start:l.end]
 		for _, label := range noteHead(line) {
-			names[strings.ToLower(line[label.start:label.end])] = true
+			names[foldCase(line[label.start:label.end])] = true
 		}
 	}
 	return names
@@ -358,7 +385,7 @@ func (m *markup) inline(s *segment, defined, notes map[string]bool) {
 				}
 			} else {
 				if len(label) > 1 && label[0] == '^' && !strings.ContainsAny(label, " \t\n") {
-					name := strings.ToLower(label[1:])
+					name := foldCase(label[1:])
 					// 각주 이름의 유니코드 빈칸 뒤 글은 화면에 나오지 않는다. 각주가 없으면 글자 그대로 보인다
 					if at := strings.IndexFunc(label, unicode.IsSpace); at >= 0 && notes[name] {
 						drop(b.at+1+at, i)
@@ -588,7 +615,8 @@ func hiddenNotes(text string, lines []textLine, called map[string]bool) []span {
 		line := text[l.start:l.end]
 		from := 0
 		var labels []span
-		if l.kind != lineCode {
+		// 이미 열린 코드 블록 안의 글은 각주를 열지 않는다. 각주를 여는 줄은 본문이 어떤 블록으로 시작해도 본다
+		if l.kind != lineCode || l.noted {
 			labels = noteHead(line)
 		}
 		for _, label := range labels {
@@ -596,11 +624,11 @@ func hiddenNotes(text string, lines []textLine, called map[string]bool) []span {
 				out = append(out, span{l.start + label.start + at, l.start + label.end})
 			}
 		}
-		if len(labels) > 0 && l.kind == lineProse {
+		if len(labels) > 0 {
 			from, hidden = labels[0].start-len("[^"), false
 			// 한 줄에 겹쳐 연 각주는 하나라도 화면에 없으면 지운다
 			for _, label := range labels {
-				name := strings.ToLower(line[label.start:label.end])
+				name := foldCase(line[label.start:label.end])
 				hidden = hidden || !called[name] || seen[name]
 				seen[name] = true
 			}
