@@ -19,6 +19,8 @@ pub(super) struct Comment {
     pub span: Range<usize>,
     /// 그 가운데 GitHub 화면에서도 지워지는 것이 확실한 끝이다. 확실하지 않으면 `span.start`와 같다
     shown: usize,
+    /// HTML 블록에서 열고 닫지 않았다
+    pub open: bool,
 }
 
 /// `text[from..to]`에서 주석을 닫는 자리의 다음이다.
@@ -41,8 +43,11 @@ pub(super) fn markdown_comments(text: &str, lines: &[TextLine]) -> Vec<Comment> 
         }
         let line = &lines[n];
         let inner = start + OPEN.len();
+        let mut open = false;
         let (end, shown) = if line.raw {
-            let end = raw_comment_end(text, &lines[n..], start);
+            let closed = raw_comment_end(text, &lines[n..], start);
+            open = closed.is_none() && !line.note;
+            let end = closed.unwrap_or(text.len());
             (end, end.min(block_end(&lines[n..])))
         } else if line.kind == LineKind::Code {
             at = inner;
@@ -56,7 +61,8 @@ pub(super) fn markdown_comments(text: &str, lines: &[TextLine]) -> Vec<Comment> 
             continue;
         } else if html.iter().any(|h| h.start < start && start < h.end) {
             // 태그 속성이나 `<? ?>`에 적은 `<!--`가 화면의 HTML에서 주석을 열 수 있다. HTML 블록의 `-->`만 닫는다
-            (raw_comment_end(text, &lines[n..], start), start)
+            let end = raw_comment_end(text, &lines[n..], start);
+            (end.unwrap_or(text.len()), start)
         } else {
             let end = close(text, inner, text.len()).unwrap_or(text.len());
             if sure.contains(&(start..end)) {
@@ -69,6 +75,7 @@ pub(super) fn markdown_comments(text: &str, lines: &[TextLine]) -> Vec<Comment> 
         out.push(Comment {
             span: start..end,
             shown,
+            open,
         });
         at = end;
     }
@@ -78,17 +85,16 @@ pub(super) fn markdown_comments(text: &str, lines: &[TextLine]) -> Vec<Comment> 
 /// HTML 블록에서 연 주석의 끝이다. 문장이나 코드에 적은 `-->`는 화면의 HTML에서 `--&gt;`가 되어 주석을 닫지 못한다.
 /// GitHub은 각주를 글의 끝으로 옮기거나 내지 않으므로 각주의 `-->`는 본문의 주석을, 본문의 `-->`는 각주의 주석을 닫지 못한다.
 /// 다른 각주와의 순서는 부르는 차례라서 각주의 주석은 같은 블록 안에서만 닫힌 것으로 본다.
-/// `lines`의 첫 줄에 `start`가 있다.
-fn raw_comment_end(text: &str, lines: &[TextLine], start: usize) -> usize {
+/// `lines`의 첫 줄에 `start`가 있다. 닫지 못했으면 `None`이다.
+fn raw_comment_end(text: &str, lines: &[TextLine], start: usize) -> Option<usize> {
     if let Some(whole) = EMPTY.iter().find(|e| text[start..].starts_with(**e)) {
-        return start + whole.len();
+        return Some(start + whole.len());
     }
     let at = start + OPEN.len();
     let note = lines[0].note;
     let reach = if note { block_len(lines) } else { lines.len() };
     let mut raw = lines[..reach].iter().filter(|l| l.raw && l.note == note);
     raw.find_map(|l| close(text, l.span.start.max(at), l.span.end))
-        .unwrap_or(text.len())
 }
 
 /// `end` 앞의 HTML 블록에서 처음 여는 주석의 자리다. 없으면 `end`다.

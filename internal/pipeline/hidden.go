@@ -30,8 +30,11 @@ func Sanitize(s string) string {
 	text := normalizeNewlines(s)
 	lines := readLines(text)
 	var comments []span
+	// HTML 블록에서 열고 닫지 않은 주석은 화면의 글 끝까지 삼킨다. 글 끝에 붙는 각주도 나오지 않는다
+	swallowed := false
 	for _, c := range markdownComments(text, lines) {
 		comments = append(comments, c.span)
+		swallowed = swallowed || c.open
 	}
 	// 주석, 링크 정의, 나머지 숨은 글은 모두 원래 글에서 찾아 함께 지운다. 하나를 먼저 지우면 겹친 자리에서 나머지의 모양이 깨져 숨은 글이 남는다.
 	defs := definitions(text, comments)
@@ -50,7 +53,7 @@ func Sanitize(s string) string {
 	inline := found.hidden
 	called := map[string]bool{}
 	for _, c := range found.calls {
-		if !within(comments, c.at) && !within(whole, c.at) && !within(inline, c.at) {
+		if !swallowed && !within(comments, c.at) && !within(whole, c.at) && !within(inline, c.at) {
 			called[c.label] = true
 		}
 	}

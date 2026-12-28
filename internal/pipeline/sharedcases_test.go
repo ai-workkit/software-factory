@@ -357,7 +357,7 @@ func TestJudge_SharedCases(t *testing.T) {
 		})
 	})
 	t.Run("unseen", func(t *testing.T) {
-		sharedCases(t, "unseen.json", 115, func(_ *testing.T, c unseenCase) unseenCase {
+		sharedCases(t, "unseen.json", 152, func(_ *testing.T, c unseenCase) unseenCase {
 			c.Out = Sanitize(c.In)
 			return c
 		})

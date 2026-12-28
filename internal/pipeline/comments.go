@@ -36,6 +36,7 @@ func readLines(text string) []textLine {
 type comment struct {
 	span
 	shown int
+	open  bool // HTML 블록에서 열고 닫지 않았다
 }
 
 const (
@@ -64,7 +65,9 @@ func markdownComments(text string, lines []textLine) []comment {
 		inside := slices.IndexFunc(code, func(s span) bool { return s.start <= start && start < s.end })
 		switch {
 		case line.raw:
-			c.end = rawCommentEnd(text, lines[n:], start)
+			var closed bool
+			c.end, closed = rawCommentEnd(text, lines[n:], start)
+			c.open = !closed && !line.note
 			c.shown = min(c.end, blockEnd(lines[n:]))
 		case line.kind == lineCode:
 			at = start + len(commentOpen)
@@ -81,7 +84,7 @@ func markdownComments(text string, lines []textLine) []comment {
 			continue
 		case slices.ContainsFunc(html, func(s span) bool { return s.start < start && start < s.end }):
 			// 태그 속성이나 `<? ?>`에 적은 `<!--`가 화면의 HTML에서 주석을 열 수 있다. HTML 블록의 `-->`만 닫는다
-			c.end = rawCommentEnd(text, lines[n:], start)
+			c.end, _ = rawCommentEnd(text, lines[n:], start)
 		default:
 			if j := strings.Index(text[start+len(commentOpen):], commentClose); j >= 0 {
 				c.end = start + len(commentOpen) + j + len(commentClose)
@@ -100,11 +103,11 @@ func markdownComments(text string, lines []textLine) []comment {
 // rawCommentEnd는 HTML 블록에서 연 주석의 끝이다. 문장이나 코드에 적은 `-->`는 화면의 HTML에서 `--&gt;`가 되어 주석을 닫지 못한다.
 // GitHub은 각주를 글의 끝으로 옮기거나 내지 않으므로 각주의 `-->`는 본문의 주석을, 본문의 `-->`는 각주의 주석을 닫지 못한다.
 // 다른 각주와의 순서는 부르는 차례라서 각주의 주석은 같은 블록 안에서만 닫힌 것으로 본다.
-// lines의 첫 줄에 start가 있다.
-func rawCommentEnd(text string, lines []textLine, start int) int {
+// lines의 첫 줄에 start가 있다. 닫지 못했으면 closed가 거짓이고 글의 끝이다.
+func rawCommentEnd(text string, lines []textLine, start int) (end int, closed bool) {
 	for _, whole := range []string{"<!-->", "<!--->"} {
 		if strings.HasPrefix(text[start:], whole) {
-			return start + len(whole)
+			return start + len(whole), true
 		}
 	}
 	at := start + len(commentOpen)
@@ -114,11 +117,11 @@ func rawCommentEnd(text string, lines []textLine, start int) int {
 		}
 		if from := max(l.start, at); l.raw && l.note == lines[0].note && from <= l.end {
 			if j := strings.Index(text[from:l.end], commentClose); j >= 0 {
-				return from + j + len(commentClose)
+				return from + j + len(commentClose), true
 			}
 		}
 	}
-	return len(text)
+	return len(text), false
 }
 
 // rawCommentStart는 end 앞의 HTML 블록에서 처음 여는 주석의 자리다. 없으면 end다.

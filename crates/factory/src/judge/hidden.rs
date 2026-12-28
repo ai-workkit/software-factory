@@ -55,6 +55,8 @@ pub fn sanitize(s: &str) -> String {
     let text = normalize_newlines(s);
     let lines = read_lines(&text);
     let comments = markdown_comments(&text, &lines);
+    // HTML 블록에서 열고 닫지 않은 주석은 화면의 글 끝까지 삼킨다. 글 끝에 붙는 각주도 나오지 않는다
+    let swallowed = comments.iter().any(|c| c.open);
     let comments: Vec<Range<usize>> = comments.into_iter().map(|c| c.span).collect();
     let defs = definitions(&text, &comments);
     let defined = defs.iter().map(|d| fold_label(&d.label)).collect();
@@ -62,7 +64,7 @@ pub fn sanitize(s: &str) -> String {
     let in_definition = |at: usize| defs.iter().any(|d| d.span.contains(&at));
     let mut spans = found.hidden;
     let called = found.calls.into_iter().filter(|(_, at)| {
-        !comments.iter().chain(&spans).any(|c| c.contains(at)) && !in_definition(*at)
+        !swallowed && !comments.iter().chain(&spans).any(|c| c.contains(at)) && !in_definition(*at)
     });
     let called: HashSet<String> = called.map(|(label, _)| label).collect();
     spans.extend(hidden_notes(&text, &lines, &called));

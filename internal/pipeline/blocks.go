@@ -40,6 +40,7 @@ type blockReader struct {
 	pre       bool           // 그 HTML 블록이 <pre>처럼 안의 글을 그대로 둔다
 	paragraph bool           // 앞줄이 문단이다
 	columns   int            // 그 문단의 마지막 줄을 표의 머리로 볼 때의 칸 수
+	visited   bool           // 그 문단에서 표의 구분 줄이 머리의 칸 수와 달랐다. GitHub은 그 문단을 다시 표로 읽지 않는다
 	table     bool           // 앞줄이 표다. 문단과 달리 들여쓴 줄이 이어지지 않는다
 	raw       bool           // 방금 읽은 줄이 HTML 블록의 줄이다
 	join      bool           // 방금 읽은 줄이 앞줄의 문단이나 HTML 블록에 이어진다
@@ -155,7 +156,10 @@ func (b *blockReader) next(line string) lineKind {
 		}
 		m := listMarker.FindStringSubmatch(body)
 		if m == nil || opened >= maxOpens {
-			table = table || interrupts && b.columns == columns(body) && tableRule.MatchString(body)
+			if interrupts && tableRule.MatchString(body) {
+				table = table || !b.visited && b.columns == columns(body)
+				b.visited = !table
+			}
 			break
 		}
 		inner := body[len(m[0]):]
@@ -181,6 +185,7 @@ func (b *blockReader) next(line string) lineKind {
 	// 문단이다. 감싼 블록의 표시가 없어도 문단은 이어진다
 	if !paragraph {
 		b.nest = b.nest[:depth]
+		b.visited = false
 	}
 	b.join, b.paragraph, b.columns = paragraph, true, columns(rest)
 	return lineProse

@@ -60,6 +60,8 @@ struct BlockReader {
     html: Option<Html>,
     /// 앞줄이 문단이면 그 줄을 표의 머리로 볼 때의 칸 수다
     paragraph: Option<usize>,
+    /// 그 문단에서 표의 구분 줄이 머리의 칸 수와 달랐다. GitHub은 그 문단을 다시 표로 읽지 않는다
+    visited: bool,
     /// 앞줄이 표다. 문단과 달리 들여쓴 줄이 이어지지 않는다
     table: bool,
     /// 방금 읽은 줄이 HTML 블록의 줄이다
@@ -240,8 +242,10 @@ impl BlockReader {
                 self.empty = blank(&inner);
                 (Nest::Item(indent + width), inner)
             } else {
-                let rule = |cells| cells == columns(body) && TABLE_RULE.is_match(body);
-                table = table || interrupts.is_some_and(rule);
+                if let Some(cells) = interrupts.filter(|_| TABLE_RULE.is_match(body)) {
+                    table = table || !self.visited && cells == columns(body);
+                    self.visited = !table;
+                }
                 break;
             };
             self.nest.truncate(depth);
@@ -258,6 +262,7 @@ impl BlockReader {
         // 문단이다. 감싼 블록의 표시가 없어도 문단은 이어진다
         if paragraph.is_none() {
             self.nest.truncate(depth);
+            self.visited = false;
         }
         self.join = paragraph.is_some();
         self.paragraph = Some(columns(&rest));

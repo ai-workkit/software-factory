@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/cases"
 )
@@ -32,14 +33,16 @@ type noteCall struct {
 var shownAttributes = []string{"align", "colspan", "height", "href", "open", "rowspan", "src", "start", "valign", "width"}
 
 var (
-	openTag      = regexp.MustCompile(`^<[A-Za-z][A-Za-z0-9-]*(?:[ \t\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\n]*=[ \t\n]*(?:[^ \t\n"'=<>` + "`" + `]+|'[^']*'|"[^"]*"))?)*[ \t\n]*/?>`)
-	closeTag     = regexp.MustCompile(`^</[A-Za-z][A-Za-z0-9-]*[ \t\n]*>`)
-	autolink     = regexp.MustCompile(`^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^ \t\n<>]*|[A-Za-z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[A-Za-z0-9.-]+)>`)
-	declaration  = regexp.MustCompile(`(?s)^<(?:\?.*?\?>|!\[CDATA\[.*?\]\]>|![A-Za-z][^>]*>)`)
-	linkLabel    = regexp.MustCompile(`^\[(?:\\(?s:.)|[^\[\]\\])*\]`)
-	noteStart    = regexp.MustCompile(`^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*(\[\^([^\] \t]+)\]:)`)
-	nextNote     = regexp.MustCompile(`^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*\[\^([^\] \t]+)\]:`)
-	continuation = regexp.MustCompile(`^[ \t]*(?:>[ \t]*)*`)
+	openTag  = regexp.MustCompile(`^<[A-Za-z][A-Za-z0-9-]*(?:[ \t\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\n]*=[ \t\n]*(?:[^ \t\n"'=<>` + "`" + `]+|'[^']*'|"[^"]*"))?)*[ \t\n]*/?>`)
+	closeTag = regexp.MustCompile(`^</[A-Za-z][A-Za-z0-9-]*[ \t\n]*>`)
+	autolink = regexp.MustCompile(`^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^ \t\n<>]*|[A-Za-z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[A-Za-z0-9.-]+)>`)
+	// 화면에서도 `<!` 선언인 것이 확실한 꼴
+	upperDeclaration = regexp.MustCompile(`^<![A-Z]+[ \t\n]`)
+	declaration      = regexp.MustCompile(`(?s)^<(?:\?.*?\?>|!\[CDATA\[.*?\]\]>|![A-Za-z][^>]*>)`)
+	linkLabel        = regexp.MustCompile(`^\[(?:\\(?s:.)|[^\[\]\\])*\]`)
+	noteStart        = regexp.MustCompile(`^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*(\[\^([^\] \t]+)\]:)`)
+	nextNote         = regexp.MustCompile(`^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*\[\^([^\] \t]+)\]:`)
+	continuation     = regexp.MustCompile(`^[ \t]*(?:>[ \t]*)*`)
 	// 여는 울타리. 뒤의 첫 낱말이 언어 이름이다
 	fenceHead = regexp.MustCompile("(?:`{3,}|~{3,})[ \t]*")
 	// 목록의 체크박스. 같은 이름의 링크 정의가 있어도 링크를 부르지 않는다
@@ -214,7 +217,12 @@ func readAsDefinitions(text string, lines []textLine, defs []linkDefinition) []s
 		for k := n + 1; k < len(lines) && lines[k].start < d.end; k++ {
 			cut = cut || !lines[k].join || lines[k].table
 		}
-		if cut {
+		// 같은 문단의 뒤쪽 줄이 표의 머리가 되면 GitHub은 앞줄의 정의를 읽지 않는다
+		k := n + 1
+		for k < len(lines) && lines[k].join && !lines[k].table {
+			k++
+		}
+		if cut || k < len(lines) && lines[k].table {
 			continue
 		}
 		out, end = append(out, d.span), d.end
@@ -244,6 +252,35 @@ func destination(address string) bool {
 	return true
 }
 
+// reading은 인라인 표기를 읽는 한 가지 방식이다. GitHub이 어떻게 읽는지 확실하지 않은 것은 방식마다 다르게 읽는다.
+type reading struct {
+	defined map[string]bool // 링크 정의가 있는 것으로 보는 이름
+	ticks   tickRule
+}
+
+type tickRule int
+
+const (
+	ticksPlain   tickRule = iota // 짝 없는 백틱 뒤의 백틱은 모두 글자다
+	ticksCode                    // GitHub의 짝 찾기를 그대로 따른다
+	ticksSwallow                 // ticksCode에 더해 맨 주소가 안의 백틱을 삼킨다
+)
+
+// readings는 문단을 읽는 방식 전부다. 어느 한 방식에서든 화면에 없는 글은 지우고, 모든 방식에서 부른 각주만 부른 것으로 본다.
+// 정의로 보이는 글을 GitHub이 정의로 읽지 않을 수 있어, 정의가 하나도 없다고 보고도 읽는다.
+func readings(defined map[string]bool) []reading {
+	var out []reading
+	for _, names := range []map[string]bool{defined, nil} {
+		for _, ticks := range []tickRule{ticksPlain, ticksCode, ticksSwallow} {
+			out = append(out, reading{names, ticks})
+		}
+		if len(defined) == 0 {
+			break
+		}
+	}
+	return out
+}
+
 // scanMarkup은 글의 태그, 링크, 각주 부르기를 읽는다. defs는 링크 정의, defined는 그 이름이다. text는 줄바꿈을 LF로 맞춘 글이다.
 func scanMarkup(text string, lines []textLine, defs []linkDefinition, defined map[string]bool) markup {
 	var m markup
@@ -251,8 +288,28 @@ func scanMarkup(text string, lines []textLine, defs []linkDefinition, defined ma
 	prose, extra := segments(text, lines, false, readAsDefinitions(text, lines, defs))
 	m.hidden = extra
 	notes := noteNames(text, lines)
+	ways := readings(defined)
 	for _, s := range prose {
-		m.inline(&s, defined, notes)
+		var calls []noteCall
+		for n, way := range ways {
+			found := m.inline(&s, way, notes)
+			if n == 0 {
+				calls = found
+				continue
+			}
+			// 둘 다 앞에서부터다
+			both := calls[:0]
+			for _, c := range calls {
+				for len(found) > 0 && found[0].at < c.at {
+					found = found[1:]
+				}
+				if len(found) > 0 && found[0] == c {
+					both = append(both, c)
+				}
+			}
+			calls = both
+		}
+		m.calls = append(m.calls, calls...)
 	}
 	blocks, _ := segments(text, lines, true, nil)
 	for _, s := range blocks {
@@ -276,84 +333,151 @@ func scanMarkup(text string, lines []textLine, defs []linkDefinition, defined ma
 }
 
 type bracket struct {
-	at            int // `[`의 자리
-	image, active bool
+	at    int // `[`의 자리
+	image bool
+	cut   int // 안에서 글자가 아닌 것(줄바꿈, 코드, 태그, 링크)이 처음 나온 자리. 없으면 -1
 }
 
-// inline은 문단 하나를 앞에서부터 읽는다. 코드, 태그, 자동 링크가 링크보다 먼저 묶인다(CommonMark).
-func (m *markup) inline(s *segment, defined, notes map[string]bool) {
+// noteCaret은 각주 부르기를 여는 `^`의 꼴이다. 역슬래시나 문자 참조로 적어도 GitHub은 각주로 읽는다.
+var noteCaret = regexp.MustCompile(`^(?:\\?\^|&(?:#0*94|#[xX]0*5[eE]|Hat);)`)
+
+// codeTicks는 GitHub이 백틱의 짝을 찾는 방식이다. 끝까지 찾지 못한 적이 있으면 그때 기억한 자리로만 다시 찾는다.
+type codeTicks struct {
+	seen    [maxBackticks + 1]int // 길이마다 마지막으로 본 묶음의 자리
+	scanned bool
+}
+
+// size는 i에서 연 길이 n의 코드의 길이다. 코드가 아니면 n이다.
+func (c *codeTicks) size(text string, i, n int) int {
+	if n > maxBackticks || c.scanned && c.seen[n] <= i+n {
+		return n
+	}
+	for at := i + n; at < len(text); {
+		j := strings.IndexByte(text[at:], '`')
+		if j < 0 {
+			break
+		}
+		at += j
+		m := backticks(text[at:])
+		if m <= maxBackticks {
+			c.seen[m] = at
+		}
+		at += m
+		if m == n {
+			return at - i
+		}
+	}
+	c.scanned = true
+	return n
+}
+
+// inline은 문단 하나를 앞에서부터 읽고 화면에 나오는 각주 부르기를 낸다. 코드, 태그, 자동 링크가 링크보다 먼저 묶인다(CommonMark).
+func (m *markup) inline(s *segment, way reading, notes map[string]bool) (calls []noteCall) {
 	text := string(s.text)
+	defined := way.defined
 	var open []bracket
+	noLinks := false // 링크를 만든 뒤 새 `[`가 열리기 전에는 링크를 만들지 않는다(cmark-gfm의 no_link_openers)
 	drop := func(i, j int) {
 		if j > i {
 			m.hidden = append(m.hidden, s.from(i, j))
 		}
 	}
+	// node는 i에 글자가 아닌 것이 있다고 적는다
+	node := func(i int) {
+		for k := len(open) - 1; k >= 0 && open[k].cut < 0; k-- {
+			open[k].cut = i
+		}
+	}
 	// plain이면 뒤의 백틱이 코드를 여는지 알 수 없어 모두 글자로 본다. 코드로 잘못 보면 숨은 글이 남는다
 	plain := false
+	var code codeTicks
 	url := 0 // 여기까지의 맨 주소는 이미 봤다
 	for i := 0; i < len(text); {
 		rest := text[i:]
 		switch {
+		case strings.HasPrefix(rest, "\\\n"):
+			node(i)
+			i += 2
+		case rest[0] == '\n':
+			node(i)
+			i++
 		case rest[0] == '\\' && len(rest) > 1 && isPunct(rest[1]):
 			i += 2
 		case rest[0] == '`':
 			n := backticks(rest)
 			size := n
-			if !plain && n <= maxBackticks {
+			switch {
+			case way.ticks != ticksPlain:
+				size = code.size(text, i, n)
+			case !plain && n <= maxBackticks:
 				size = codeSize(rest, n)
 			}
 			// 짝이 없는 백틱 뒤에서는 GitHub이 같은 길이의 둘째 코드부터 글자로 읽는다
 			plain = plain || size == n
+			if size > n {
+				node(i)
+			}
 			i += size
 		case i >= url && (strings.HasPrefix(rest, "://") || strings.HasPrefix(rest, "www.")):
-			// GitHub은 맨 주소를 빈칸이나 `<`까지 링크로 읽어 안의 백틱을 삼킬 수 있다
+			// GitHub은 맨 주소를 빈칸이나 `<`까지 링크로 읽어 안의 백틱을 삼킬 수 있다. 대괄호 안에서는 읽지 않는다
 			end := strings.IndexAny(rest, " \t\n<")
 			if end < 0 {
 				end = len(rest)
 			}
 			plain = plain || strings.Contains(rest[:end], "`")
 			url = i + end
-			i += len("://")
+			host := rest[strings.IndexAny(rest, "/.")+1:]
+			host = strings.TrimLeft(host, "/")
+			if way.ticks == ticksSwallow && len(open) == 0 && domainStart(host) && linkedScheme(text[:i], rest) {
+				i += end
+			} else {
+				i += len("://")
+			}
 		case strings.HasPrefix(rest, commentOpen):
-			switch {
-			case strings.HasPrefix(rest, "<!-->"):
-				i += len("<!-->")
-			case strings.HasPrefix(rest, "<!--->"):
-				i += len("<!--->")
-			default:
-				if j := strings.Index(rest[len(commentOpen):], commentClose); j >= 0 {
-					i += len(commentOpen) + j + len(commentClose)
-				} else {
-					i += len(commentOpen)
+			size := inlineComment(rest)
+			if size > len(commentOpen) {
+				node(i)
+				// 화면의 HTML은 첫 `-->`에서 주석을 닫는다. 그 뒤는 HTML로 읽힌다
+				if j := strings.Index(rest[2:size], commentClose); j >= 0 {
+					if from := i + 2 + j + len(commentClose); from < i+size {
+						m.block(&segment{s.text[from : i+size], s.at[from : i+size], s.note})
+					}
 				}
 			}
+			i += size
 		case rest[0] == '<':
+			size := 1
 			if link := autolink.FindString(rest); link != "" {
-				i += len(link)
+				size = len(link)
 			} else if tag := openTag.FindString(rest); tag != "" {
 				m.html = append(m.html, s.from(i, i+len(tag)))
 				m.tag(s, i, false)
-				i += len(tag)
+				size = len(tag)
 			} else if tag := closeTag.FindString(rest); tag != "" {
-				i += len(tag)
+				size = len(tag)
 			} else if other := declaration.FindString(rest); other != "" {
 				m.html = append(m.html, s.from(i, i+len(other)))
 				drop(i, i+len(other))
-				i += len(other)
-			} else {
-				i++
+				// GitHub은 `<!` 뒤가 대문자 이름과 빈칸이 아니면 글자로 읽을 수 있다. 그러면 안의 `[`가 링크를 연다
+				if !strings.HasPrefix(other, "<!") || strings.HasPrefix(other, "<![CDATA[") || upperDeclaration.MatchString(other) {
+					size = len(other)
+				}
 			}
-		case strings.HasPrefix(rest, "!["):
-			open = append(open, bracket{i + 1, true, true})
+			if size > 1 {
+				node(i)
+			}
+			i += size
+		case strings.HasPrefix(rest, "![") && !strings.HasPrefix(rest, "![^"): // `![^`는 그림이 아니라 `!` 뒤의 `[^`다
+			open = append(open, bracket{i + 1, true, -1})
 			i += 2
 		case rest[0] == '[':
-			open = append(open, bracket{i, false, true})
+			open = append(open, bracket{i, false, -1})
+			noLinks = false
 			i++
 		case rest[0] == ']' && len(open) > 0:
 			b := open[len(open)-1]
 			open = open[:len(open)-1]
-			if !b.active {
+			if !b.image && noLinks {
 				i++
 				continue
 			}
@@ -388,30 +512,79 @@ func (m *markup) inline(s *segment, defined, notes map[string]bool) {
 					end += len(ref)
 				}
 			} else {
-				if len(label) > 1 && label[0] == '^' && !strings.ContainsAny(label, " \t\n") {
-					name := foldCase(label[1:])
-					// 각주 이름의 유니코드 빈칸 뒤 글은 화면에 나오지 않는다. 각주가 없으면 글자 그대로 보인다
-					if at := strings.IndexFunc(label, unicode.IsSpace); at >= 0 && notes[name] {
-						drop(b.at+1+at, i)
+				// GitHub은 `[^` 뒤에서 글자가 이어지는 데까지만 각주 이름으로 읽고 `]`까지의 나머지는 내지 않는다
+				read := label
+				if b.cut >= 0 {
+					read = text[b.at+1 : b.cut]
+					if text[b.cut] == '\n' {
+						read = strings.TrimRight(read, " \t\v\f\r")
 					}
-					if !b.image && !s.note {
-						m.calls = append(m.calls, noteCall{name, s.at[i]})
+				}
+				if caret := noteCaret.FindString(read); caret != "" && (len(read) > len(caret) || b.cut >= 0) {
+					if b.cut >= 0 {
+						drop(b.at+1+len(read), i)
+					}
+					node(b.at) // 각주 부르기도 글자가 아니다
+					if written := read[len(caret):]; written != "" && !strings.ContainsAny(written, " \t") {
+						name := foldCase(written)
+						// 각주 이름의 유니코드 빈칸 뒤 글은 화면에 나오지 않는다. 각주가 없으면 글자 그대로 보인다
+						if at := strings.IndexFunc(read, unicode.IsSpace); at >= 0 && notes[name] {
+							drop(b.at+1+at, b.at+1+len(read))
+						}
+						if !b.image && !s.note {
+							calls = append(calls, noteCall{name, s.at[i]})
+						}
 					}
 				}
 				i++
 				continue
 			}
-			// 링크 안에는 링크가 없다. 바깥의 `[`는 글자가 된다
-			if !b.image {
-				for k := range open {
-					open[k].active = open[k].active && open[k].image
-				}
+			// 링크 안에는 링크가 없다
+			if b.image {
+				node(b.at - 1)
+			} else {
+				noLinks = true
+				node(b.at)
 			}
 			i = end
 		default:
 			i++
 		}
 	}
+	return calls
+}
+
+// domainStart는 맨 주소의 호스트가 될 수 있는 글자로 시작하는지다. 아니면 GitHub은 주소로 읽지 않는다.
+func domainStart(s string) bool {
+	r, _ := utf8.DecodeRuneInString(s)
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// linkedScheme은 GitHub이 맨 주소로 읽는 시작인지다. before는 `://`나 `www.` 앞의 글이다.
+func linkedScheme(before, rest string) bool {
+	return strings.HasPrefix(rest, "www.") || strings.HasSuffix(before, "http") || strings.HasSuffix(before, "https") || strings.HasSuffix(before, "ftp")
+}
+
+// inlineComment는 문장 안에서 `<!--`로 연 주석의 길이다. 주석이 아니면 `<!--`의 길이다.
+// GitHub은 안의 `-`를 뒤의 글자와 묶어 읽어, `--->`처럼 끝이 어긋나면 닫은 것으로 보지 않는다.
+func inlineComment(s string) int {
+	for _, whole := range []string{"<!-->", "<!--->"} {
+		if strings.HasPrefix(s, whole) {
+			return len(whole)
+		}
+	}
+	for i := len(commentOpen); i+1 < len(s); i++ {
+		switch {
+		case s[i] != '-':
+		case s[i+1] != '-':
+			i++
+		case i+2 < len(s) && s[i+2] == '>':
+			return i + len(commentClose)
+		default:
+			i += 2
+		}
+	}
+	return len(commentOpen)
 }
 
 const maxParens = 32
@@ -471,9 +644,6 @@ func readLink(s string, at int) (l inlineLink, ok bool) {
 			case c <= ' ' || c == 0x7f:
 				break address
 			}
-		}
-		if depth != 0 {
-			return l, false
 		}
 	}
 	l.addressEnd = i

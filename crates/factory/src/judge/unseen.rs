@@ -48,6 +48,11 @@ static AUTOLINK: LazyLock<Regex> = LazyLock::new(|| {
         r"^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^ \t\n<>]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+)>",
     )
 });
+/// 화면에서도 `<!` 선언인 것이 확실한 꼴
+static UPPER_DECLARATION: LazyLock<Regex> = LazyLock::new(|| re(r"^<![A-Z]+[ \t\n]"));
+/// 각주 부르기를 여는 `^`의 꼴이다. 역슬래시나 문자 참조로 적어도 GitHub은 각주로 읽는다
+static NOTE_CARET: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^(?:\\?\^|&(?:#0*94|#[xX]0*5[eE]|Hat);)"));
 static DECLARATION: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?s)^<(?:\?.*?\?>|!\[CDATA\[.*?\]\]>|![A-Za-z][^>]*>)"));
 static LINK_LABEL: LazyLock<Regex> = LazyLock::new(|| re(r"^\[(?:\\(?s:.)|[^\[\]\\])*\]"));
@@ -280,7 +285,9 @@ fn read_as_definitions(text: &str, lines: &[TextLine], defs: &[Definition]) -> V
         let mut rest = lines[n + 1..]
             .iter()
             .take_while(|l| l.span.start < d.span.end);
-        if rest.any(|l| !l.join || l.table) {
+        // 같은 문단의 뒤쪽 줄이 표의 머리가 되면 GitHub은 앞줄의 정의를 읽지 않는다
+        let after = lines[n + 1..].iter().find(|l| !l.join || l.table);
+        if rest.any(|l| !l.join || l.table) || after.is_some_and(|l| l.table) {
             continue;
         }
         out.push(d.span.clone());
@@ -313,6 +320,41 @@ fn destination(address: &str) -> bool {
     true
 }
 
+/// 인라인 표기를 읽는 한 가지 방식이다. GitHub이 어떻게 읽는지 확실하지 않은 것은 방식마다 다르게 읽는다.
+struct Reading<'a> {
+    /// 링크 정의가 있는 것으로 보는 이름
+    defined: &'a HashSet<String>,
+    ticks: TickRule,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum TickRule {
+    /// 짝 없는 백틱 뒤의 백틱은 모두 글자다
+    Plain,
+    /// GitHub의 짝 찾기를 그대로 따른다
+    Code,
+    /// `Code`에 더해 맨 주소가 안의 백틱을 삼킨다
+    Swallow,
+}
+
+/// 문단을 읽는 방식 전부다. 어느 한 방식에서든 화면에 없는 글은 지우고, 모든 방식에서 부른 각주만 부른 것으로 본다.
+/// 정의로 보이는 글을 GitHub이 정의로 읽지 않을 수 있어, 정의가 하나도 없다고(`none`) 보고도 읽는다.
+fn readings<'a>(defined: &'a HashSet<String>, none: &'a HashSet<String>) -> Vec<Reading<'a>> {
+    let mut out = Vec::new();
+    for names in [defined, none] {
+        for ticks in [TickRule::Plain, TickRule::Code, TickRule::Swallow] {
+            out.push(Reading {
+                defined: names,
+                ticks,
+            });
+        }
+        if defined.is_empty() {
+            break;
+        }
+    }
+    out
+}
+
 /// 글의 태그, 링크, 각주 부르기를 읽는다. `defined`는 링크 정의가 있는 이름이다. `text`는 줄바꿈을 LF로 맞춘 글이다.
 pub(super) fn scan_markup(
     text: &str,
@@ -326,8 +368,23 @@ pub(super) fn scan_markup(
     let (prose, extra) = segments(text, lines, false, &skip);
     m.hidden = extra;
     let notes = note_names(text, lines);
+    let none = HashSet::new();
+    let ways = readings(defined, &none);
     for s in prose {
-        m.inline(&s, defined, &notes);
+        let mut calls: Option<Vec<(String, usize)>> = None;
+        for way in &ways {
+            let found = m.inline(&s, way, &notes);
+            match &mut calls {
+                None => calls = Some(found),
+                // 둘 다 앞에서부터다
+                Some(both) => both.retain(|c| {
+                    found
+                        .binary_search_by_key(&c.1, |f| f.1)
+                        .is_ok_and(|i| found[i] == *c)
+                }),
+            }
+        }
+        m.calls.extend(calls.unwrap_or_default());
     }
     for s in segments(text, lines, true, &[]).0 {
         m.block(&s);
@@ -354,7 +411,80 @@ struct Bracket {
     /// `[`의 자리
     at: usize,
     image: bool,
-    active: bool,
+    /// 안에서 글자가 아닌 것(줄바꿈, 코드, 태그, 링크)이 처음 나온 자리
+    cut: Option<usize>,
+}
+
+/// GitHub이 백틱의 짝을 찾는 방식이다. 끝까지 찾지 못한 적이 있으면 그때 기억한 자리로만 다시 찾는다.
+struct CodeTicks {
+    /// 길이마다 마지막으로 본 묶음의 자리
+    seen: [usize; MAX_BACKTICKS + 1],
+    scanned: bool,
+}
+
+impl CodeTicks {
+    /// `i`에서 연 길이 `n`의 코드의 길이다. 코드가 아니면 `n`이다.
+    fn size(&mut self, s: &[u8], i: usize, n: usize) -> usize {
+        if n > MAX_BACKTICKS || self.scanned && self.seen[n] <= i + n {
+            return n;
+        }
+        let mut at = i + n;
+        while let Some(j) = s[at..].iter().position(|c| *c == b'`') {
+            at += j;
+            let m = backticks(&s[at..]);
+            if m <= MAX_BACKTICKS {
+                self.seen[m] = at;
+            }
+            at += m;
+            if m == n {
+                return at - i;
+            }
+        }
+        self.scanned = true;
+        n
+    }
+}
+
+/// `i`에 글자가 아닌 것이 있다고 적는다.
+fn node(open: &mut [Bracket], i: usize) {
+    for b in open.iter_mut().rev().take_while(|b| b.cut.is_none()) {
+        b.cut = Some(i);
+    }
+}
+
+/// 맨 주소의 호스트가 될 수 있는 글자로 시작하는지다. 아니면 GitHub은 주소로 읽지 않는다.
+fn domain_start(s: &str) -> bool {
+    s.chars().next().is_some_and(char::is_alphanumeric)
+}
+
+/// GitHub이 맨 주소로 읽는 시작인지다. `before`는 `://`나 `www.` 앞의 글이다.
+fn linked_scheme(before: &str, rest: &str) -> bool {
+    rest.starts_with("www.") || ["http", "https", "ftp"].iter().any(|s| before.ends_with(s))
+}
+
+/// 문장 안에서 `<!--`로 연 주석의 길이다. 주석이 아니면 `<!--`의 길이다.
+/// GitHub은 안의 `-`를 뒤의 글자와 묶어 읽어, `--->`처럼 끝이 어긋나면 닫은 것으로 보지 않는다.
+fn inline_comment(s: &[u8]) -> usize {
+    if s.starts_with(b"<!-->") {
+        return 5;
+    }
+    if s.starts_with(b"<!--->") {
+        return 6;
+    }
+    let mut i = 4;
+    while i + 1 < s.len() {
+        if s[i] == b'-' {
+            if s[i + 1] != b'-' {
+                i += 1;
+            } else if s.get(i + 2) == Some(&b'>') {
+                return i + 3;
+            } else {
+                i += 2;
+            }
+        }
+        i += 1;
+    }
+    4
 }
 
 fn backticks(s: &[u8]) -> usize {
@@ -434,9 +564,6 @@ fn read_link(text: &str, at: usize) -> Option<InlineLink> {
             }
             i += 1;
         }
-        if depth != 0 {
-            return None;
-        }
     }
     let address_end = i;
     let j = skip(i);
@@ -471,54 +598,101 @@ impl Markup {
         }
     }
 
-    /// 문단 하나를 앞에서부터 읽는다. 코드, 태그, 자동 링크가 링크보다 먼저 묶인다(CommonMark).
-    fn inline(&mut self, s: &Segment, defined: &HashSet<String>, notes: &HashSet<String>) {
+    /// 문단 하나를 앞에서부터 읽고 화면에 나오는 각주 부르기를 낸다. 코드, 태그, 자동 링크가 링크보다 먼저 묶인다(CommonMark).
+    fn inline(
+        &mut self,
+        s: &Segment,
+        way: &Reading,
+        notes: &HashSet<String>,
+    ) -> Vec<(String, usize)> {
         let text = s.text.as_str();
         let bytes = text.as_bytes();
+        let mut calls = Vec::new();
         let mut open: Vec<Bracket> = Vec::new();
+        // 링크를 만든 뒤 새 `[`가 열리기 전에는 링크를 만들지 않는다(cmark-gfm의 no_link_openers)
+        let mut no_links = false;
         // 참이면 뒤의 백틱이 코드를 여는지 알 수 없어 모두 글자로 본다. 코드로 잘못 보면 숨은 글이 남는다
         let mut plain = false;
+        let mut code = CodeTicks {
+            seen: [0; MAX_BACKTICKS + 1],
+            scanned: false,
+        };
         // 여기까지의 맨 주소는 이미 봤다
         let mut url = 0;
         let mut i = 0;
         while i < bytes.len() {
             let rest = &bytes[i..];
             match rest[0] {
+                b'\\' if rest.get(1) == Some(&b'\n') => {
+                    node(&mut open, i);
+                    i += 2;
+                }
+                b'\n' => {
+                    node(&mut open, i);
+                    i += 1;
+                }
                 _ if escapes(bytes, i) => i += 2,
                 b'`' => {
                     let n = backticks(rest);
-                    let size = if plain || n > MAX_BACKTICKS {
-                        n
-                    } else {
+                    let size = if way.ticks != TickRule::Plain {
+                        code.size(bytes, i, n)
+                    } else if !plain && n <= MAX_BACKTICKS {
                         code_size(rest, n)
+                    } else {
+                        n
                     };
                     // 짝이 없는 백틱 뒤에서는 GitHub이 같은 길이의 둘째 코드부터 글자로 읽는다
                     plain = plain || size == n;
+                    if size > n {
+                        node(&mut open, i);
+                    }
                     i += size;
                 }
                 _ if i >= url && (rest.starts_with(b"://") || rest.starts_with(b"www.")) => {
-                    // GitHub은 맨 주소를 빈칸이나 `<`까지 링크로 읽어 안의 백틱을 삼킬 수 있다
+                    // GitHub은 맨 주소를 빈칸이나 `<`까지 링크로 읽어 안의 백틱을 삼킬 수 있다. 대괄호 안에서는 읽지 않는다
                     let end = rest.iter().position(|c| b" \t\n<".contains(c));
                     let end = end.unwrap_or(rest.len());
                     plain = plain || rest[..end].contains(&b'`');
                     url = i + end;
-                    i += 3;
+                    let mark = rest.iter().position(|c| matches!(c, b'/' | b'.'));
+                    let host = text[i + mark.map_or(0, |m| m + 1)..].trim_start_matches('/');
+                    let swallow = way.ticks == TickRule::Swallow
+                        && open.is_empty()
+                        && domain_start(host)
+                        && linked_scheme(&text[..i], &text[i..]);
+                    i += if swallow { end } else { 3 };
                 }
                 b'<' if rest.starts_with(b"<!--") => {
-                    i += if rest.starts_with(b"<!-->") {
-                        5
-                    } else if rest.starts_with(b"<!--->") {
-                        6
-                    } else {
-                        text[i + 4..].find("-->").map_or(4, |j| 4 + j + 3)
-                    };
+                    let size = inline_comment(rest);
+                    if size > 4 {
+                        node(&mut open, i);
+                        // 화면의 HTML은 첫 `-->`에서 주석을 닫는다. 그 뒤는 HTML로 읽힌다
+                        if let Some(j) = text[i + 2..i + size].find("-->") {
+                            let from = i + 2 + j + 3;
+                            if from < i + size {
+                                self.block(&Segment {
+                                    text: text[from..i + size].to_string(),
+                                    at: s.at[from..i + size].to_vec(),
+                                    note: s.note,
+                                });
+                            }
+                        }
+                    }
+                    i += size;
                 }
-                b'<' => i += self.angle(s, i),
-                b'!' if rest.get(1) == Some(&b'[') => {
+                b'<' => {
+                    let size = self.angle(s, i);
+                    if size > 1 {
+                        node(&mut open, i);
+                    }
+                    i += size;
+                }
+                // `![^`는 그림이 아니라 `!` 뒤의 `[^`다
+                b'!' if rest.get(1) == Some(&b'[') && rest.get(2) != Some(&b'^') => {
                     open.push(Bracket {
                         at: i + 1,
                         image: true,
-                        active: true,
+                        cut: None,
                     });
                     i += 2;
                 }
@@ -526,44 +700,73 @@ impl Markup {
                     open.push(Bracket {
                         at: i,
                         image: false,
-                        active: true,
+                        cut: None,
                     });
+                    no_links = false;
                     i += 1;
                 }
                 b']' => {
-                    let Some(bracket) = open.pop().filter(|b| b.active) else {
+                    let Some(bracket) = open.pop().filter(|b| b.image || !no_links) else {
                         i += 1;
                         continue;
                     };
-                    let Some(end) = self.link(s, &bracket, i, defined) else {
-                        let label = &text[bracket.at + 1..i];
-                        let name = label.strip_prefix('^').filter(|n| !n.is_empty());
-                        if let Some(name) = name.filter(|_| !label.contains([' ', '\t', '\n'])) {
-                            let name = fold_case(name);
-                            // 각주 이름의 유니코드 빈칸 뒤 글은 화면에 나오지 않는다. 각주가 없으면 글자 그대로 보인다
-                            if let Some(at) = label.find(char::is_whitespace) {
-                                if notes.contains(&name) {
-                                    self.drop_part(s, bracket.at + 1 + at, i);
-                                }
-                            }
-                            if !bracket.image && !s.note {
-                                self.calls.push((name, s.at[i]));
-                            }
-                        }
+                    let Some(end) = self.link(s, &bracket, i, way.defined) else {
+                        let call = self.note_call(s, &bracket, &mut open, i, notes);
+                        calls.extend(call);
                         i += 1;
                         continue;
                     };
-                    // 링크 안에는 링크가 없다. 바깥의 `[`는 글자가 된다
-                    if !bracket.image {
-                        for b in &mut open {
-                            b.active = b.active && b.image;
-                        }
+                    // 링크 안에는 링크가 없다
+                    if bracket.image {
+                        node(&mut open, bracket.at - 1);
+                    } else {
+                        no_links = true;
+                        node(&mut open, bracket.at);
                     }
                     i = end;
                 }
                 _ => i += text[i..].chars().next().map_or(1, char::len_utf8),
             }
         }
+        calls
+    }
+
+    /// 링크가 아닌 대괄호를 각주 부르기로 읽는다. 화면에 나오는 부르기면 이름과 자리를 낸다.
+    fn note_call(
+        &mut self,
+        s: &Segment,
+        bracket: &Bracket,
+        open: &mut [Bracket],
+        end: usize,
+        notes: &HashSet<String>,
+    ) -> Option<(String, usize)> {
+        let text = s.text.as_str();
+        let start = bracket.at + 1;
+        // GitHub은 `[^` 뒤에서 글자가 이어지는 데까지만 각주 이름으로 읽고 `]`까지의 나머지는 내지 않는다
+        let mut read = &text[start..bracket.cut.unwrap_or(end)];
+        if bracket.cut.is_some_and(|c| text.as_bytes()[c] == b'\n') {
+            read = read.trim_end_matches([' ', '\t', '\x0B', '\x0C', '\r']);
+        }
+        let caret = NOTE_CARET.find(read)?.end();
+        if read.len() == caret && bracket.cut.is_none() {
+            return None;
+        }
+        if bracket.cut.is_some() {
+            self.drop_part(s, start + read.len(), end);
+        }
+        node(open, bracket.at); // 각주 부르기도 글자가 아니다
+        let written = &read[caret..];
+        if written.is_empty() || written.contains([' ', '\t']) {
+            return None;
+        }
+        let name = fold_case(written);
+        // 각주 이름의 유니코드 빈칸 뒤 글은 화면에 나오지 않는다. 각주가 없으면 글자 그대로 보인다
+        if let Some(at) = read.find(char::is_whitespace) {
+            if notes.contains(&name) {
+                self.drop_part(s, start + at, start + read.len());
+            }
+        }
+        (!bracket.image && !s.note).then(|| (name, s.at[end]))
     }
 
     /// `i`의 `<`가 여는 것을 읽고 그 길이를 낸다.
@@ -583,7 +786,12 @@ impl Markup {
         if let Some(other) = DECLARATION.find(rest) {
             self.html.push(s.source(i, i + other.end()));
             self.drop_part(s, i, i + other.end());
-            return other.end();
+            // GitHub은 `<!` 뒤가 대문자 이름과 빈칸이 아니면 글자로 읽을 수 있다. 그러면 안의 `[`가 링크를 연다
+            let other = other.as_str();
+            let sure = !other.starts_with("<!")
+                || other.starts_with("<![CDATA[")
+                || UPPER_DECLARATION.is_match(other);
+            return if sure { other.len() } else { 1 };
         }
         1
     }
