@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"software-factory/internal/core"
 )
 
 // .github/ISSUE_TEMPLATE/agent-task.md로 쓴 이슈는 준비 조건(SpecProblem)을 통과한다.
@@ -22,6 +24,10 @@ func TestSpecProblem_AgentTaskTemplate(t *testing.T) {
 	if p := SpecProblem(tpl, nil); p != "" {
 		t.Errorf("채우지 않은 양식: %s", p)
 	}
+	seen := func(body string) string { return SpecProblem(visible(core.Task{Body: body}).Body, nil) }
+	if p := seen(tpl); p != "" {
+		t.Errorf("채우지 않은 양식(실행 경로): %s", p)
+	}
 
 	const empty = "- [ ] 조건 1: 무엇을 하면 무엇이 관찰됨\n- [ ] 조건 2\n- 바뀌지 않아야 하는 동작: 기존 동작 가운데 깨지면 안 되는 것\n"
 	if !strings.Contains(tpl, empty) {
@@ -30,6 +36,16 @@ func TestSpecProblem_AgentTaskTemplate(t *testing.T) {
 	filled := strings.Replace(tpl, empty, "- [ ] `factory poll`을 돌리면 로그에 상한이 찍힘\n", 1)
 	if p := SpecProblem(filled, nil); p != "" {
 		t.Errorf("채운 양식: %s", p)
+	}
+	if p := seen(filled); p != "" {
+		t.Errorf("완료 조건만 채운 양식(실행 경로): %s", p)
+	}
+	const blank = "- 고쳐도 되는 경로\n"
+	if !strings.Contains(filled, blank) {
+		t.Fatalf("양식의 경로 항목이 바뀜:\n%s", tpl)
+	}
+	if p := seen(strings.Replace(filled, blank, blank+"  - internal/\n", 1)); p != unreadScopeProblem {
+		t.Errorf("하위 목록으로 적은 경로: %q", p)
 	}
 	if p := SpecProblem(strings.Replace(tpl, empty, "- [ ] 상한 값은 미정\n", 1), nil); p == "" {
 		t.Error("미정 표시가 남은 양식을 통과시킴")

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"software-factory/internal/core"
+	"software-factory/internal/journal"
 )
 
 func TestAllowedPaths(t *testing.T) {
@@ -281,4 +282,89 @@ func TestRun_NoteScopeStopsBeforeAgent(t *testing.T) {
 	if res, err := Run(t.Context(), d, "T-1"); err != nil || res.Outcome != core.OutcomePublished {
 		t.Fatalf("각주에 경로 항목이 없는 실행 = %+v, 오류 = %v", res, err)
 	}
+}
+
+const unreadScopeBody = "\n## 범위\n\n- 고쳐도 되는 경로: hello.txt\n"
+
+// 적은 허용 경로를 읽지 못한 일감은 새 일감과 재작업 모두 에이전트를 부르기 전에 멈추고 형식을 댓글로 남긴다.
+func TestRun_UnreadScopeStopsBeforeAgent(t *testing.T) {
+	t.Parallel()
+	d, f := setup(t, scoped("T-1", "`hello.txt`"))
+	d.Agent = filesAgent(f, map[string]string{"hello.txt": "ok\n"})
+	task := f.tracker.tasks["T-1"]
+	shown := task.Body
+	unread := ready("T-1").Body + unreadScopeBody
+	task.Body = unread
+	f.tracker.tasks["T-1"] = task
+	res, err := Run(t.Context(), d, "T-1")
+	if err != nil || res.Outcome != core.OutcomeSkipped || len(f.prompts) != 0 {
+		t.Fatalf("결과 = %+v, 오류 = %v, 에이전트 %d번", res, err, len(f.prompts))
+	}
+	comments := strings.Join(f.tracker.comments["T-1"], "\n")
+	for _, want := range []string{"읽은 패턴이 없습니다", "- 고쳐도 되는 경로: `docs/`, `README.md`"} {
+		if !strings.Contains(comments, want) {
+			t.Errorf("코멘트에 %q가 없음:\n%s", want, comments)
+		}
+	}
+
+	// 완료 조건 절이 없어도 읽지 못한 허용 경로를 먼저 알린다.
+	task.Body, task.Status = unreadScopeBody, core.StatusReady
+	f.tracker.tasks["T-1"] = task
+	if res, err := Run(t.Context(), d, "T-1"); err != nil || !strings.Contains(res.Detail, "읽은 패턴이 없습니다") {
+		t.Fatalf("완료 조건이 없는 실행 = %+v, 오류 = %v", res, err)
+	}
+
+	task.Body, task.Status = shown, core.StatusReady
+	f.tracker.tasks["T-1"] = task
+	if res, err := Run(t.Context(), d, "T-1"); err != nil || res.Outcome != core.OutcomePublished {
+		t.Fatalf("읽히는 범위의 실행 = %+v, 오류 = %v", res, err)
+	}
+	task = f.tracker.tasks["T-1"]
+	task.Body = unread
+	f.tracker.tasks["T-1"] = task
+	f.feedback = []core.Feedback{{Author: "me", Body: "고쳐 주세요"}}
+	results, err := Poll(t.Context(), d, 0)
+	if res := results["T-1"]; err != nil || res.Outcome != core.OutcomeBlocked || !strings.Contains(res.Detail, "읽은 패턴이 없습니다") || len(f.prompts) != 1 {
+		t.Fatalf("재작업 = %+v, 오류 = %v, 에이전트 %d번", results, err, len(f.prompts))
+	}
+}
+
+// 명세 검사를 켜도 읽지 못한 허용 경로는 그 세션을 부르기 전에 멈춘다.
+func TestSpecCheck_UnreadScopeStopsBeforeAnyAgent(t *testing.T) {
+	t.Parallel()
+	task := ready("T-1")
+	task.Body += unreadScopeBody
+	d, f := setup(t, task)
+	calls := 0
+	d.SpecChecker = checker(&calls, readyAnswer)
+	d.Agent = forbidden(t)
+	res, err := Run(t.Context(), d, "T-1")
+	if err != nil || res.Outcome != core.OutcomeSkipped || !strings.Contains(res.Detail, "읽은 패턴이 없습니다") || calls != 0 {
+		t.Fatalf("결과 = %+v, 오류 = %v, 검사 %d회", res, err, calls)
+	}
+	noPush(t, f)
+}
+
+// 처음부터 다시 하는 실행은 관문을 지나지 않는다. 그때도 두 에이전트를 모두 부르지 않는다.
+func TestResume_UnreadScopeStopsBeforeAnyAgent(t *testing.T) {
+	t.Parallel()
+	task := ready("T-1")
+	task.Status = core.StatusInProgress
+	task.Body += unreadScopeBody
+	d, f := setup(t, task)
+	calls := 0
+	d.SpecChecker = checker(&calls, readyAnswer)
+	d.Agent = forbidden(t)
+	old, err := d.Journal.Start("T-1", task.Title, false, d.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Journal.Step(old, 1, journal.StepAgent, true, "", d.Now(), d.Now()); err != nil {
+		t.Fatal(err)
+	}
+	results, err := Resume(t.Context(), d)
+	if res := results["T-1"]; err != nil || res.Outcome != core.OutcomeBlocked || !strings.Contains(res.Detail, "읽은 패턴이 없습니다") || calls != 0 {
+		t.Fatalf("결과 = %+v, 오류 = %v, 검사 %d회", results, err, calls)
+	}
+	noPush(t, f)
 }

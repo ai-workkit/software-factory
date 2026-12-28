@@ -590,6 +590,36 @@ fn jira_code_blocks_grant_nothing() {
     assert!(seen >= 45, "{seen}");
 }
 
+/// Jira 위키 마크업으로 적은 허용 경로도 읽지 못하면 멈춘다. 코드 블록 안의 글은 세지 않는다.
+#[test]
+fn jira_unread_scope_is_a_problem() {
+    let task = |wiki: &str| Task {
+        id: String::new(),
+        title: String::new(),
+        body: to_markdown(wiki),
+        status: Status::Ready,
+        priority: 3,
+        milestone: String::new(),
+        blocked_by: Vec::new(),
+        url: String::new(),
+        author: String::new(),
+        bug: false,
+    };
+    for wiki in [
+        "h2. 범위\n* 고쳐도 되는 경로: docs/",
+        "*고쳐도 되는 경로*: docs/",
+        "<!-- 고쳐도 되는 경로: docs/ -->",
+        "||고쳐도 되는 경로||docs/||",
+    ] {
+        assert!(
+            spec::scope_unread(&spec::visible(&task(wiki)).body),
+            "{wiki:?}"
+        );
+    }
+    let code = task("{code}\n고쳐도 되는 경로: docs/\n{code}");
+    assert!(!spec::scope_unread(&spec::visible(&code).body));
+}
+
 fn jira_tracker(site: &str, s: &JiraSetup) -> jira::Tracker {
     jira::Tracker {
         client: jira::Client::new(site, "me@example.com", "tok").unwrap(),

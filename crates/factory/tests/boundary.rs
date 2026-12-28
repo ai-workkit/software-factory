@@ -43,6 +43,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("judge/plan.rs", Layer::Judge),
     ("judge/prompt.rs", Layer::Judge),
     ("judge/replay.rs", Layer::Judge),
+    ("judge/scopetrace.rs", Layer::Judge),
     ("judge/spec.rs", Layer::Judge),
     ("judge/unseen.rs", Layer::Judge),
     ("roles.rs", Layer::Roles),

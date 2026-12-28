@@ -22,6 +22,7 @@ use factory::io::host;
 use factory::io::runner::Host;
 use factory::io::state::{PromptDir, StateFile};
 use factory::io::workspace::{branch_for, RepoRef};
+use factory::judge::answer::Ending;
 use factory::judge::outgoing::{Masked, Masker, Secrets};
 use factory::judge::paths::DEFAULT_PROTECTED;
 use factory::judge::prompt::SECURITY_MARK;
@@ -311,8 +312,12 @@ fn answer(text: &str) -> AgentAnswer {
     }
 }
 
+/// 끝까지 온 것을 종료 사유로 확인한 답이다. 표시가 없는 판정도 읽는다.
 fn says(text: &str) -> Answer {
-    Ok(answer(text))
+    Ok(AgentAnswer {
+        ending: Ending::Complete,
+        ..answer(text)
+    })
 }
 
 /// `hello.txt`에 `body`를 쓰는 에이전트다.
@@ -1529,6 +1534,61 @@ fn a_lost_scope_stops_before_the_agent() {
     assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
 }
 
+/// 적은 허용 경로를 읽지 못한 일감은 새 일감과 재작업 모두 에이전트를 부르기 전에 멈추고 형식을 알린다. 명세 검사도 부르지 않는다.
+#[test]
+fn an_unread_scope_stops_before_the_agent() {
+    let unread = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: hello.txt\n");
+    let why = "읽은 패턴이 없습니다";
+    let lab = Lab::plain();
+    let agent = writes("ok\n");
+    let checker = Bot::new(|_, _, _, _| panic!("명세 검사를 부름"));
+    let mut d = lab.deps(&agent, &[]);
+    lab.edit(|t| t.body.clone_from(&unread));
+    for spec_checker in [None, Some(Arc::clone(&checker) as Arc<dyn Agent>)] {
+        d.spec_checker = spec_checker;
+        let told = ended(&d, Outcome::Skipped);
+        assert!(told.contains(why), "{told}");
+        assert!(
+            told.contains("- 고쳐도 되는 경로: `docs/`, `README.md`"),
+            "{told}"
+        );
+        assert!(agent.prompts().is_empty());
+    }
+
+    // 완료 조건 절이 없어도 읽지 못한 허용 경로를 먼저 알린다
+    d.spec_checker = None;
+    lab.edit(|t| t.body = "## 범위\n\n- 고쳐도 되는 경로: hello.txt\n".to_string());
+    let told = ended(&d, Outcome::Skipped);
+    assert!(told.contains(why), "{told}");
+
+    lab.edit(|t| t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: `hello.txt`\n"));
+    ended(&d, Outcome::Published);
+    lab.edit(|t| t.body.clone_from(&unread));
+    lab.ask("고쳐 주세요");
+    let gone = Bot::new(|_, _, _, _| panic!("에이전트를 부름"));
+    d.agent = Arc::clone(&gone) as Arc<dyn Agent>;
+    let r = polled(&d).remove("T-1").unwrap();
+    assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
+    assert!(r.detail.as_str().contains(why), "{r:?}");
+}
+
+/// 처음부터 다시 하는 실행은 관문을 지나지 않는다. 읽지 못한 허용 경로는 그때도 두 에이전트를 모두 부르지 않는다.
+#[test]
+fn a_restart_with_an_unread_scope_calls_no_agent() {
+    let lab = Lab::plain();
+    let gone = Bot::new(|_, _, _, _| panic!("에이전트를 부름"));
+    let mut d = lab.deps(&gone, &[]);
+    d.spec_checker = Some(gone.clone());
+    left_open(&lab, "");
+    lab.edit(|t| {
+        t.status = Status::InProgress;
+        t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: hello.txt\n");
+    });
+    let r = polled(&d).remove("T-1").unwrap();
+    assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
+    assert!(r.detail.as_str().contains("읽은 패턴이 없습니다"), "{r:?}");
+}
+
 /// 각주에 범위를 적은 일감은 범위 검사 없이 돌지 않게 구현 전에 멈춘다. 본문에 범위가 있어도, 지우는 글이 각주를 삼켜도 같다.
 #[test]
 fn a_note_scope_stops_before_the_agent() {
@@ -1629,6 +1689,41 @@ fn review_issues_are_keyed_and_sent_back() {
         notes[0].as_str().starts_with("시도 1 리뷰 지적:\n  "),
         "{notes:?}"
     );
+}
+
+/// 종료 사유로 끝까지 온 것을 확인하지 못한 답은 표시 없이는 승인이 아니고, 잘렸다고 확인한 답은 표시가 있어도 승인이 아니다.
+#[test]
+fn an_unverified_or_cut_answer_is_not_an_approval() {
+    let marked = format!("살펴봤습니다.\nFACTORY_VERDICT_BEGIN\n{APPROVE}\nFACTORY_VERDICT_END\n");
+    let said = |text: &str, ending: Ending| {
+        let text = text.to_string();
+        Bot::new(move |_, _, _, _| {
+            Ok(AgentAnswer {
+                ending,
+                ..answer(&text)
+            })
+        })
+    };
+    for (given, ending) in [(APPROVE, Ending::Unknown), (marked.as_str(), Ending::Cut)] {
+        let lab = Lab::plain();
+        let mut d = lab.deps(&writes("ok\n"), &[]);
+        d.reviewer = Some(said(given, ending));
+        go(&d).unwrap_err();
+        assert_eq!(lab.end(), ["failed|review_unreadable|1"], "{given}");
+        assert!(!lab.pushed());
+
+        let lab = Lab::plain();
+        let agent = writes("ok\n");
+        let mut d = lab.deps(&agent, &[]);
+        d.spec_checker = Some(said(&given.replace(APPROVE, r#"{"ready":true}"#), ending));
+        go(&d).unwrap_err();
+        assert!(agent.prompts().is_empty(), "{given}");
+    }
+
+    let lab = Lab::plain();
+    let mut d = lab.deps(&writes("ok\n"), &[]);
+    d.reviewer = Some(said(&marked, Ending::Unknown));
+    ended(&d, Outcome::Published);
 }
 
 /// 읽지 못한 리뷰는 통과로 치지 않는다.
@@ -2176,7 +2271,7 @@ fn every_sink_masks_planted_secrets() {
             write(dir.join("second.txt"), &format!("{n}\n"));
         }
         let mut said = answer(&format!("문서 불일치: 답 {SECRET}\n문서 불일치: {LINES}"));
-        said.model = format!("모델 {SECRET}");
+        said.model = format!("모델 {SECRET}").into();
         Ok(said)
     });
     let secrets = [("KEY", SECRET), ("LINES", LINES), ("KEYLIKE", KEYLIKE)];

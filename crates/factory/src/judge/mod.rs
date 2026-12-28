@@ -16,6 +16,7 @@ pub mod paths;
 pub mod plan;
 pub mod prompt;
 pub mod replay;
+mod scopetrace;
 pub mod spec;
 mod unseen;
 

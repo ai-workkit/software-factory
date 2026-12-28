@@ -262,7 +262,19 @@ type Result struct {
 	Turns      int
 	Subtype    string
 	Model      string
+	Ending     Ending
 }
+
+// Ending은 답이 끝까지 왔는지를 종료 사유로 확인한 결과다.
+// 종료 사유를 내는 것은 claude -p --output-format json의 stop_reason뿐이다.
+// 글로 답하는 claude -p와 codex exec --json의 이벤트에는 종료 사유가 없어 EndingUnknown이다.
+type Ending string
+
+const (
+	EndingUnknown  Ending = ""         // 종료 사유가 없어 잘렸는지 알 수 없다
+	EndingComplete Ending = "complete" // stop_reason이 end_turn이다
+	EndingCut      Ending = "cut"      // 다른 종료 사유로 끝났거나 오류 결과다
+)
 
 // Parse는 에이전트 출력을 읽는다. codex exec --json의 이벤트 줄이 있으면 parseCodex로 읽는다.
 // 그 밖에는 claude -p --output-format json처럼 출력 전체가 JSON 객체 하나이고 result가 글자이면
@@ -287,6 +299,7 @@ func Parse(out string) Result {
 	default:
 		return plain
 	}
+	r.Ending = ending(fields)
 	_ = json.Unmarshal(fields["subtype"], &r.Subtype) // 형이 맞지 않으면 빈 값
 	var cost float64
 	if json.Unmarshal(fields["total_cost_usd"], &cost) == nil && cost > 0 {
@@ -306,6 +319,24 @@ func Parse(out string) Result {
 		r.Model = strings.Join(models, ",")
 	}
 	return r
+}
+
+// ending은 claude의 JSON 결과에서 읽은 Ending이다. end_turn이 아닌 종료 사유(max_tokens, stop_sequence 등)는 잘린 것으로 본다.
+// 출력 상한에 닿은 claude 2.1.358의 결과는 "is_error": true이고 stop_reason은 stop_sequence였다(2026-12-28 확인).
+func ending(fields map[string]json.RawMessage) Ending {
+	var isError bool
+	if json.Unmarshal(fields["is_error"], &isError) == nil && isError {
+		return EndingCut
+	}
+	raw, ok := fields["stop_reason"]
+	if !ok || string(raw) == "null" {
+		return EndingUnknown
+	}
+	var reason string
+	if json.Unmarshal(raw, &reason) == nil && reason == "end_turn" {
+		return EndingComplete
+	}
+	return EndingCut
 }
 
 // codexEvent는 codex exec --json이 줄마다 내는 이벤트에서 읽는 필드다.

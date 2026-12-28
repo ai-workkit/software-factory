@@ -110,6 +110,10 @@ pub enum AnswerError {
     NoSpecCheck,
     /// 명세 검사가 `ready: false`인데 질문이 없음
     NoQuestions,
+    /// 종료 사유로 보아 답이 잘렸음
+    Cut,
+    /// 끝까지 온 것을 확인하지 못한 답에 판정 표시가 없음
+    Unmarked,
 }
 
 impl fmt::Display for AnswerError {
@@ -125,6 +129,11 @@ impl fmt::Display for AnswerError {
                 f.write_str("명세 검사 답에서 결과(JSON)를 읽지 못했습니다")
             }
             AnswerError::NoQuestions => f.write_str("명세 검사가 ready false인데 질문이 없습니다"),
+            AnswerError::Cut => f.write_str("답이 끝까지 오지 않아 판정을 읽지 않았습니다"),
+            AnswerError::Unmarked => write!(
+                f,
+                "답에서 판정 표시({VERDICT_BEGIN}, {VERDICT_END})를 읽지 못했습니다"
+            ),
         }
     }
 }
@@ -205,6 +214,53 @@ fn closing_brace(text: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// 종료 사유를 알 수 없는 답에서 판정의 시작과 끝을 가르는 표시 줄이다. 리뷰 지시와 명세 검사 지시가 적게 한다.
+pub const VERDICT_BEGIN: &str = "FACTORY_VERDICT_BEGIN";
+pub const VERDICT_END: &str = "FACTORY_VERDICT_END";
+
+/// 판정을 읽을 글이다. 잘린 답은 읽지 않는다. 글의 모양만으로는 잘린 답을 모두 가려낼 수 없어
+/// 끝까지 온 것을 종료 사유로 확인하지 못하면 표시 사이의 객체만 읽는다. Go `verdictText`와 같다.
+pub fn verdict_text(answer: &AgentOutput) -> Result<&str, AnswerError> {
+    if answer.ending == Ending::Cut {
+        return Err(AnswerError::Cut);
+    }
+    if let Some(object) = marked_object(&answer.text) {
+        return Ok(object);
+    }
+    if answer.ending == Ending::Complete {
+        return Ok(&answer.text);
+    }
+    Err(AnswerError::Unmarked)
+}
+
+/// 끝 표시 줄로 끝나는 답에서 마지막 시작 표시 줄과 끝 표시 줄 사이의 JSON 객체다.
+/// 끝 표시 뒤에는 공백과 코드 블록을 닫는 기호만 올 수 있다. 표시 사이에는 객체 하나와 그것을 감싼 코드 블록만 올 수 있다.
+fn marked_object(answer: &str) -> Option<&str> {
+    const SPACE: [char; 3] = [' ', '\t', '\r'];
+    const CLOSING: [char; 6] = [' ', '\t', '\r', '\n', '`', '~'];
+    let end_at = answer.trim_end_matches(CLOSING).len();
+    let line_start = answer[..end_at].rfind('\n').map_or(0, |i| i + 1);
+    let line = answer[line_start..].split('\n').next().unwrap_or_default();
+    if line.trim_matches(SPACE) != VERDICT_END {
+        return None;
+    }
+    let mut at = line_start;
+    loop {
+        let before = answer[..at].strip_suffix('\n')?;
+        at = before.rfind('\n').map_or(0, |i| i + 1);
+        if before[at..].trim_matches(SPACE) != VERDICT_BEGIN {
+            continue;
+        }
+        let mut inner = answer[before.len() + 1..line_start].trim_matches([' ', '\t', '\r', '\n']);
+        if inner.starts_with("```") || inner.starts_with("~~~") {
+            inner = inner.split_once('\n').map_or("", |(_, rest)| rest);
+        }
+        let inner = inner.trim_matches(CLOSING);
+        // 객체 앞에 다른 글이 있으면 last_object가 그 안쪽의 객체만 돌려줄 수 있어 글 전체와 같아야 한다
+        return last_object(inner).filter(|object| *object == inner);
+    }
 }
 
 /// 답을 끝맺는 JSON 객체 하나(`last_object`)에서 판정을 읽는다. 판정을 읽지 못하면 오류다 (통과로 보지 않는다).
@@ -380,7 +436,32 @@ pub struct AgentOutput {
     /// JSON 출력의 subtype(success, error_max_budget_usd 등)
     pub subtype: String,
     /// JSON 출력의 modelUsage에 든 모델 이름을 이름순으로 쉼표로 이은 것
-    pub model: String,
+    pub model: Box<str>,
+    pub ending: Ending,
+}
+
+/// 답이 끝까지 왔는지를 종료 사유로 확인한 결과다.
+/// 종료 사유를 내는 것은 claude -p --output-format json의 `stop_reason`뿐이다.
+/// 글로 답하는 claude -p와 codex exec --json의 이벤트에는 종료 사유가 없어 `Unknown`이다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ending {
+    /// 종료 사유가 없어 잘렸는지 알 수 없다
+    #[default]
+    Unknown,
+    /// `stop_reason`이 `end_turn`이다
+    Complete,
+    /// 다른 종료 사유로 끝났거나 오류 결과다
+    Cut,
+}
+
+impl Ending {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Ending::Unknown => "",
+            Ending::Complete => "complete",
+            Ending::Cut => "cut",
+        }
+    }
 }
 
 /// 에이전트 출력을 읽는다. codex exec --json의 이벤트 줄이 있으면 그것으로 읽는다.
@@ -404,6 +485,7 @@ pub fn parse_agent_output(out: &str) -> AgentOutput {
         None if fields.is_error() => {}
         None => return r,
     }
+    r.ending = ending(&fields);
     r.subtype = fields.text("subtype");
     if let Some(cost) = fields.number::<f64>("total_cost_usd") {
         // 유한하지 않은 값은 Go에서 형이 맞지 않는 값이다
@@ -414,9 +496,23 @@ pub fn parse_agent_output(out: &str) -> AgentOutput {
     r.turns = fields.number::<i64>("num_turns").unwrap_or(0).max(0);
     if let Some(usage) = fields.get("modelUsage").and_then(|v| whole_object(v.get())) {
         let models: BTreeSet<&str> = usage.names().collect();
-        r.model = models.into_iter().collect::<Vec<_>>().join(",");
+        r.model = models.into_iter().collect::<Vec<_>>().join(",").into();
     }
     r
+}
+
+/// claude의 JSON 결과에서 읽은 `Ending`이다. `end_turn`이 아닌 종료 사유(`max_tokens`, `stop_sequence` 등)는 잘린 것으로 본다.
+/// Go `ending`과 같다.
+fn ending(fields: &json::Fields) -> Ending {
+    if fields.is_error() {
+        return Ending::Cut;
+    }
+    match fields.get("stop_reason") {
+        None => Ending::Unknown,
+        Some(v) if v.get() == "null" => Ending::Unknown,
+        Some(v) if json::string(v).as_deref() == Some("end_turn") => Ending::Complete,
+        Some(_) => Ending::Cut,
+    }
 }
 
 /// codex exec --json의 출력을 읽는다. `thread.`·`turn.`·`item.`으로 시작하는 type의 JSON 줄이 하나라도 있어야 Codex 출력으로 본다.

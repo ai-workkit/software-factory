@@ -385,6 +385,13 @@ pub(super) fn note_lines(body: &str) -> impl Iterator<Item = &str> {
         .filter(move |line| reader.next(line) == LineKind::Prose && reader.in_note())
 }
 
+/// 코드 블록 밖의 줄이다. 각주 안의 줄도 있다.
+pub(super) fn all_prose_lines(body: &str) -> impl Iterator<Item = &str> {
+    let mut reader = BlockReader::default();
+    body.split('\n')
+        .filter(move |line| reader.next(line) == LineKind::Prose)
+}
+
 /// 각주 머리를 뗀 뒤의 글이다. 각주 머리가 아니면 `None`이다.
 pub(super) fn after_note_head(line: &str) -> Option<&str> {
     FOOTNOTE_HEAD.find(line).map(|head| &line[head.end()..])

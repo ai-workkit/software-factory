@@ -10,6 +10,9 @@ use super::blocks::{after_note_head, note_lines, prose_lines};
 use super::comments::{keep_scope, LOST_SCOPE_ITEM, LOST_SCOPE_SECTION};
 use super::hidden::sanitize;
 use super::re;
+use super::scopetrace::{
+    keep_unread, UNREAD_SCOPE_ITEM, UNREAD_SCOPE_PROBLEM, UNREAD_SCOPE_SECTION,
+};
 use crate::core::Task;
 
 static HEADING: LazyLock<Regex> = LazyLock::new(|| re(r"^#{1,6}[\t\n\f\r ]+(.*)$"));
@@ -82,7 +85,7 @@ fn read_criteria(body: &str) -> Criteria<'_> {
 /// `required`는 대상 레포가 정한 절 제목이다. 제목 줄에 그 낱말이 들어 있으면 있는 것으로 본다(대소문자 무시, 부분 일치).
 /// 절 안의 항목 수는 보지 않는다.
 pub fn spec_problem(body: &str, required: &[String]) -> Option<String> {
-    if body.starts_with(LOST_SCOPE_SECTION) {
+    if body.starts_with(LOST_SCOPE_SECTION) || scope_unread(body) {
         return allowed_path_problem(body);
     }
     let criteria = read_criteria(body);
@@ -118,7 +121,12 @@ pub fn allowed_paths(body: &str) -> Vec<String> {
     read_allowed_paths(body).0
 }
 
-/// 고쳐도 되는 경로에 패턴으로 볼 수 없는 값이 있으면 그 사유다. 값은 옮겨 적지 않고 몇 번째인지만 적는다.
+/// 적은 허용 경로를 읽지 못해 `visible`이 표시를 남긴 본문인지다.
+pub fn scope_unread(body: &str) -> bool {
+    body.starts_with(UNREAD_SCOPE_SECTION)
+}
+
+/// 고쳐도 되는 경로에 패턴으로 볼 수 없는 값이 있거나 적은 경로를 읽지 못했으면 그 사유다. 값은 옮겨 적지 않고 몇 번째인지만 적는다.
 pub fn allowed_path_problem(body: &str) -> Option<String> {
     read_allowed_paths(body).1
 }
@@ -154,26 +162,37 @@ pub(super) fn scope_in_note<S: AsRef<str>>(mut lines: impl Iterator<Item = S>) -
     })
 }
 
+/// 범위 절의 목록 항목의 글이다.
+pub(super) fn section_items<S: AsRef<str>>(
+    lines: impl Iterator<Item = S>,
+) -> impl Iterator<Item = String> {
+    let mut in_section = false;
+    lines.filter_map(move |line| {
+        let line = line.as_ref();
+        if let Some(title) = heading(line) {
+            in_section = title.contains("범위") || title.contains("scope");
+            return None;
+        }
+        list_item(line).filter(|_| in_section).map(str::to_string)
+    })
+}
+
 /// 코드 블록 밖의 줄에서 고쳐도 되는 경로와 그 문제를 읽는다.
 pub(super) fn scope_of<S: AsRef<str>>(
     lines: impl Iterator<Item = S>,
 ) -> (Vec<String>, Option<String>) {
     let (mut paths, mut problem) = (Vec::new(), None);
     let mut n = 0;
-    let mut in_section = false;
-    for line in lines {
-        let line = line.as_ref();
-        if let Some(title) = heading(line) {
-            in_section = title.contains("범위") || title.contains("scope");
-            continue;
-        }
-        let Some(item) = list_item(line).filter(|i| in_section && ALLOWED_ITEM.is_match(i)) else {
-            continue;
-        };
+    for item in section_items(lines).filter(|i| ALLOWED_ITEM.is_match(i)) {
+        let item = item.as_str();
         if item == LOST_SCOPE_ITEM {
             problem.get_or_insert_with(|| {
                 "화면에 보이는 `고쳐도 되는 경로`가 숨은 글을 지우면 달라집니다. 본문의 `<!--`와 `-->`를 지우거나 코드 블록 안에 적고, 범위 절은 HTML 태그와 링크 정의 밖에 적어 주세요.".to_string()
             });
+            continue;
+        }
+        if item == UNREAD_SCOPE_ITEM {
+            problem.get_or_insert_with(|| UNREAD_SCOPE_PROBLEM.to_string());
             continue;
         }
         let mut values = BACKTICKED
@@ -230,10 +249,11 @@ pub fn allows_test_deletion(body: &str) -> bool {
 /// 일감에서 사람 눈에 안 보이는 글을 지운다. 관문과 지시가 사람이 본 것과 같은 글을 보게 한다.
 /// 제목은 Markdown으로 그리지 않아 링크 정의 꼴의 글도 화면에 나오므로 남긴다.
 /// 화면에 보이는 범위 절을 지키지 못한 일감은 `allowed_path_problem`이 멈추게 표시를 남긴다(`keep_scope`).
+/// 원문에 적은 허용 경로를 읽지 못한 일감도 같다(`keep_unread`).
 pub fn visible(task: &Task) -> Task {
     Task {
         title: strip_hidden(&task.title),
-        body: keep_scope(&task.body, sanitize(&task.body)),
+        body: keep_unread(&task.body, keep_scope(&task.body, sanitize(&task.body))),
         ..task.clone()
     }
 }

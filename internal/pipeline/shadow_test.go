@@ -100,7 +100,7 @@ func shadowRows(t *testing.T, d *Deps, rework bool) []string {
 
 func approving() core.Agent {
 	return core.AgentFunc(func(context.Context, string, string) (string, error) {
-		return `{"verdict":"approve","issues":[]}`, nil
+		return done(`{"verdict":"approve","issues":[]}`), nil
 	})
 }
 
@@ -129,7 +129,7 @@ func TestShadowMerge_CountsReviewAndRetry(t *testing.T) {
 	d.Agent = writer(f, "bad\n", "ok\n")
 	d.Reviewer = approving()
 	d.SecondReviewer = core.AgentFunc(func(context.Context, string, string) (string, error) {
-		return `{"verdict":"request_changes","issues":["보안: 경로를 검사하지 않음"]}`, nil
+		return done(`{"verdict":"request_changes","issues":["보안: 경로를 검사하지 않음"]}`), nil
 	})
 	d.SecondObserveUntil = d.Now().AddDate(0, 0, 1)
 	if got := shadowRows(t, &d, false); !slices.Equal(got, []string{"1 medium 0 no_second_review,retried"}) {

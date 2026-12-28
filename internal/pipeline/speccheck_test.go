@@ -61,7 +61,7 @@ func TestSpecCheck_MissingCriteriaBlocksBeforeImplement(t *testing.T) {
 	t.Parallel()
 	d, f := setup(t, noCriteria("T-1"))
 	calls := 0
-	d.SpecChecker = checker(&calls, readyAnswer)
+	d.SpecChecker = checker(&calls, done(readyAnswer))
 	d.Agent = forbidden(t)
 	res, err := Run(context.Background(), d, "T-1")
 	if err != nil || res.Outcome != core.OutcomeBlocked || res.Attempts != 0 || calls != 1 {
@@ -88,7 +88,7 @@ func TestSpecCheck_MissingRequiredSectionBlocks(t *testing.T) {
 	d, f := setup(t, ready("T-1"))
 	commit(t, f.origin, ".factory.yaml", "verify:\n  - \"true\"\nrequired_sections: [검증]\n")
 	calls := 0
-	d.SpecChecker = checker(&calls, readyAnswer)
+	d.SpecChecker = checker(&calls, done(readyAnswer))
 	d.Agent = forbidden(t)
 	res, err := Run(context.Background(), d, "T-1")
 	if err != nil || res.Outcome != core.OutcomeBlocked || !strings.Contains(res.Detail, "`## 검증` 절이 없습니다") {
@@ -103,7 +103,7 @@ func TestSpecCheck_QuestionsBlockBeforeImplement(t *testing.T) {
 	db := withJournalFile(t, &d)
 	calls := 0
 	// ready가 true여도 질문이 있으면 질문이 있는 것이다
-	d.SpecChecker = checker(&calls, `{"result":"{\"ready\":true,\"questions\":[\"어느 파일인가요?\",\" \",\"줄 끝은?\"]}","total_cost_usd":0.02,"num_turns":2}`)
+	d.SpecChecker = checker(&calls, `{"result":"{\"ready\":true,\"questions\":[\"어느 파일인가요?\",\" \",\"줄 끝은?\"]}","stop_reason":"end_turn","total_cost_usd":0.02,"num_turns":2}`)
 	d.Agent = forbidden(t)
 	res, err := Run(context.Background(), d, "T-1")
 	if err != nil || res.Outcome != core.OutcomeBlocked || !strings.HasSuffix(res.Detail, "- 어느 파일인가요?\n- 줄 끝은?") {
@@ -136,7 +136,7 @@ func TestSpecCheck_UnreadableAnswerFails(t *testing.T) {
 	} {
 		d, f := setup(t, ready("T-1"))
 		calls := 0
-		d.SpecChecker = checker(&calls, answer)
+		d.SpecChecker = checker(&calls, done(answer))
 		d.Agent = forbidden(t)
 		res, err := Run(context.Background(), d, "T-1")
 		if err == nil || res.Outcome != core.OutcomeFailed {
@@ -186,7 +186,7 @@ func TestSpecCheck_EditsDoNotReachTree(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, ".git")); !os.IsNotExist(err) {
 			t.Errorf(".git이 있음: %v", err)
 		}
-		return readyAnswer, os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("ok\n"), 0o644)
+		return done(readyAnswer), os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("ok\n"), 0o644)
 	})
 	d.Agent = core.AgentFunc(func(_ context.Context, dir, _ string) (string, error) {
 		tree = dir
@@ -209,7 +209,7 @@ func TestSpecCheck_StopsAskingAfterTwoBlocks(t *testing.T) {
 	t.Parallel()
 	d, f := setup(t, ready("T-1"))
 	calls := 0
-	d.SpecChecker = checker(&calls, `{"ready":false,"questions":["또 질문"]}`)
+	d.SpecChecker = checker(&calls, done(`{"ready":false,"questions":["또 질문"]}`))
 	d.Agent = writer(f, "ok\n")
 	for i, want := range []string{core.OutcomeBlocked, core.OutcomeBlocked, core.OutcomePublished} {
 		f.tracker.tasks["T-1"].Status = core.StatusReady
@@ -228,7 +228,7 @@ func TestSpecCheck_MissingCriteriaAlwaysBlocks(t *testing.T) {
 	t.Parallel()
 	d, f := setup(t, noCriteria("T-1"))
 	calls := 0
-	d.SpecChecker = checker(&calls, readyAnswer)
+	d.SpecChecker = checker(&calls, done(readyAnswer))
 	d.Agent = forbidden(t)
 	for range 3 {
 		f.tracker.tasks["T-1"].Status = core.StatusReady
@@ -247,7 +247,7 @@ func TestSpecCheck_SkipsReworkAndCheckTasks(t *testing.T) {
 	task.Title = checkTitlePrefix + "hello"
 	d, f := setup(t, task)
 	calls := 0
-	d.SpecChecker = checker(&calls, `{"ready":false,"questions":["질문"]}`)
+	d.SpecChecker = checker(&calls, done(`{"ready":false,"questions":["질문"]}`))
 	d.Agent = writer(f, "ok\n", "ok\nmore\n")
 	if res, err := Run(context.Background(), d, "T-1"); err != nil || res.Outcome != core.OutcomePublished || calls != 0 {
 		t.Fatalf("점검 일감: 결과 = %+v, 오류 = %v, 검사 %d회", res, err, calls)

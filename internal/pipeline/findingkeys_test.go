@@ -96,7 +96,7 @@ func TestRun_KeysFindingsApartFromReview(t *testing.T) {
 			return named[min(len(keyings)-1, len(named)-1)], nil
 		}
 		reviews = append(reviews, prompt)
-		return verdicts[min(len(reviews)-1, len(verdicts)-1)], nil
+		return done(verdicts[min(len(reviews)-1, len(verdicts)-1)]), nil
 	})
 	d.Keyer = d.Reviewer
 
@@ -138,9 +138,9 @@ func TestRun_KeysFailureDoesNotStopRun(t *testing.T) {
 		}
 		calls++
 		if calls == 1 {
-			return `{"verdict":"request_changes","issues":["x"]}`, nil
+			return done(`{"verdict":"request_changes","issues":["x"]}`), nil
 		}
-		return `{"verdict":"approve","issues":[]}`, nil
+		return done(`{"verdict":"approve","issues":[]}`), nil
 	})
 	d.Keyer = d.Reviewer
 	if res, err := Run(context.Background(), d, "T-1"); err != nil || res.Outcome != core.OutcomePublished {

@@ -96,7 +96,7 @@ func TestRun_RedactsSecretCutByTailInReviewPrompt(t *testing.T) {
 	var asked []string
 	reviewer := core.AgentFunc(func(_ context.Context, _, prompt string) (string, error) {
 		asked = append(asked, prompt)
-		return `{"verdict":"approve","issues":[]}`, nil
+		return done(`{"verdict":"approve","issues":[]}`), nil
 	})
 	d.Reviewer, d.SecondReviewer = reviewer, reviewer
 

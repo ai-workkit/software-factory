@@ -189,6 +189,10 @@ record: {prompt_max_bytes: 65536}
   - 비용이 적힌 올라간 실행이 없으면 그 줄은 나오지 않음
   - 그 밖의 출력은 전처럼 글자 그대로 읽고 두 값은 0임
   - JSON 출력에 `modelUsage`가 있으면 모델 이름도 `steps.model`에 적음
+- 리뷰와 명세 검사의 답은 끝까지 온 것만 읽음
+  - `claude`의 JSON 출력은 `stop_reason`이 `end_turn`인지 봄. 다른 값이거나 `"is_error": true`면 승인 객체가 있어도 읽지 않음
+  - 종료 사유가 없는 답(글로 답하는 `claude -p`, `codex exec`, 그 밖의 명령)은 `FACTORY_VERDICT_BEGIN`, `FACTORY_VERDICT_END` 줄 사이의 객체만 읽음
+  - 지시가 이 표시를 요구함. 직접 만든 리뷰어 명령은 표시를 함께 내야 함
 - 출력 모양과 상관없이 늘 적는 것
   - 지시 글의 SHA-256(`steps.prompt_sha`)
   - 작업 폴더를 만든 base 커밋(`runs.base_sha`)
@@ -610,6 +614,7 @@ second_reviewer:
   - `--json`이면 표준 출력이 이벤트 줄(JSONL)이 됨
   - 팩토리는 마지막 `item.completed`의 `agent_message` 글을 답으로 읽고 `turn.completed`의 개수를 턴 수로 셈
   - 리뷰 판정 JSON은 이 답 글에서 찾음
+  - codex의 이벤트에는 종료 사유가 없어 답 끝의 `FACTORY_VERDICT_BEGIN`, `FACTORY_VERDICT_END` 줄 사이만 읽음. 지시가 이 모양을 요구함
 - Codex는 비용을 내지 않아 저널의 비용은 0임
   - 토큰 수는 남기지 않음
 - 구현 에이전트로 쓸 때는 `-s workspace-write`로 작업 폴더에 쓰게 함
@@ -758,6 +763,7 @@ docker build -t factory-agent-python --build-arg PYTHON=3 images/agent          
 - 고쳐도 되는 경로를 각주에 적으면 일감이 돌지 않음. 각주 밖의 본문에 적음
 - 일감 본문의 `## 범위` 절(제목에 `범위`나 `scope`)에 `고쳐도 되는 경로` 또는 `allowed paths`로 시작하는 항목을 두면 에이전트가 그 밖을 고쳤을 때 올리지 않고 `escalated`로 멈춤
   - 패턴은 그 줄에서 백틱으로 감싼 값만 읽음(``- 고쳐도 되는 경로: `docs/`, `README.md` ``)
+  - 허용 경로를 적은 흔적이 있는데 읽은 패턴이 없으면(백틱 없음, 이름 뒤에 다른 말, 범위 절 밖, 다른 이름, 주석 안) 접수하지 않고 올바른 형식을 코멘트로 남김. 제한하지 않으려면 그 줄을 지움. 코드 블록 안은 세지 않음(SPEC §5)
   - 고쳐도 되는 경로의 패턴은 보호 경로와 같은 모양을 읽되 넓히지 않음(SPEC §2의 5)
   - 빈 값, 공백이나 제어 문자가 든 값, 256자를 넘는 값이 있으면 접수하지 않고 사유를 코멘트로 남김. 이름에 공백이 든 파일은 그 자리에 `?`를 적음(`docs/my?file.md`)
   - 숨은 글을 지운 뒤 고쳐도 되는 경로가 화면에 보이는 것과 달라지면 접수하지 않음. 본문에 `<!--`를 글자로 적을 때는 코드 블록이나 인라인 코드에 넣음(SPEC §5)
