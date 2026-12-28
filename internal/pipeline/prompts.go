@@ -28,7 +28,7 @@ var (
 func SpecProblem(body string, required []string) string {
 	criteria, titles, found := readCriteria(body)
 	switch {
-	case strings.HasPrefix(body, lostScopeSection), strings.HasPrefix(body, unreadScopeSection):
+	case noteDefined(body), strings.HasPrefix(body, lostScopeSection), strings.HasPrefix(body, unreadScopeSection):
 		return AllowedPathProblem(body)
 	case !found:
 		return "설명에 `## 완료 조건` 절이 없습니다."
@@ -96,7 +96,7 @@ func AllowedPaths(body string) []string {
 	return paths
 }
 
-// AllowedPathProblem은 고쳐도 되는 경로에 패턴으로 볼 수 없는 값이 있거나 적은 경로를 읽지 못했으면 그 사유다. 문제가 없으면 빈 문자열이다.
+// AllowedPathProblem은 각주 정의가 있거나, 고쳐도 되는 경로에 패턴으로 볼 수 없는 값이 있거나, 적은 경로를 읽지 못했으면 그 사유다. 문제가 없으면 빈 문자열이다.
 // 값은 옮겨 적지 않고 몇 번째인지만 적는다.
 func AllowedPathProblem(body string) string {
 	_, problem := readAllowedPaths(body)
@@ -105,38 +105,10 @@ func AllowedPathProblem(body string) string {
 
 func readAllowedPaths(body string) (paths []string, problem string) {
 	paths, problem = scopeOf(proseLines(body))
-	if scopeInNote(noteLines(body)) {
-		problem = noteScopeProblem
+	if noteDefined(body) {
+		problem = noteProblem
 	}
 	return paths, problem
-}
-
-// noteScopeProblem은 각주에 범위를 적은 일감을 멈추는 사유다.
-const noteScopeProblem = "각주에 적은 `고쳐도 되는 경로`는 읽지 않습니다. 범위는 각주 밖의 본문에 적어 주세요."
-
-// scopeInNote는 각주의 줄에 고쳐도 되는 경로 항목이 있는지다. 어느 절인지와 부르는 각주인지는 보지 않는다.
-// 각주의 범위를 말없이 버리면 사람이 화면에서 본 제한이 풀린 채로 구현이 돈다.
-func scopeInNote(lines iter.Seq[string]) bool {
-	for line := range lines {
-		// 인용, 각주 머리, 목록 기호를 바깥부터 뗀다
-		item := false
-		for {
-			line = strings.TrimLeft(line, " \t")
-			if rest, ok := strings.CutPrefix(line, ">"); ok {
-				line = rest
-			} else if head := footnoteHead.FindString(line); head != "" {
-				line = line[len(head):]
-			} else if m := listItem.FindStringSubmatch(line); m != nil {
-				line, item = m[1], true
-			} else {
-				break
-			}
-		}
-		if item && allowedItem.MatchString(line) {
-			return true
-		}
-	}
-	return false
 }
 
 // scopeOf는 코드 블록과 각주 밖의 줄에서 고쳐도 되는 경로와 그 문제를 읽는다.

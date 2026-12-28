@@ -14,19 +14,13 @@ import (
 
 // GitHub 화면에 나오지 않지만 주석, 보이지 않는 문자, 링크 정의가 아닌 것을 찾는다(SPEC §5).
 // 링크 제목, 빈칸이 든 링크·그림의 주소, 빈칸이 든 그림의 대체 글, HTML 태그의 속성, `<? ?>` 같은 주석 밖의 HTML,
-// 코드 블록 머리의 언어 이름 뒤 글, 부르지 않는 각주와 이름이 같은 둘째 각주, 표의 머리글보다 많은 칸이다.
-// 코드 블록의 언어 이름, HTML 태그 이름, 각주 이름은 유니코드 빈칸에서 끝난 것으로 본다.
+// 코드 블록 머리의 언어 이름 뒤 글, 표의 머리글보다 많은 칸이다.
+// 코드 블록의 언어 이름과 HTML 태그 이름은 유니코드 빈칸에서 끝난 것으로 본다. 각주 정의가 있는 일감은 지우지 않고 멈춘다(notes.go).
 
 // markup은 Markdown의 문단과 HTML 블록을 읽어 찾은 것이다.
 type markup struct {
-	hidden []span     // 화면에 나오지 않아 지울 구간
-	html   []span     // 문장 안의 태그와 `<? ?>`. 안에 적은 `<!--`가 화면에서 주석을 열 수 있다
-	calls  []noteCall // 화면에 나오는 각주 부르기
-}
-
-type noteCall struct {
-	label string
-	at    int
+	hidden []span // 화면에 나오지 않아 지울 구간
+	html   []span // 문장 안의 태그와 `<? ?>`. 안에 적은 `<!--`가 화면에서 주석을 열 수 있다
 }
 
 // shownAttributes는 태그에 남기는 속성이다. 값에 빈칸이 있으면 이것도 지운다.
@@ -40,8 +34,6 @@ var (
 	upperDeclaration = regexp.MustCompile(`^<![A-Z]+[ \t\n]`)
 	declaration      = regexp.MustCompile(`(?s)^<(?:\?.*?\?>|!\[CDATA\[.*?\]\]>|![A-Za-z][^>]*>)`)
 	linkLabel        = regexp.MustCompile(`^\[(?:\\(?s:.)|[^\[\]\\])*\]`)
-	noteStart        = regexp.MustCompile(`^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*(\[\^([^\] \t]+)\]:)`)
-	nextNote         = regexp.MustCompile(`^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*\[\^([^\] \t]+)\]:`)
 	continuation     = regexp.MustCompile(`^[ \t]*(?:>[ \t]*)*`)
 	// 여는 울타리. 뒤의 첫 낱말이 언어 이름이다
 	fenceHead = regexp.MustCompile("(?:`{3,}|~{3,})[ \t]*")
@@ -53,7 +45,6 @@ var (
 type segment struct {
 	text []byte
 	at   []int
-	note bool // 각주 안이다
 }
 
 func (s *segment) add(text string, skip []span, from, to int) {
@@ -83,7 +74,6 @@ func segments(text string, lines []textLine, raw bool, skip []span) (out []segme
 			continue
 		}
 		var s segment
-		s.note = first.note
 		s.add(text, skip, first.start+len(blockPrefix.FindString(text[first.start:first.end])), first.end)
 		row := func(i int) bool { return i < len(lines) && lines[i].table }
 		if !raw && (row(n) || row(n+1)) {
@@ -118,7 +108,7 @@ func cells(row segment, shown int) (out []segment, extra []span) {
 		if i < len(row.text) && (row.text[i] != '|' || i > 0 && row.text[i-1] == '\\') {
 			continue
 		}
-		out = append(out, segment{row.text[from:i], row.at[from:i], row.note})
+		out = append(out, segment{row.text[from:i], row.at[from:i]})
 		from = i + 1
 		if len(out) == shown && i < len(row.text) {
 			end := len(bytes.TrimRight(row.text, " \t"))
@@ -131,31 +121,14 @@ func cells(row segment, shown int) (out []segment, extra []span) {
 	return out, extra
 }
 
-// noteHead는 각주를 여는 줄에서 연 각주 이름의 자리다. 한 줄에 겹쳐 열 수 있다.
-func noteHead(line string) []span {
-	head := noteStart.FindStringSubmatchIndex(line)
-	if head == nil {
-		return nil
-	}
-	labels := []span{{head[4], head[5]}}
-	for at := head[3]; ; {
-		next := nextNote.FindStringSubmatchIndex(line[at:])
-		if next == nil {
-			return labels
-		}
-		labels = append(labels, span{at + next[2], at + next[3]})
-		at += next[1]
-	}
-}
-
 // unfolded는 유니코드의 대소문자 접기에는 있지만 GitHub은 접지 않는 새 글자다.
 var unfolded = &unicode.RangeTable{
 	R16: []unicode.Range16{{0x1c89, 0x1c89, 1}, {0x1c90, 0x1cbf, 1}, {0x2c2f, 0x2c2f, 1}, {0xa7b8, 0xa7f5, 1}},
 	R32: []unicode.Range32{{0x10570, 0x10595, 1}, {0x10d50, 0x10d65, 1}, {0x16e40, 0x16e5f, 1}, {0x16ea0, 0x16eb8, 1}},
 }
 
-// foldCase는 각주와 링크의 이름을 비교하는 꼴이다. GitHub처럼 유니코드 전체 대소문자 접기를 한다(`ß`와 `SS`는 같은 이름이다).
-// 각주의 부름, 정의, 둘째 정의와 링크의 부름, 정의를 모두 이것으로 비교한다.
+// foldCase는 링크의 이름을 비교하는 꼴이다. GitHub처럼 유니코드 전체 대소문자 접기를 한다(`ß`와 `SS`는 같은 이름이다).
+// 링크의 부름과 정의를 모두 이것으로 비교한다.
 func foldCase(label string) string {
 	fold := cases.Fold()
 	var b strings.Builder
@@ -171,25 +144,6 @@ func foldCase(label string) string {
 		}
 	}
 	return b.String()
-}
-
-// openedNotes는 블록을 읽는 코드가 이 줄에서 연 각주의 이름 자리다. 각주를 열지 않은 줄의 같은 글은 이름이 아니다.
-// 이름 모으기, 부른 이름 판정, 둘째 정의 판정이 모두 이것을 쓴다.
-func openedNotes(line string, l textLine) []span {
-	labels := noteHead(line)
-	return labels[:min(l.noted, len(labels))]
-}
-
-// noteNames는 글에 있는 각주의 이름이다.
-func noteNames(text string, lines []textLine) map[string]bool {
-	names := map[string]bool{}
-	for _, l := range lines {
-		line := text[l.start:l.end]
-		for _, label := range openedNotes(line, l) {
-			names[foldCase(line[label.start:label.end])] = true
-		}
-	}
-	return names
 }
 
 // maxLabel은 GitHub이 링크 정의의 이름으로 읽는 가장 긴 길이다.
@@ -266,7 +220,7 @@ const (
 	ticksSwallow                 // ticksCode에 더해 맨 주소가 안의 백틱을 삼킨다
 )
 
-// readings는 문단을 읽는 방식 전부다. 어느 한 방식에서든 화면에 없는 글은 지우고, 모든 방식에서 부른 각주만 부른 것으로 본다.
+// readings는 문단을 읽는 방식 전부다. 어느 한 방식에서든 화면에 없는 글은 지운다.
 // 정의로 보이는 글을 GitHub이 정의로 읽지 않을 수 있어, 정의가 하나도 없다고 보고도 읽는다.
 func readings(defined map[string]bool) []reading {
 	var out []reading
@@ -281,35 +235,17 @@ func readings(defined map[string]bool) []reading {
 	return out
 }
 
-// scanMarkup은 글의 태그, 링크, 각주 부르기를 읽는다. defs는 링크 정의, defined는 그 이름이다. text는 줄바꿈을 LF로 맞춘 글이다.
+// scanMarkup은 글의 태그와 링크를 읽는다. defs는 링크 정의, defined는 그 이름이다. text는 줄바꿈을 LF로 맞춘 글이다.
 func scanMarkup(text string, lines []textLine, defs []linkDefinition, defined map[string]bool) markup {
 	var m markup
 	// 링크 정의로 읽힌 구간은 빼고 읽는다
 	prose, extra := segments(text, lines, false, readAsDefinitions(text, lines, defs))
 	m.hidden = extra
-	notes := noteNames(text, lines)
 	ways := readings(defined)
 	for _, s := range prose {
-		var calls []noteCall
-		for n, way := range ways {
-			found := m.inline(&s, way, notes)
-			if n == 0 {
-				calls = found
-				continue
-			}
-			// 둘 다 앞에서부터다
-			both := calls[:0]
-			for _, c := range calls {
-				for len(found) > 0 && found[0].at < c.at {
-					found = found[1:]
-				}
-				if len(found) > 0 && found[0] == c {
-					both = append(both, c)
-				}
-			}
-			calls = both
+		for _, way := range ways {
+			m.inline(&s, way)
 		}
-		m.calls = append(m.calls, calls...)
 	}
 	blocks, _ := segments(text, lines, true, nil)
 	for _, s := range blocks {
@@ -371,8 +307,8 @@ func (c *codeTicks) size(text string, i, n int) int {
 	return n
 }
 
-// inline은 문단 하나를 앞에서부터 읽고 화면에 나오는 각주 부르기를 낸다. 코드, 태그, 자동 링크가 링크보다 먼저 묶인다(CommonMark).
-func (m *markup) inline(s *segment, way reading, notes map[string]bool) (calls []noteCall) {
+// inline은 문단 하나를 앞에서부터 읽는다. 코드, 태그, 자동 링크가 링크보다 먼저 묶인다(CommonMark).
+func (m *markup) inline(s *segment, way reading) {
 	text := string(s.text)
 	defined := way.defined
 	var open []bracket
@@ -440,7 +376,7 @@ func (m *markup) inline(s *segment, way reading, notes map[string]bool) (calls [
 				// 화면의 HTML은 첫 `-->`에서 주석을 닫는다. 그 뒤는 HTML로 읽힌다
 				if j := strings.Index(rest[2:size], commentClose); j >= 0 {
 					if from := i + 2 + j + len(commentClose); from < i+size {
-						m.block(&segment{s.text[from : i+size], s.at[from : i+size], s.note})
+						m.block(&segment{s.text[from : i+size], s.at[from : i+size]})
 					}
 				}
 			}
@@ -512,7 +448,7 @@ func (m *markup) inline(s *segment, way reading, notes map[string]bool) (calls [
 					end += len(ref)
 				}
 			} else {
-				// GitHub은 `[^` 뒤에서 글자가 이어지는 데까지만 각주 이름으로 읽고 `]`까지의 나머지는 내지 않는다
+				// GitHub은 `[^` 뒤에서 글자가 이어지는 데까지만 내고 `]`까지의 나머지는 내지 않는다. 각주 정의가 없어도 같다
 				read := label
 				if b.cut >= 0 {
 					read = text[b.at+1 : b.cut]
@@ -525,16 +461,6 @@ func (m *markup) inline(s *segment, way reading, notes map[string]bool) (calls [
 						drop(b.at+1+len(read), i)
 					}
 					node(b.at) // 각주 부르기도 글자가 아니다
-					if written := read[len(caret):]; written != "" && !strings.ContainsAny(written, " \t") {
-						name := foldCase(written)
-						// 각주 이름의 유니코드 빈칸 뒤 글은 화면에 나오지 않는다. 각주가 없으면 글자 그대로 보인다
-						if at := strings.IndexFunc(read, unicode.IsSpace); at >= 0 && notes[name] {
-							drop(b.at+1+at, b.at+1+len(read))
-						}
-						if !b.image && !s.note {
-							calls = append(calls, noteCall{name, s.at[i]})
-						}
-					}
 				}
 				i++
 				continue
@@ -551,7 +477,6 @@ func (m *markup) inline(s *segment, way reading, notes map[string]bool) (calls [
 			i++
 		}
 	}
-	return calls
 }
 
 // domainStart는 맨 주소의 호스트가 될 수 있는 글자로 시작하는지다. 아니면 GitHub은 주소로 읽지 않는다.
@@ -772,71 +697,4 @@ func (m *markup) block(s *segment) {
 			i++
 		}
 	}
-}
-
-// hiddenNotes는 화면에 나오지 않는 각주의 줄이다. 부르지 않는 각주와 이름이 같은 둘째 각주다.
-// 남는 각주도 이름의 유니코드 빈칸 뒤 글은 지운다.
-// called는 각주 밖의 화면에 나오는 자리에서 부른 이름이다. 다른 각주 안에서만 부른 각주도 지운다.
-// 각주는 겹쳐 열린다. 줄의 글은 가장 안쪽 각주의 것이다. 이름이 같으면 GitHub은 먼저 닫힌 각주를 내므로 안쪽이 바깥을 이긴다.
-func hiddenNotes(text string, lines []textLine, called map[string]bool) []span {
-	var names []string // 각주마다의 이름
-	first := map[string]int{}
-	var open []int
-	closeTo := func(depth int) {
-		for len(open) > depth {
-			n := open[len(open)-1]
-			open = open[:len(open)-1]
-			if _, ok := first[names[n]]; !ok {
-				first[names[n]] = n
-			}
-		}
-	}
-	type noteLine struct {
-		labels []span // 이 줄에서 연 각주의 이름 자리
-		notes  []int  // 그 각주
-		inner  int    // 가장 안쪽 각주. 각주 밖이면 -1
-	}
-	read := make([]noteLine, len(lines))
-	for i, l := range lines {
-		labels := openedNotes(text[l.start:l.end], l)
-		closeTo(l.depth - len(labels))
-		r := noteLine{labels: labels, inner: -1}
-		for _, label := range labels {
-			names = append(names, foldCase(text[l.start+label.start:l.start+label.end]))
-			open = append(open, len(names)-1)
-			r.notes = append(r.notes, len(names)-1)
-		}
-		if len(open) > 0 {
-			r.inner = open[len(open)-1]
-		}
-		read[i] = r
-	}
-	closeTo(0)
-	shown := func(n int) bool { return called[names[n]] && first[names[n]] == n }
-
-	var out []span
-	for i, l := range lines {
-		r := read[i]
-		line := text[l.start:l.end]
-		for k, label := range r.labels {
-			if at := strings.IndexFunc(line[label.start:label.end], unicode.IsSpace); at >= 0 {
-				out = append(out, span{l.start + label.start + at, l.start + label.end})
-			}
-			// 화면에 없는 바깥 각주는 머리만 지운다. 뒤의 글은 안쪽 각주의 것이다
-			if !shown(r.notes[k]) && r.notes[k] != r.inner {
-				out = append(out, span{l.start + label.start - len("[^"), l.start + label.end + len("]:")})
-			}
-		}
-		if r.inner < 0 || shown(r.inner) {
-			continue
-		}
-		from := 0
-		if len(r.labels) > 0 {
-			from = r.labels[len(r.labels)-1].start - len("[^")
-		}
-		if from < len(line) {
-			out = append(out, span{l.start + from, l.end})
-		}
-	}
-	return out
 }

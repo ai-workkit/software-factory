@@ -254,8 +254,9 @@ func TestRun_LostScopeStopsBeforeAgent(t *testing.T) {
 	}
 }
 
-// 각주에 범위를 적은 일감은 범위 검사 없이 돌지 않게 구현 전에 멈춘다. 본문에 범위가 있어도, 지우는 글이 각주를 삼켜도 같다.
-func TestRun_NoteScopeStopsBeforeAgent(t *testing.T) {
+// 각주 정의가 있는 일감은 에이전트를 부르기 전에 멈추고 사유를 남긴다. 각주에 범위를 적은 것, 본문에 범위가 있는 것,
+// 지우는 글이 각주를 삼키는 것도 같다. 명세 검사를 켜도 검사 세션을 부르지 않는다.
+func TestRun_NoteDefinitionStopsBeforeAgent(t *testing.T) {
 	t.Parallel()
 	d, f := setup(t, scoped("T-1", "`hello.txt`"))
 	d.Agent = filesAgent(f, map[string]string{"hello.txt": "ok\n"})
@@ -268,19 +269,53 @@ func TestRun_NoteScopeStopsBeforeAgent(t *testing.T) {
 		plain + "\n## 범위\n\n[^x]: - 고쳐도 되는 경로: `hello.txt`\n",
 		"본문[^x]\n\n" + shown + note,
 		"본문[^x] 글 <!--\n" + note + "\n끝 -->\n\n" + plain,
+		shown + "\n[^x]: 설명\n",
+		shown + "\n<!--\n[^x]: 설명\n-->\n",
 	} {
-		task.Body, task.Status = body, core.StatusReady
-		f.tracker.tasks["T-1"] = task
-		res, err := Run(t.Context(), d, "T-1")
-		if err != nil || res.Outcome != core.OutcomeSkipped || !strings.Contains(res.Detail, "각주 밖의 본문에") || len(f.prompts) != 0 {
-			t.Fatalf("%q: 결과 = %+v, 오류 = %v, 에이전트 %d번", body, res, err, len(f.prompts))
+		for _, checker := range []core.Agent{nil, d.Agent} {
+			d.SpecChecker = checker
+			task.Body, task.Status = body, core.StatusReady
+			f.tracker.tasks["T-1"] = task
+			res, err := Run(t.Context(), d, "T-1")
+			if err != nil || res.Outcome != core.OutcomeSkipped || res.Detail != noteProblem || len(f.prompts) != 0 {
+				t.Fatalf("%q: 결과 = %+v, 오류 = %v, 에이전트 %d번", body, res, err, len(f.prompts))
+			}
 		}
 	}
 
-	task.Body, task.Status = shown+"\n[^x]: 설명\n", core.StatusReady
+	d.SpecChecker = nil
+	task.Body, task.Status = shown+"\n정의 없는 글[^x]\n", core.StatusReady
 	f.tracker.tasks["T-1"] = task
 	if res, err := Run(t.Context(), d, "T-1"); err != nil || res.Outcome != core.OutcomePublished {
-		t.Fatalf("각주에 경로 항목이 없는 실행 = %+v, 오류 = %v", res, err)
+		t.Fatalf("정의가 없는 실행 = %+v, 오류 = %v", res, err)
+	}
+}
+
+// 올린 뒤의 수정 요청이나 본문에 각주 정의가 생기면 재작업이 에이전트를 부르기 전에 멈춘다.
+func TestRework_NoteDefinitionStopsBeforeAgent(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ body, feedback string }{
+		"수정 요청":         {"", "고쳐 주세요[^x]\n\n[^x]: 설명"},
+		"수정 요청의 주석 안":   {"", "고쳐 주세요\n\n<!--\n[^x]: 설명\n-->"},
+		"수정 요청 머리의 BOM": {"", "\ufeff[^x]: 설명"},
+		"본문":            {"\n[^x]: 설명\n", "고쳐 주세요"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d, f := setup(t, scoped("T-1", "`hello.txt`"))
+			d.Agent = filesAgent(f, map[string]string{"hello.txt": "ok\n"})
+			if res, err := Run(t.Context(), d, "T-1"); err != nil || res.Outcome != core.OutcomePublished {
+				t.Fatalf("첫 실행 = %+v, 오류 = %v", res, err)
+			}
+			task := f.tracker.tasks["T-1"]
+			task.Body += c.body
+			f.tracker.tasks["T-1"] = task
+			f.feedback = []core.Feedback{{Author: "me", Body: c.feedback}}
+			results, err := Poll(t.Context(), d, 0)
+			if res := results["T-1"]; err != nil || res.Outcome != core.OutcomeBlocked || !strings.Contains(res.Detail, noteProblem) || len(f.prompts) != 1 {
+				t.Fatalf("재작업 = %+v, 오류 = %v, 에이전트 %d번", results, err, len(f.prompts))
+			}
+		})
 	}
 }
 
@@ -348,9 +383,19 @@ func TestSpecCheck_UnreadScopeStopsBeforeAnyAgent(t *testing.T) {
 // 처음부터 다시 하는 실행은 관문을 지나지 않는다. 그때도 두 에이전트를 모두 부르지 않는다.
 func TestResume_UnreadScopeStopsBeforeAnyAgent(t *testing.T) {
 	t.Parallel()
+	resumeStops(t, unreadScopeBody, "읽은 패턴이 없습니다")
+}
+
+func TestResume_NoteDefinitionStopsBeforeAnyAgent(t *testing.T) {
+	t.Parallel()
+	resumeStops(t, "\n[^x]: 설명\n", noteProblem)
+}
+
+func resumeStops(t *testing.T, added, why string) {
+	t.Helper()
 	task := ready("T-1")
 	task.Status = core.StatusInProgress
-	task.Body += unreadScopeBody
+	task.Body += added
 	d, f := setup(t, task)
 	calls := 0
 	d.SpecChecker = checker(&calls, readyAnswer)
@@ -363,7 +408,7 @@ func TestResume_UnreadScopeStopsBeforeAnyAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	results, err := Resume(t.Context(), d)
-	if res := results["T-1"]; err != nil || res.Outcome != core.OutcomeBlocked || !strings.Contains(res.Detail, "읽은 패턴이 없습니다") || calls != 0 {
+	if res := results["T-1"]; err != nil || res.Outcome != core.OutcomeBlocked || !strings.Contains(res.Detail, why) || calls != 0 {
 		t.Fatalf("결과 = %+v, 오류 = %v, 검사 %d회", results, err, calls)
 	}
 	noPush(t, f)

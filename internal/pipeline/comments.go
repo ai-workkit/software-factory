@@ -14,8 +14,6 @@ type textLine struct {
 	join  bool // 앞줄과 같은 문단이나 HTML 블록에 든다
 	note  bool // 각주 안이다
 	table bool // 표의 구분 줄이나 내용 줄이다
-	noted int  // 이 줄에서 연 각주 수
-	depth int  // 이 줄을 감싼 각주의 수
 }
 
 // readLines는 줄바꿈을 LF로 맞춘 글의 줄마다 블록을 읽는다.
@@ -25,7 +23,7 @@ func readLines(text string) []textLine {
 	at := 0
 	for line := range strings.SplitSeq(text, "\n") {
 		kind := b.next(line)
-		out = append(out, textLine{span{at, at + len(line)}, kind, b.raw, b.join, b.inNote(), b.table, b.noted, b.noteDepth()})
+		out = append(out, textLine{span{at, at + len(line)}, kind, b.raw, b.join, b.inNote(), b.table})
 		at += len(line) + 1
 	}
 	return out
@@ -36,7 +34,6 @@ func readLines(text string) []textLine {
 type comment struct {
 	span
 	shown int
-	open  bool // HTML 블록에서 열고 닫지 않았다
 }
 
 const (
@@ -65,9 +62,7 @@ func markdownComments(text string, lines []textLine) []comment {
 		inside := slices.IndexFunc(code, func(s span) bool { return s.start <= start && start < s.end })
 		switch {
 		case line.raw:
-			var closed bool
-			c.end, closed = rawCommentEnd(text, lines[n:], start)
-			c.open = !closed && !line.note
+			c.end = rawCommentEnd(text, lines[n:], start)
 			c.shown = min(c.end, blockEnd(lines[n:]))
 		case line.kind == lineCode:
 			at = start + len(commentOpen)
@@ -84,7 +79,7 @@ func markdownComments(text string, lines []textLine) []comment {
 			continue
 		case slices.ContainsFunc(html, func(s span) bool { return s.start < start && start < s.end }):
 			// 태그 속성이나 `<? ?>`에 적은 `<!--`가 화면의 HTML에서 주석을 열 수 있다. HTML 블록의 `-->`만 닫는다
-			c.end, _ = rawCommentEnd(text, lines[n:], start)
+			c.end = rawCommentEnd(text, lines[n:], start)
 		default:
 			if j := strings.Index(text[start+len(commentOpen):], commentClose); j >= 0 {
 				c.end = start + len(commentOpen) + j + len(commentClose)
@@ -103,11 +98,11 @@ func markdownComments(text string, lines []textLine) []comment {
 // rawCommentEnd는 HTML 블록에서 연 주석의 끝이다. 문장이나 코드에 적은 `-->`는 화면의 HTML에서 `--&gt;`가 되어 주석을 닫지 못한다.
 // GitHub은 각주를 글의 끝으로 옮기거나 내지 않으므로 각주의 `-->`는 본문의 주석을, 본문의 `-->`는 각주의 주석을 닫지 못한다.
 // 다른 각주와의 순서는 부르는 차례라서 각주의 주석은 같은 블록 안에서만 닫힌 것으로 본다.
-// lines의 첫 줄에 start가 있다. 닫지 못했으면 closed가 거짓이고 글의 끝이다.
-func rawCommentEnd(text string, lines []textLine, start int) (end int, closed bool) {
+// lines의 첫 줄에 start가 있다.
+func rawCommentEnd(text string, lines []textLine, start int) int {
 	for _, whole := range []string{"<!-->", "<!--->"} {
 		if strings.HasPrefix(text[start:], whole) {
-			return start + len(whole), true
+			return start + len(whole)
 		}
 	}
 	at := start + len(commentOpen)
@@ -117,11 +112,11 @@ func rawCommentEnd(text string, lines []textLine, start int) (end int, closed bo
 		}
 		if from := max(l.start, at); l.raw && l.note == lines[0].note && from <= l.end {
 			if j := strings.Index(text[from:l.end], commentClose); j >= 0 {
-				return from + j + len(commentClose), true
+				return from + j + len(commentClose)
 			}
 		}
 	}
-	return len(text), false
+	return len(text)
 }
 
 // rawCommentStart는 end 앞의 HTML 블록에서 처음 여는 주석의 자리다. 없으면 end다.
@@ -240,19 +235,13 @@ func codeSize(s string, n int) int {
 const (
 	lostScopeItem    = "고쳐도 되는 경로: (화면과 다름)"
 	lostScopeSection = "## 범위\n\n- " + lostScopeItem + "\n\n"
-	// noteScopeSection은 지운 글에 각주의 범위가 남지 않았을 때 앞에 붙여 scopeInNote가 알아보게 한다.
-	noteScopeSection = "[^범위]:\n    - 고쳐도 되는 경로: (각주에 있음)\n\n"
 )
 
 // keepScope는 clean의 범위가 화면에 보이는 것과 다르면 lostScopeSection을 앞에 붙인다.
 // 허용 경로가 사라지면 범위를 검사하지 않으므로, 사람이 본 제한이 풀린 채로 구현이 돌게 된다.
 func keepScope(raw, clean string) string {
 	text := normalizeNewlines(raw)
-	// 화면의 각주에 있던 범위가 지운 뒤에는 각주 밖의 `| ` 줄이 되어도 멈춘다
-	if scopeInNote(shownLines(text, true)) && !scopeInNote(noteLines(clean)) {
-		return noteScopeSection + clean
-	}
-	shown, problem := scopeOf(shownLines(text, false))
+	shown, problem := scopeOf(shownLines(text))
 	if len(shown) == 0 && problem == "" {
 		return clean
 	}
@@ -263,9 +252,9 @@ func keepScope(raw, clean string) string {
 	return lostScopeSection + clean
 }
 
-// shownLines는 화면에서 코드 블록 밖에 있는 줄이다. inNote면 각주 안의 줄만, 아니면 각주 밖의 줄만이다. 화면에서 지워지는 것이 확실한 주석만 뺀다.
+// shownLines는 화면에서 코드 블록과 각주 밖에 있는 줄이다. 화면에서 지워지는 것이 확실한 주석만 뺀다.
 // 제목과 목록 항목은 문장 안의 주석을 끊으므로 짝이 없는 `<!--` 뒤에서도 화면에 나온다.
-func shownLines(text string, inNote bool) iter.Seq[string] {
+func shownLines(text string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		lines := readLines(text)
 		var cuts []span
@@ -282,7 +271,7 @@ func shownLines(text string, inNote bool) iter.Seq[string] {
 					end = lines[n].end
 				}
 			}
-			if first.kind != lineProse || first.note != inNote {
+			if first.kind != lineProse || first.note {
 				continue
 			}
 			var here []span

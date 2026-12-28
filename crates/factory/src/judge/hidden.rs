@@ -9,7 +9,7 @@ use regex::Regex;
 
 use super::blocks::{keep_in_code, read_lines};
 use super::comments::markdown_comments;
-use super::unseen::{fold_case, hidden_notes, scan_markup, spaced, CHECKBOX};
+use super::unseen::{fold_case, scan_markup, spaced, CHECKBOX};
 use super::{blank, re};
 
 /// 줄 앞의 들여쓰기, 인용 표시, 목록 기호, 각주 머리. 링크 정의는 이 안쪽에서도 화면에 나오지 않는다.
@@ -45,7 +45,7 @@ fn quoted(open: &str, marks: &str, end: &str) -> String {
 }
 
 /// 사람 눈에 보이지 않는 글을 지운다. `strip_hidden`이 지우는 것에 더해 화면에 나오지 않는 링크 정의, 링크 제목,
-/// 태그 속성, 각주 같은 글을 지운다(`unseen`).
+/// 태그 속성 같은 글을 지운다(`unseen`).
 /// 일감 화면에서 안 보이는 글이 에이전트에게만 읽히는 일을 막는다.
 ///
 /// 코드 블록과 인라인 코드 안의 `<!--`는 화면에 나오므로 주석으로 보지 않는다(`markdown_comments`).
@@ -54,20 +54,14 @@ fn quoted(open: &str, marks: &str, end: &str) -> String {
 pub fn sanitize(s: &str) -> String {
     let text = normalize_newlines(s);
     let lines = read_lines(&text);
-    let comments = markdown_comments(&text, &lines);
-    // HTML 블록에서 열고 닫지 않은 주석은 화면의 글 끝까지 삼킨다. 글 끝에 붙는 각주도 나오지 않는다
-    let swallowed = comments.iter().any(|c| c.open);
-    let comments: Vec<Range<usize>> = comments.into_iter().map(|c| c.span).collect();
+    let comments: Vec<Range<usize>> = markdown_comments(&text, &lines)
+        .into_iter()
+        .map(|c| c.span)
+        .collect();
     let defs = definitions(&text, &comments);
     let defined = defs.iter().map(|d| fold_label(&d.label)).collect();
     let found = scan_markup(&text, &lines, &defs, &defined);
-    let in_definition = |at: usize| defs.iter().any(|d| d.span.contains(&at));
     let mut spans = found.hidden;
-    let called = found.calls.into_iter().filter(|(_, at)| {
-        !swallowed && !comments.iter().chain(&spans).any(|c| c.contains(at)) && !in_definition(*at)
-    });
-    let called: HashSet<String> = called.map(|(label, _)| label).collect();
-    spans.extend(hidden_notes(&text, &lines, &called));
     spans.extend(comments);
     spans.extend(hidden_definitions(&text, defs, &spans));
     let clean = strip_spans(s, spans.clone());

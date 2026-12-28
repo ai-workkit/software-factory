@@ -22,7 +22,7 @@ func StripHidden(s string) string {
 }
 
 // Sanitize는 Markdown으로 그리는 글에서 사람 눈에 보이지 않는 글을 지운다.
-// StripHidden이 지우는 것에 더해 화면에 나오지 않는 링크 정의, 링크 제목, 태그 속성, 각주 같은 글을 지운다(unseen.go).
+// StripHidden이 지우는 것에 더해 화면에 나오지 않는 링크 정의, 링크 제목, 태그 속성 같은 글을 지운다(unseen.go).
 // 일감 화면에서 안 보이는 글이 에이전트에게만 읽히는 일을 막는다.
 // 코드 블록과 인라인 코드 안의 `<!--`는 화면에 나오므로 주석으로 보지 않는다(markdownComments).
 // 화면에서 코드 블록 안이던 줄은 지운 뒤에도 코드 블록 밖의 글로 읽히지 않는다(keepInCode).
@@ -30,11 +30,8 @@ func Sanitize(s string) string {
 	text := normalizeNewlines(s)
 	lines := readLines(text)
 	var comments []span
-	// HTML 블록에서 열고 닫지 않은 주석은 화면의 글 끝까지 삼킨다. 글 끝에 붙는 각주도 나오지 않는다
-	swallowed := false
 	for _, c := range markdownComments(text, lines) {
 		comments = append(comments, c.span)
-		swallowed = swallowed || c.open
 	}
 	// 주석, 링크 정의, 나머지 숨은 글은 모두 원래 글에서 찾아 함께 지운다. 하나를 먼저 지우면 겹친 자리에서 나머지의 모양이 깨져 숨은 글이 남는다.
 	defs := definitions(text, comments)
@@ -43,21 +40,7 @@ func Sanitize(s string) string {
 		defined[foldLabel(d.label)] = true
 	}
 	found := scanMarkup(text, lines, defs, defined)
-	within := func(spans []span, at int) bool {
-		return slices.ContainsFunc(spans, func(s span) bool { return s.start <= at && at < s.end })
-	}
-	var whole []span
-	for _, d := range defs {
-		whole = append(whole, d.span)
-	}
-	inline := found.hidden
-	called := map[string]bool{}
-	for _, c := range found.calls {
-		if !swallowed && !within(comments, c.at) && !within(whole, c.at) && !within(inline, c.at) {
-			called[c.label] = true
-		}
-	}
-	unseen := slices.Concat(comments, inline, hiddenNotes(text, lines, called))
+	unseen := slices.Concat(comments, found.hidden)
 	spans := append(hiddenDefinitions(text, defs, unseen), unseen...)
 	removed := make([]bool, len(s))
 	for _, sp := range spans {

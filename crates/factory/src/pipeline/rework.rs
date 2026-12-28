@@ -10,7 +10,7 @@ use crate::io::workspace::branch_for;
 use crate::judge::outgoing::Masked;
 use crate::judge::plan::{ci_rework, rework_candidates, CiRework};
 use crate::judge::prompt::format_feedback;
-use crate::judge::spec::visible;
+use crate::judge::spec::{mark_feedback_notes, visible};
 use crate::roles::Cancel;
 
 const HEAD_CI_LIMIT: &str = "CI 재작업 상한";
@@ -69,7 +69,10 @@ impl Deps {
                 human: &human,
                 ci_sha,
             };
-            let (result, limited) = self.told(id, self.start(cx, &visible(task), begin));
+            // implement가 에이전트를 부르기 전에 멈춘다
+            let raws = request.items.iter().map(|f| f.body.as_str());
+            let seen = mark_feedback_notes(visible(task), raws);
+            let (result, limited) = self.told(id, self.start(cx, &seen, begin));
             results.insert(id.clone(), result);
             if limited {
                 return Ok(Agents::Limited);

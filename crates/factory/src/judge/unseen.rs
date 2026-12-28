@@ -1,10 +1,10 @@
 //! GitHub 화면에 나오지 않지만 주석, 보이지 않는 문자, 링크 정의가 아닌 것 찾기(SPEC §5). Go `internal/pipeline/unseen.go`와 같다.
 //!
 //! 링크 제목, 빈칸이 든 링크·그림의 주소, 빈칸이 든 그림의 대체 글, HTML 태그의 속성, `<? ?>` 같은 주석 밖의 HTML,
-//! 코드 블록 머리의 언어 이름 뒤 글, 부르지 않는 각주와 이름이 같은 둘째 각주, 표의 머리글보다 많은 칸이다.
-//! 코드 블록의 언어 이름, HTML 태그 이름, 각주 이름은 유니코드 빈칸에서 끝난 것으로 본다.
+//! 코드 블록 머리의 언어 이름 뒤 글, 표의 머리글보다 많은 칸이다.
+//! 코드 블록의 언어 이름과 HTML 태그 이름은 유니코드 빈칸에서 끝난 것으로 본다. 각주 정의가 있는 일감은 지우지 않고 멈춘다(`notes`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -22,8 +22,6 @@ pub(super) struct Markup {
     pub hidden: Vec<Range<usize>>,
     /// 문장 안의 태그와 `<? ?>`. 안에 적은 `<!--`가 화면에서 주석을 열 수 있다
     pub html: Vec<Range<usize>>,
-    /// 화면에 나오는 각주 부르기의 이름과 자리
-    pub calls: Vec<(String, usize)>,
 }
 
 /// 태그에 남기는 속성이다. 값에 빈칸이 있으면 이것도 지운다.
@@ -56,12 +54,6 @@ static NOTE_CARET: LazyLock<Regex> =
 static DECLARATION: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?s)^<(?:\?.*?\?>|!\[CDATA\[.*?\]\]>|![A-Za-z][^>]*>)"));
 static LINK_LABEL: LazyLock<Regex> = LazyLock::new(|| re(r"^\[(?:\\(?s:.)|[^\[\]\\])*\]"));
-static NOTE_START: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*(\[\^([^\] \t]+)\]:)")
-});
-static NEXT_NOTE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)))*[ \t]*\[\^([^\] \t]+)\]:")
-});
 static CONTINUATION: LazyLock<Regex> = LazyLock::new(|| re(r"^[ \t]*(?:>[ \t]*)*"));
 /// 여는 울타리. 뒤의 첫 낱말이 언어 이름이다
 static FENCE_HEAD: LazyLock<Regex> = LazyLock::new(|| re(r"(?:`{3,}|~{3,})[ \t]*"));
@@ -80,8 +72,6 @@ pub(super) fn spaced(s: &str) -> bool {
 struct Segment {
     text: String,
     at: Vec<usize>,
-    /// 각주 안이다
-    note: bool,
 }
 
 impl Segment {
@@ -131,10 +121,7 @@ fn segments(
             n += 1;
             continue;
         }
-        let mut s = Segment {
-            note: first.note,
-            ..Segment::default()
-        };
+        let mut s = Segment::default();
         let prefix = BLOCK_PREFIX.find(&text[first.span.clone()]);
         s.add(
             text,
@@ -183,7 +170,6 @@ fn cells(row: &Segment, shown: usize, out: &mut Vec<Segment>, extra: &mut Vec<Ra
         out.push(Segment {
             text: row.text[from..i].to_string(),
             at: row.at[from..i].to_vec(),
-            note: row.note,
         });
         from = i + 1;
         count += 1;
@@ -195,32 +181,6 @@ fn cells(row: &Segment, shown: usize, out: &mut Vec<Segment>, extra: &mut Vec<Ra
             break;
         }
     }
-}
-
-/// 각주를 여는 줄에서 연 각주 이름의 자리다. 한 줄에 겹쳐 열 수 있다.
-fn note_head(line: &str) -> Vec<Range<usize>> {
-    let head = NOTE_START.captures(line);
-    let Some((mark, label)) = head.and_then(|h| h.get(1).zip(h.get(2))) else {
-        return Vec::new();
-    };
-    let mut labels = vec![label.range()];
-    let mut at = mark.end();
-    while let Some((whole, inner)) = NEXT_NOTE
-        .captures(&line[at..])
-        .and_then(|n| n.get(0).zip(n.get(1)))
-    {
-        labels.push(at + inner.start()..at + inner.end());
-        at += whole.end();
-    }
-    labels
-}
-
-/// 블록을 읽는 코드가 이 줄에서 연 각주의 이름 자리다. 각주를 열지 않은 줄의 같은 글은 이름이 아니다.
-/// 이름 모으기, 부른 이름 판정, 둘째 정의 판정이 모두 이것을 쓴다.
-fn opened_notes(line: &str, l: &TextLine) -> Vec<Range<usize>> {
-    let mut labels = note_head(line);
-    labels.truncate(l.noted);
-    labels
 }
 
 /// 유니코드의 대소문자 접기에는 있지만 GitHub은 접지 않는 새 글자인지다.
@@ -243,20 +203,6 @@ pub(super) fn fold_case(label: &str) -> String {
         }
     }
     name
-}
-
-/// 글에 있는 각주의 이름이다.
-fn note_names(text: &str, lines: &[TextLine]) -> HashSet<String> {
-    let mut names = HashSet::new();
-    for l in lines {
-        let line = &text[l.span.clone()];
-        names.extend(
-            opened_notes(line, l)
-                .into_iter()
-                .map(|r| fold_case(&line[r])),
-        );
-    }
-    names
 }
 
 /// GitHub이 링크 정의의 이름으로 읽는 가장 긴 길이다.
@@ -337,7 +283,7 @@ enum TickRule {
     Swallow,
 }
 
-/// 문단을 읽는 방식 전부다. 어느 한 방식에서든 화면에 없는 글은 지우고, 모든 방식에서 부른 각주만 부른 것으로 본다.
+/// 문단을 읽는 방식 전부다. 어느 한 방식에서든 화면에 없는 글은 지운다.
 /// 정의로 보이는 글을 GitHub이 정의로 읽지 않을 수 있어, 정의가 하나도 없다고(`none`) 보고도 읽는다.
 fn readings<'a>(defined: &'a HashSet<String>, none: &'a HashSet<String>) -> Vec<Reading<'a>> {
     let mut out = Vec::new();
@@ -355,7 +301,7 @@ fn readings<'a>(defined: &'a HashSet<String>, none: &'a HashSet<String>) -> Vec<
     out
 }
 
-/// 글의 태그, 링크, 각주 부르기를 읽는다. `defined`는 링크 정의가 있는 이름이다. `text`는 줄바꿈을 LF로 맞춘 글이다.
+/// 글의 태그와 링크를 읽는다. `defined`는 링크 정의가 있는 이름이다. `text`는 줄바꿈을 LF로 맞춘 글이다.
 pub(super) fn scan_markup(
     text: &str,
     lines: &[TextLine],
@@ -367,24 +313,12 @@ pub(super) fn scan_markup(
     let skip = read_as_definitions(text, lines, defs);
     let (prose, extra) = segments(text, lines, false, &skip);
     m.hidden = extra;
-    let notes = note_names(text, lines);
     let none = HashSet::new();
     let ways = readings(defined, &none);
     for s in prose {
-        let mut calls: Option<Vec<(String, usize)>> = None;
         for way in &ways {
-            let found = m.inline(&s, way, &notes);
-            match &mut calls {
-                None => calls = Some(found),
-                // 둘 다 앞에서부터다
-                Some(both) => both.retain(|c| {
-                    found
-                        .binary_search_by_key(&c.1, |f| f.1)
-                        .is_ok_and(|i| found[i] == *c)
-                }),
-            }
+            m.inline(&s, way);
         }
-        m.calls.extend(calls.unwrap_or_default());
     }
     for s in segments(text, lines, true, &[]).0 {
         m.block(&s);
@@ -598,16 +532,10 @@ impl Markup {
         }
     }
 
-    /// 문단 하나를 앞에서부터 읽고 화면에 나오는 각주 부르기를 낸다. 코드, 태그, 자동 링크가 링크보다 먼저 묶인다(CommonMark).
-    fn inline(
-        &mut self,
-        s: &Segment,
-        way: &Reading,
-        notes: &HashSet<String>,
-    ) -> Vec<(String, usize)> {
+    /// 문단 하나를 앞에서부터 읽는다. 코드, 태그, 자동 링크가 링크보다 먼저 묶인다(CommonMark).
+    fn inline(&mut self, s: &Segment, way: &Reading) {
         let text = s.text.as_str();
         let bytes = text.as_bytes();
-        let mut calls = Vec::new();
         let mut open: Vec<Bracket> = Vec::new();
         // 링크를 만든 뒤 새 `[`가 열리기 전에는 링크를 만들지 않는다(cmark-gfm의 no_link_openers)
         let mut no_links = false;
@@ -673,7 +601,6 @@ impl Markup {
                                 self.block(&Segment {
                                     text: text[from..i + size].to_string(),
                                     at: s.at[from..i + size].to_vec(),
-                                    note: s.note,
                                 });
                             }
                         }
@@ -711,8 +638,7 @@ impl Markup {
                         continue;
                     };
                     let Some(end) = self.link(s, &bracket, i, way.defined) else {
-                        let call = self.note_call(s, &bracket, &mut open, i, notes);
-                        calls.extend(call);
+                        self.note_ref(s, &bracket, &mut open, i);
                         i += 1;
                         continue;
                     };
@@ -728,45 +654,27 @@ impl Markup {
                 _ => i += text[i..].chars().next().map_or(1, char::len_utf8),
             }
         }
-        calls
     }
 
-    /// 링크가 아닌 대괄호를 각주 부르기로 읽는다. 화면에 나오는 부르기면 이름과 자리를 낸다.
-    fn note_call(
-        &mut self,
-        s: &Segment,
-        bracket: &Bracket,
-        open: &mut [Bracket],
-        end: usize,
-        notes: &HashSet<String>,
-    ) -> Option<(String, usize)> {
+    /// 링크가 아닌 대괄호를 각주 부르기로 읽는다.
+    /// GitHub은 `[^` 뒤에서 글자가 이어지는 데까지만 내고 `]`까지의 나머지는 내지 않는다. 각주 정의가 없어도 같다
+    fn note_ref(&mut self, s: &Segment, bracket: &Bracket, open: &mut [Bracket], end: usize) {
         let text = s.text.as_str();
         let start = bracket.at + 1;
-        // GitHub은 `[^` 뒤에서 글자가 이어지는 데까지만 각주 이름으로 읽고 `]`까지의 나머지는 내지 않는다
         let mut read = &text[start..bracket.cut.unwrap_or(end)];
         if bracket.cut.is_some_and(|c| text.as_bytes()[c] == b'\n') {
             read = read.trim_end_matches([' ', '\t', '\x0B', '\x0C', '\r']);
         }
-        let caret = NOTE_CARET.find(read)?.end();
-        if read.len() == caret && bracket.cut.is_none() {
-            return None;
+        let Some(caret) = NOTE_CARET.find(read) else {
+            return;
+        };
+        if read.len() == caret.end() && bracket.cut.is_none() {
+            return;
         }
         if bracket.cut.is_some() {
             self.drop_part(s, start + read.len(), end);
         }
         node(open, bracket.at); // 각주 부르기도 글자가 아니다
-        let written = &read[caret..];
-        if written.is_empty() || written.contains([' ', '\t']) {
-            return None;
-        }
-        let name = fold_case(written);
-        // 각주 이름의 유니코드 빈칸 뒤 글은 화면에 나오지 않는다. 각주가 없으면 글자 그대로 보인다
-        if let Some(at) = read.find(char::is_whitespace) {
-            if notes.contains(&name) {
-                self.drop_part(s, start + at, start + read.len());
-            }
-        }
-        (!bracket.image && !s.note).then(|| (name, s.at[end]))
     }
 
     /// `i`의 `<`가 여는 것을 읽고 그 길이를 낸다.
@@ -928,67 +836,4 @@ impl Markup {
             }
         }
     }
-}
-
-/// 화면에 나오지 않는 각주의 줄이다. 부르지 않는 각주와 이름이 같은 둘째 각주다.
-/// 남는 각주도 이름의 유니코드 빈칸 뒤 글은 지운다.
-/// `called`는 각주 밖의 화면에 나오는 자리에서 부른 이름이다. 다른 각주 안에서만 부른 각주도 지운다.
-/// 각주는 겹쳐 열린다. 줄의 글은 가장 안쪽 각주의 것이다. 이름이 같으면 GitHub은 먼저 닫힌 각주를 내므로 안쪽이 바깥을 이긴다.
-pub(super) fn hidden_notes(
-    text: &str,
-    lines: &[TextLine],
-    called: &HashSet<String>,
-) -> Vec<Range<usize>> {
-    // 각주마다의 이름
-    let mut names: Vec<String> = Vec::new();
-    let mut first: HashMap<String, usize> = HashMap::new();
-    let mut open: Vec<usize> = Vec::new();
-    let mut close_to = |open: &mut Vec<usize>, names: &[String], depth: usize| {
-        while open.len() > depth {
-            if let Some(n) = open.pop() {
-                first.entry(names[n].clone()).or_insert(n);
-            }
-        }
-    };
-    // 줄마다 이 줄에서 연 각주의 이름 자리와 번호, 가장 안쪽 각주
-    let mut read = Vec::with_capacity(lines.len());
-    for l in lines {
-        let line = &text[l.span.clone()];
-        let labels = opened_notes(line, l);
-        close_to(&mut open, &names, l.depth.saturating_sub(labels.len()));
-        let mut opened = Vec::with_capacity(labels.len());
-        for label in labels {
-            names.push(fold_case(&line[label.clone()]));
-            open.push(names.len() - 1);
-            opened.push((label, names.len() - 1));
-        }
-        read.push((opened, open.last().copied()));
-    }
-    close_to(&mut open, &names, 0);
-    let shown = |n: usize| called.contains(&names[n]) && first.get(&names[n]) == Some(&n);
-
-    let mut out = Vec::new();
-    for (l, (opened, inner)) in lines.iter().zip(read) {
-        let line = &text[l.span.clone()];
-        for (label, n) in &opened {
-            if let Some(at) = line[label.clone()].find(char::is_whitespace) {
-                out.push(l.span.start + label.start + at..l.span.start + label.end);
-            }
-            // 화면에 없는 바깥 각주는 머리만 지운다. 뒤의 글은 안쪽 각주의 것이다
-            if !shown(*n) && Some(*n) != inner {
-                let head = label.start - "[^".len()..label.end + "]:".len();
-                out.push(l.span.start + head.start..l.span.start + head.end);
-            }
-        }
-        if inner.is_none_or(shown) {
-            continue;
-        }
-        let from = opened
-            .last()
-            .map_or(0, |(label, _)| label.start - "[^".len());
-        if from < line.len() {
-            out.push(l.span.start + from..l.span.end);
-        }
-    }
-    out
 }

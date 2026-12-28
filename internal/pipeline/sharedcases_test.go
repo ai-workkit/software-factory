@@ -126,6 +126,7 @@ type unseenCase struct {
 	Name string `json:"name"`
 	In   string `json:"in"`
 	Out  string `json:"out"`
+	Stop bool   `json:"stop,omitempty"` // 각주 정의가 있어 일감이 멈춤
 }
 
 type wordCase struct {
@@ -387,8 +388,9 @@ func TestJudge_SharedCases(t *testing.T) {
 		})
 	})
 	t.Run("unseen", func(t *testing.T) {
-		sharedCases(t, "unseen.json", 152, func(_ *testing.T, c unseenCase) unseenCase {
+		sharedCases(t, "unseen.json", 189, func(_ *testing.T, c unseenCase) unseenCase {
 			c.Out = Sanitize(c.In)
+			c.Stop = AllowedPathProblem(visible(core.Task{Body: c.In}).Body) == noteProblem
 			return c
 		})
 	})

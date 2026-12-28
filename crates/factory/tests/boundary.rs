@@ -38,6 +38,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("judge/diff.rs", Layer::Judge),
     ("judge/hidden.rs", Layer::Judge),
     ("judge/markup.rs", Layer::Judge),
+    ("judge/notes.rs", Layer::Judge),
     ("judge/outgoing.rs", Layer::Judge),
     ("judge/paths.rs", Layer::Judge),
     ("judge/plan.rs", Layer::Judge),
