@@ -111,8 +111,11 @@ type Workspace struct {
 	// 대상 레포 설정의 threat_model 파일 내용. origin/<Base>에서 읽어 변경이 자기 리뷰 기준을 바꾸지 못한다. 없으면 빈 값
 	ThreatModel string
 
+	top        string            // 일감 폴더
 	afterSetup string            // base의 파일을 꺼내 준비 명령을 돌린 폴더. 에이전트는 보지 못한다
-	verifyDir  string            // 검증을 돌리는 폴더. 시도마다 새로 만든다
+	setups     int               // 지금까지 만든 준비 폴더의 수. 지운 경로를 다시 쓰지 않는다
+	verifyDir  string            // 마지막으로 검증을 돌린 폴더. 아직 없으면 빈 값
+	verifies   int               // 지금까지 만든 검증 폴더의 수
 	refreshOn  []string          // 의존성 선언 파일의 규칙. 올릴 내용이 이것을 바꾸면 준비 명령을 다시 돌린다
 	setupKey   string            // 준비 폴더가 지금 어떤 의존성 선언으로 준비됐는지. 빈 값이면 base의 것
 	tracked    map[string]bool   // base에서 git이 관리하는 파일. 준비 폴더에서 이것을 뺀 나머지가 준비 명령이 만든 것이다
@@ -182,8 +185,9 @@ func prepare(ctx context.Context, r runner.Runner, repoURL, base, top, branch st
 	w := &Workspace{
 		Clean: filepath.Join(top, "repo"), Tree: filepath.Join(top, "tree"), Scratch: filepath.Join(top, "review"),
 		Branch: branch, Base: base, Runner: r,
-		afterSetup: filepath.Join(top, "setup"), verifyDir: filepath.Join(top, "verify"), tracked: map[string]bool{},
+		top: top, tracked: map[string]bool{},
 	}
+	w.nextSetupDir()
 	if err := os.MkdirAll(w.Scratch, 0o755); err != nil {
 		return nil, err
 	}
@@ -259,13 +263,26 @@ func prepare(ctx context.Context, r runner.Runner, repoURL, base, top, branch st
 	for _, args := range [][]string{
 		{"init", "--quiet", "-b", w.Branch},
 		{"add", "-A"},
-		{"-c", "user.name=factory", "-c", "user.email=factory@localhost", "commit", "--quiet", "--allow-empty", "-m", "base"},
+		// 커밋이 뒤에서 띄우는 gc가 목록을 바꾸면 컨테이너와의 대조가 어긋난다
+		{"-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "user.name=factory", "-c", "user.email=factory@localhost", "commit", "--quiet", "--allow-empty", "-m", "base"},
 	} {
 		if _, err := gitx.Run(ctx, w.Tree, args...); err != nil {
 			return nil, err
 		}
 	}
 	return w, nil
+}
+
+// nextSetupDir와 nextVerifyDir는 실행 안에서 다시 쓰지 않는 경로를 정한다. 지운 폴더와 같은 경로에 곧바로 다시 만들어
+// 마운트하면 컨테이너에 목록이 비어 보이는 파일 공유가 있다(macOS colima의 virtiofs).
+func (w *Workspace) nextSetupDir() {
+	w.setups++
+	w.afterSetup = filepath.Join(w.top, fmt.Sprintf("setup-%d", w.setups))
+}
+
+func (w *Workspace) nextVerifyDir() {
+	w.verifies++
+	w.verifyDir = filepath.Join(w.top, fmt.Sprintf("verify-%d", w.verifies))
 }
 
 // readConfig는 clone의 rev 커밋에서 대상 레포 설정을 읽고 확인한다.
@@ -921,6 +938,7 @@ func (w *Workspace) RefreshSetup(ctx context.Context, files []string) (r Refresh
 	if err := errors.Join(RemoveAll(w.afterSetup), RemoveAll(runner.HomeDir(w.afterSetup))); err != nil {
 		return r, err
 	}
+	w.nextSetupDir()
 	if r.OK, r.Failed, r.Output, err = w.setupWith(ctx, declared); err != nil || !r.OK {
 		return r, err
 	}
@@ -1226,8 +1244,8 @@ func copyIfExists(src, dst string) error {
 // 에이전트가 .gitignore에 걸리는 파일이나 홈 폴더의 도구 설정을 바꿔도 여기에는 들어오지 않는다.
 func (w *Workspace) RunVerify(ctx context.Context) (ok bool, failed, output string, err error) {
 	// Clean의 작업 폴더에는 .gitignore에 걸려 올라가지 않는 파일도 있다. 스테이징된 것만 꺼낸다.
-	return w.verifyWith(ctx, func(prefix string) error {
-		_, err := w.git(ctx, "checkout-index", "--all", prefix)
+	return w.verifyWith(ctx, func(dir string) error {
+		_, err := w.git(ctx, "checkout-index", "--all", "--prefix="+dir+string(filepath.Separator))
 		return err
 	})
 }
@@ -1235,11 +1253,11 @@ func (w *Workspace) RunVerify(ctx context.Context) (ok bool, failed, output stri
 // RunVerifyOnBase는 base의 코드에 올릴 내용의 파일 몇 개(바뀐 테스트)만 얹어 검증 명령을 돌린다.
 // 결함을 고치는 일감에서, 새 테스트가 고치기 전의 코드에서 실패하는지 보는 데 쓴다. Collect 뒤에 부른다.
 func (w *Workspace) RunVerifyOnBase(ctx context.Context, overlay []string) (ok bool, failed, output string, err error) {
-	return w.verifyWith(ctx, func(string) error {
-		if err := w.exportBase(ctx, w.verifyDir); err != nil {
+	return w.verifyWith(ctx, func(dir string) error {
+		if err := w.exportBase(ctx, dir); err != nil {
 			return err
 		}
-		return w.overlayStaged(ctx, w.verifyDir, overlay, false) // 지워진 테스트는 base의 것을 그대로 둔다
+		return w.overlayStaged(ctx, dir, overlay, false) // 지워진 테스트는 base의 것을 그대로 둔다
 	})
 }
 
@@ -1265,13 +1283,16 @@ func (w *Workspace) overlayStaged(ctx context.Context, dir string, files []strin
 }
 
 // verifyWith는 새 검증 폴더를 만들어 fill로 소스를 채우고, 준비 명령이 만든 것을 더한 뒤 검증 명령을 돌린다.
-// fill은 git checkout-index에 줄 --prefix 인자를 받는다.
-func (w *Workspace) verifyWith(ctx context.Context, fill func(prefix string) error) (ok bool, failed, output string, err error) {
-	home := runner.HomeDir(w.verifyDir)
-	if err := errors.Join(RemoveAll(w.verifyDir), RemoveAll(home)); err != nil {
-		return false, "", "", err
+// 직전 검증 폴더는 새 것을 만들기 전에 지워 쌓이지 않게 한다. fill은 새 폴더의 경로를 받는다.
+func (w *Workspace) verifyWith(ctx context.Context, fill func(dir string) error) (ok bool, failed, output string, err error) {
+	if w.verifyDir != "" {
+		if err := errors.Join(RemoveAll(w.verifyDir), RemoveAll(runner.HomeDir(w.verifyDir))); err != nil {
+			return false, "", "", err
+		}
 	}
-	if err := fill("--prefix=" + w.verifyDir + string(filepath.Separator)); err != nil {
+	w.nextVerifyDir()
+	home := runner.HomeDir(w.verifyDir)
+	if err := fill(w.verifyDir); err != nil {
 		return false, "", "", err
 	}
 	if err := os.MkdirAll(w.verifyDir, 0o755); err != nil { // 스테이징된 파일이 하나도 없을 때

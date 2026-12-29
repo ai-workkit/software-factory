@@ -13,6 +13,8 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      FACTORY_DOCKER_IMAGE: busybox:1.37 # 진짜 docker로 보는 테스트가 쓴다. 빠지면 그 테스트는 CI에서 실패한다
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -20,6 +22,7 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: test -z "$(gofmt -l .)"
+      - run: docker pull "$FACTORY_DOCKER_IMAGE"
       - run: go vet ./...
       - uses: golangci/golangci-lint-action@v8
         with:
@@ -31,6 +34,8 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      FACTORY_DOCKER_IMAGE: busybox:1.37
     steps:
       - uses: actions/checkout@v4
       # rust-toolchain.toml의 판과 구성 요소를 깐다
@@ -47,6 +52,7 @@ jobs:
         run: go build -o "$RUNNER_TEMP/factory-go" ./cmd/factory
       # Go factory와 테스트가 부르는 git commit의 작성자
       - run: git config --global user.name ci && git config --global user.email ci@example.com
+      - run: docker pull "$FACTORY_DOCKER_IMAGE"
       - run: cargo test --locked
         env:
           JOURNAL_GO_BIN: ${{ runner.temp }}/journalwriter
