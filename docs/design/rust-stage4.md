@@ -730,8 +730,8 @@ CREATE INDEX IF NOT EXISTS finding_verdicts_key ON finding_verdicts(key, id);
 |---|---|
 | 의존성 버전만 올리는 PR | `judge::plan`의 점검 결과 → 일감 글을 만드는 함수. 바꿔도 되는 경로를 `go.mod` 같은 선언 파일로 좁히는 것은 `judge::paths`의 허용 경로가 이미 함 |
 | 병합은 사람 | `io::github`의 병합 경로 거절이 그대로 막음 |
-| 배포된 빌드에 커밋이 있는지 | bot-loop/deploy-check#15. 팩토리는 `runs.merge_sha`를 넘겨주기만 함 |
-| 티켓 종료 | bot-loop/bot-guard#7. `Tracker`에 종료 메서드를 더하지 않음. 팩토리가 `done`으로 바꾸지 않는 규칙(`SPEC.md` 1)을 지킴 |
+| 배포된 빌드에 커밋이 있는지 | ai-workkit/deploy-check#15. 팩토리는 `runs.merge_sha`를 넘겨주기만 함 |
+| 티켓 종료 | ai-workkit/bot-guard#7. `Tracker`에 종료 메서드를 더하지 않음. 팩토리가 `done`으로 바꾸지 않는 규칙(`SPEC.md` 1)을 지킴 |
 
 ## 파일별 변경 목록
 
