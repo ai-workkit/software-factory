@@ -8,10 +8,10 @@
   },
   {
     "name": "이슈 번호",
-    "text": "Closes #12, bot-loop/x#3, #a, # 4, ##5",
-    "masked": "Closes #12, bot-loop/x#3, #a, # 4, ##5",
-    "line": "Closes # 12, bot-loop/x# 3, #a, # 4, ## 5",
-    "cut": "Closes # 12, bot-loop/x# 3, #a, # 4, ## 5"
+    "text": "Closes #12, ai-workkit/x#3, #a, # 4, ##5",
+    "masked": "Closes #12, ai-workkit/x#3, #a, # 4, ##5",
+    "line": "Closes # 12, ai-workkit/x# 3, #a, # 4, ## 5",
+    "cut": "Closes # 12, ai-workkit/x# 3, #a, # 4, ## 5"
   },
   {
     "name": "GH 참조",
