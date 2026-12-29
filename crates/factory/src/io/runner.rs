@@ -4,6 +4,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use super::listing;
 use super::proc::{self, CallError, EnvPlan, ProcError, Program, Spawn, Streams, KILL_WAIT};
 use super::Log;
 use crate::roles::{Cancel, Phase, Ran, Runner, RunnerError};
@@ -389,8 +390,10 @@ impl Docker {
         stdin: &str,
         via: Option<&Egress>,
     ) -> Result<Ran, RunnerError> {
+        let inside =
+            listing::guarded(dir, argv).map_err(|e| failed(format!("작업 폴더 목록 확인: {e}")))?;
         let name = format!("factory-{}", unique());
-        let args = docker_args(self, &name, dir, phase, argv, via);
+        let args = docker_args(self, &name, dir, phase, &inside, via);
         let ended = proc::run(
             cx,
             Spawn {

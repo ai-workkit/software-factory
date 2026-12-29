@@ -55,6 +55,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("io/host.rs", Layer::Io),
     ("io/http.rs", Layer::Io),
     ("io/jira.rs", Layer::Io),
+    ("io/listing.rs", Layer::Io),
     ("io/localmd.rs", Layer::Io),
     ("io/notify.rs", Layer::Io),
     ("io/proc.rs", Layer::Io),
@@ -150,9 +151,15 @@ const SHELLS: &[&str] = &[
     r#""env""#,
 ];
 
-/// 셸을 부르는 자리. 설계가 정한 곳은 둘이다: `doctor`의 도구 찾기와 레포가 적은 명령.
+/// 셸을 부르는 자리. 설계가 정한 곳은 셋이다: `doctor`의 도구 찾기, 레포가 적은 명령, 컨테이너의 작업 폴더 대조.
 /// 사례의 `holdout` 명령도 레포가 적은 명령과 같은 자리로 돈다.
-const SHELL_SITES: &[&str] = &["cli/doctor.rs", "io/workspace.rs"];
+/// 대조의 감싸개는 `sh`가 둘이다(프로그램과 `$0`).
+const SHELL_SITES: &[&str] = &[
+    "cli/doctor.rs",
+    "io/listing.rs",
+    "io/listing.rs",
+    "io/workspace.rs",
+];
 
 /// 네트워크로 나가는 길이다. `io/http.rs`에만 있어야 한다.
 const NETWORK: &[&str] = &[
@@ -445,6 +452,9 @@ fn shell_is_used_only_for_repository_commands() {
     // 그 자리의 인자는 레포가 적은 명령 하나뿐이고 이어 붙이지 않는다
     let packed: String = code(&read("io/workspace.rs")).split_whitespace().collect();
     assert!(packed.contains(r#"["sh","-c",command].map(String::from)"#));
+    // 대조의 셸 글은 상수이고, 지문과 원래 명령은 인자로만 간다
+    let listing: String = code(&read("io/listing.rs")).split_whitespace().collect();
+    assert!(listing.contains(r#"["sh","-c",SAME_LISTING,"sh",&sum].map(String::from)"#));
     // doctor의 셸 글은 소스에 적힌 것이고, 레포에서 온 이름은 인자로만 간다
     let doctor: String = code(&read("cli/doctor.rs")).split_whitespace().collect();
     assert!(doctor.contains("script:&'staticstr"));

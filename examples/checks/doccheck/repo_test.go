@@ -53,6 +53,10 @@ func TestVerify_CoversCICheckJob(t *testing.T) {
 		if want == "go run ./checks/retired scan" {
 			continue
 		}
+		// 진짜 docker 테스트의 이미지를 미리 받는 준비다. 검사가 아니고, factory의 검증 컨테이너에는 docker가 없다
+		if want == `docker pull "$FACTORY_DOCKER_IMAGE"` {
+			continue
+		}
 		// verify의 gofmt는 PATH가 아니라 go가 고른 도구 모음의 것을 쓴다(.factory.yaml 주석)
 		if want == `test -z "$(gofmt -l .)"` {
 			want = `test -z "$("$(go env GOROOT)/bin/gofmt" -l . | tee /dev/stderr)"`

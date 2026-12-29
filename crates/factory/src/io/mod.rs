@@ -8,6 +8,7 @@ pub mod heartbeat;
 pub mod host;
 pub mod http;
 pub mod jira;
+pub mod listing;
 pub mod localmd;
 pub mod notify;
 pub mod proc;

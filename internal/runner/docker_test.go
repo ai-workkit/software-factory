@@ -62,6 +62,11 @@ func calls(t *testing.T, log string) [][]string {
 	return out
 }
 
+// wrappedEmpty는 작업 폴더가 비었거나 아직 없을 때 컨테이너에 넘기는 감싼 argv다. 지문은 `printf '.\n' | cksum`의 값이다.
+func wrappedEmpty(argv ...string) []string {
+	return append([]string{"sh", "-c", sameListing, "sh", "3989046790 2"}, argv...)
+}
+
 // hasRun은 args 안에 run이 이 순서대로 붙어 있는지 본다.
 func hasRun(args []string, run ...string) bool {
 	for i := 0; i+len(run) <= len(args); i++ {
@@ -177,10 +182,11 @@ func TestDockerRun_PassesStdinAndExitCode(t *testing.T) {
 	if len(call) < 5 || !slices.Equal(call[:4], []string{"run", "--rm", "-i", "--name"}) || !strings.HasPrefix(call[4], "factory-") {
 		t.Fatalf("docker run 앞부분 = %q", call)
 	}
-	if !hasRun(call, "--network", "none") || !slices.Equal(call[len(call)-4:], []string{"img", "sh", "-c", "go test"}) {
+	inside := wrappedEmpty(argv...)
+	if !hasRun(call, "--network", "none") || !slices.Equal(call[len(call)-len(inside)-1:], append([]string{"img"}, inside...)) {
 		t.Errorf("docker 호출 = %q", call)
 	}
-	if want := d.Args(call[4], dir, PhaseVerify, argv, nil); !slices.Equal(call, want) {
+	if want := d.Args(call[4], dir, PhaseVerify, inside, nil); !slices.Equal(call, want) {
 		t.Errorf("docker 호출 = %q\n기대 %q", call, want)
 	}
 	if info, err := os.Stat(HomeDir(dir)); err != nil || !info.IsDir() {
@@ -229,7 +235,7 @@ func TestDockerRun_AllowlistOpensAndClosesEgress(t *testing.T) {
 			t.Errorf("에이전트 컨테이너 인자에 %q 없음: %q", w, agent)
 		}
 	}
-	if !slices.Equal(agent[len(agent)-2:], []string{"img", "agent"}) {
+	if end := append([]string{"img"}, wrappedEmpty("agent")...); !slices.Equal(agent[len(agent)-len(end):], end) {
 		t.Errorf("에이전트 컨테이너 인자 끝 = %q", agent)
 	}
 	cleanup := [][]string{{"rm", "-f", proxy}, {"network", "rm", network}}
