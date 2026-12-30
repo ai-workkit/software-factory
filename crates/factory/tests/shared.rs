@@ -171,6 +171,16 @@ fn hidden_text_is_removed_like_go() {
         let seen = spec::visible(&hidden);
         json!({"sanitized": seen.body, "title": seen.title})
     });
+    check("unseen.json", |case| {
+        let mut task = task(case);
+        task.body = text(case, "in").to_string();
+        let problem = spec::allowed_path_problem(&spec::visible(&task).body);
+        let stop = match problem.is_some_and(|p| p.contains("각주 정의")) {
+            true => Json::Bool(true),
+            false => Json::Null,
+        };
+        json!({"out": hidden::sanitize(text(case, "in")), "stop": stop})
+    });
     check("hidden.json", |_| {
         let ranges = |found: &dyn Fn(char) -> bool| {
             let mut ranges: Vec<(u32, u32)> = Vec::new();

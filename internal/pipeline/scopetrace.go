@@ -42,9 +42,9 @@ var templateNames = []string{"범위밖", "보호경로"}
 const labelClosers = "*_~`\"'」』】]"
 
 // scopeWritten은 코드 블록 밖의 줄에 허용 경로를 적은 흔적이 있는지다. 절과 목록 모양은 보지 않고 각주도 본다.
-// 숨은 글을 지우기 전의 원문을 넣는다.
-func scopeWritten(raw string) bool {
-	var b blockReader
+// 숨은 글을 지우기 전의 원문을 넣는다. github은 블록을 읽는 방식이다(blockReader.github).
+func scopeWritten(raw string, github bool) bool {
+	b := blockReader{github: github}
 	for line := range strings.SplitSeq(normalizeNewlines(raw), "\n") {
 		if b.next(line) == lineProse && namesScope(line) {
 			return true
@@ -96,8 +96,8 @@ func writesPaths(rest string, head bool) bool {
 
 // listsScope는 범위 절에 「고쳐도 되는 경로」나 allowed paths로 시작하는 목록 항목이 있는지다. 이름 앞의 표시와 빈칸은 빼고 보고,
 // 이름 뒤의 모양은 보지 않는다.
-func listsScope(body string) bool {
-	for item := range sectionItems(proseLines(body)) {
+func listsScope(body string, github bool) bool {
+	for item := range sectionItems(proseLinesAs(body, github)) {
 		head := labelLead.ReplaceAllString(compact(item), "")
 		if strings.HasPrefix(head, "고쳐도되는경로") || strings.HasPrefix(head, "allowedpaths") {
 			return true
@@ -219,11 +219,13 @@ func indent(line string) int {
 }
 
 // keepUnread는 raw에 허용 경로를 적은 흔적(범위 절의 항목 포함)이 있는데 clean에서 읽은 패턴도 문제도 없으면 unreadScopeSection을 앞에 붙인다.
-// 그대로 두면 적지 않은 일감과 같아 범위를 검사하지 않고 돈다.
+// 그대로 두면 적지 않은 일감과 같아 범위를 검사하지 않고 돈다. 흔적은 블록을 읽는 어느 방식에서 보여도 있는 것으로 본다.
 func keepUnread(raw, clean string) string {
 	paths, problem := readAllowedPaths(clean)
-	filled := dropNameOnly(raw)
-	written := scopeWritten(filled) || listsScope(filled) || listsScope(dropNameOnly(clean))
+	filled, rest := dropNameOnly(raw), dropNameOnly(clean)
+	written := slices.ContainsFunc(blockWays, func(github bool) bool {
+		return scopeWritten(filled, github) || listsScope(filled, github) || listsScope(rest, github)
+	})
 	if len(paths) > 0 || problem != "" || !written {
 		return clean
 	}

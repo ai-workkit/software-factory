@@ -40,9 +40,12 @@ type blockReader struct {
 	pre       bool           // 그 HTML 블록이 <pre>처럼 안의 글을 그대로 둔다
 	paragraph bool           // 앞줄이 문단이다
 	columns   int            // 그 문단의 마지막 줄을 표의 머리로 볼 때의 칸 수
+	visited   bool           // 그 문단에서 표의 구분 줄이 머리의 칸 수와 달랐다. GitHub은 그 문단을 다시 표로 읽지 않는다
 	table     bool           // 앞줄이 표다. 문단과 달리 들여쓴 줄이 이어지지 않는다
 	raw       bool           // 방금 읽은 줄이 HTML 블록의 줄이다
 	join      bool           // 방금 읽은 줄이 앞줄의 문단이나 HTML 블록에 이어진다
+	quotes    int            // 방금 읽은 줄에서 앞서 열린 인용의 표시로 뗀 `>`의 수
+	github    bool           // HTML 블록을 여는 줄을 GitHub 화면처럼 읽는다(htmlBlocks)
 }
 
 var (
@@ -54,18 +57,26 @@ var (
 	footnoteHead  = regexp.MustCompile(`^\[\^[^\] ]+\]: *`)
 	rawHTML       = regexp.MustCompile(`(?i)^<(?:script|pre|style|textarea)(?:[ >]|$)`)
 	blankEnd      = regexp.MustCompile(`^ *$`)
-	// 여는 꼴과 그 블록이 끝나는 줄. 앞의 것부터 본다
-	htmlBlocks = []struct{ start, end *regexp.Regexp }{
-		{rawHTML, regexp.MustCompile(`(?i)</(?:script|pre|style|textarea)>`)},
-		{regexp.MustCompile(`^<!--`), regexp.MustCompile(`-->`)},
-		{regexp.MustCompile(`^<\?`), regexp.MustCompile(`\?>`)},
-		{regexp.MustCompile(`^<!\[CDATA\[`), regexp.MustCompile(`\]\]>`)},
-		{regexp.MustCompile(`^<![A-Za-z]`), regexp.MustCompile(`>`)},
-		{regexp.MustCompile(`(?i)^</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)`), blankEnd},
+	// 여는 꼴과 그 블록이 끝나는 줄. 앞의 것부터 본다. github은 GitHub 화면이 다르게 여는 꼴이다:
+	// CDATA는 대소문자를 가리지 않고, `<!` 선언은 대문자만이며, `<search>`는 문단을 끊지 못한다
+	htmlBlocks = []struct{ start, github, end *regexp.Regexp }{
+		{rawHTML, nil, regexp.MustCompile(`(?i)</(?:script|pre|style|textarea)>`)},
+		{regexp.MustCompile(`^<!--`), nil, regexp.MustCompile(`-->`)},
+		{regexp.MustCompile(`^<\?`), nil, regexp.MustCompile(`\?>`)},
+		{regexp.MustCompile(`^<!\[CDATA\[`), regexp.MustCompile(`(?i)^<!\[CDATA\[`), regexp.MustCompile(`\]\]>`)},
+		{regexp.MustCompile(`^<![A-Za-z]`), regexp.MustCompile(`^<![A-Z]`), regexp.MustCompile(`>`)},
+		{blockTags("search|"), blockTags(""), blankEnd},
 	}
+	// GitHub은 태그 줄의 세로 탭과 폼 피드를 빈칸으로 읽는다
+	githubSpaces = strings.NewReplacer("\v", " ", "\f", " ")
 	// 태그 하나뿐인 줄도 HTML 블록을 열지만 문단을 끊지는 못한다
 	htmlTagLine = regexp.MustCompile(`^(?:<[A-Za-z][A-Za-z0-9-]*(?: +[A-Za-z_:][A-Za-z0-9_.:-]*(?: *= *(?:[^ "'=<>` + "`" + `]+|'[^']*'|"[^"]*"))?)* */?>|</[A-Za-z][A-Za-z0-9-]* *>) *$`)
 )
+
+// blockTags는 이름만으로 HTML 블록을 여는 태그의 꼴이다. extra는 더할 이름이다.
+func blockTags(extra string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|` + extra + `section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)`)
+}
 
 // next는 다음 줄을 읽는다.
 func (b *blockReader) next(line string) lineKind {
@@ -82,6 +93,12 @@ func (b *blockReader) next(line string) lineKind {
 	b.empty = b.empty && depth == len(b.nest) && strings.TrimLeft(rest, " ") == ""
 	if depth < len(b.nest) {
 		b.fence, b.html = "", nil // 감싼 블록과 함께 끝난다
+	}
+	b.quotes = 0
+	for _, width := range b.nest[:depth] {
+		if width == quoteBlock {
+			b.quotes++
+		}
 	}
 	switch {
 	case b.fence != "" && closesFence(rest, b.fence):
@@ -153,7 +170,10 @@ func (b *blockReader) next(line string) lineKind {
 		}
 		m := listMarker.FindStringSubmatch(body)
 		if m == nil || opened >= maxOpens {
-			table = table || interrupts && b.columns == columns(body) && tableRule.MatchString(body)
+			if interrupts && tableRule.MatchString(body) {
+				table = table || !b.visited && b.columns == columns(body)
+				b.visited = !table
+			}
 			break
 		}
 		inner := body[len(m[0]):]
@@ -179,6 +199,7 @@ func (b *blockReader) next(line string) lineKind {
 	// 문단이다. 감싼 블록의 표시가 없어도 문단은 이어진다
 	if !paragraph {
 		b.nest = b.nest[:depth]
+		b.visited = false
 	}
 	b.join, b.paragraph, b.columns = paragraph, true, columns(rest)
 	return lineProse
@@ -218,8 +239,15 @@ func (b *blockReader) opensHTML(body string, interrupts bool) bool {
 	if body[0] != '<' {
 		return false
 	}
+	if b.github {
+		body = githubSpaces.Replace(body)
+	}
 	for _, h := range htmlBlocks {
-		if h.start.MatchString(body) {
+		start := h.start
+		if b.github && h.github != nil {
+			start = h.github
+		}
+		if start.MatchString(body) {
 			if !h.end.MatchString(body) {
 				b.html, b.pre = h.end, h.start == rawHTML
 			}
@@ -256,23 +284,17 @@ func expandTabs(line string) string {
 // proseLines는 코드 블록과 각주 밖의 줄이다. 일감 글에서 권한과 조건을 읽는 자리는 모두 이것을 거친다.
 // GitHub은 부르지 않는 각주와 이름이 같은 둘째 각주를 화면에 내지 않는다. 부르는 각주도 읽지 않는다.
 // 닫히지 않은 블록은 그것을 감싼 블록의 끝까지, 감싼 것이 없으면 글의 끝까지다.
-func proseLines(body string) iter.Seq[string] {
+func proseLines(body string) iter.Seq[string] { return proseLinesAs(body, false) }
+
+// blockWays는 blockReader.github의 두 값이다. 권한과 범위는 두 방식 모두로 읽는다.
+var blockWays = []bool{false, true}
+
+// proseLinesAs는 proseLines를 정한 방식으로 읽은 것이다.
+func proseLinesAs(body string, github bool) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		var b blockReader
+		b := blockReader{github: github}
 		for line := range strings.SplitSeq(body, "\n") {
 			if b.next(line) == lineProse && !b.inNote() && !yield(line) {
-				return
-			}
-		}
-	}
-}
-
-// noteLines는 각주 안의 줄에서 코드 블록을 뺀 것이다. 권한은 읽지 않고, 범위를 적었는지만 본다(scopeInNote).
-func noteLines(body string) iter.Seq[string] {
-	return func(yield func(string) bool) {
-		var b blockReader
-		for line := range strings.SplitSeq(body, "\n") {
-			if b.next(line) == lineProse && b.inNote() && !yield(line) {
 				return
 			}
 		}
@@ -285,15 +307,18 @@ const codeMark = "| "
 // keepInCode는 숨은 글을 지우기 전에 코드 블록이나 각주 안이던 줄이 지운 뒤 밖으로 나왔으면 앞에 codeMark를 붙인다.
 // 지운 글이 울타리나 각주 머리를 삼키거나 울타리 앞의 글이 지워지면 화면의 코드 블록이 지운 글에서는 다른 자리에서 닫힌다.
 // 읽는 데 상관없는 줄은 그대로 둔다.
+// 권한을 주는 줄은 더 좁게 본다. 원래 글을 읽는 어느 방식에서든 코드 블록이나 각주 안이던 줄은 지운 뒤에 권한이 되지 않는다.
 // raw는 원래 글, removed는 지운 바이트, clean은 지운 뒤의 글이다.
 func keepInCode(raw string, removed []bool, clean string) string {
 	if raw == clean {
 		return clean
 	}
 	text := normalizeNewlines(raw)
-	shown := readLines(text)
+	readings := lineReadings(text)
+	shown := readings[0]
 	// 지운 뒤의 줄마다 원래 글의 코드 블록 안, 여는 줄, HTML 블록, 각주에서 온 글자가 있는지
-	type origin struct{ code, opens, raw, note bool }
+	// denied는 어느 방식으로든 코드 블록이나 각주 안이던 줄에서 온 글자가 있는지다
+	type origin struct{ code, opens, raw, note, denied bool }
 	from, line := []origin{{}}, 0
 	for i, r := range raw {
 		last := &from[len(from)-1]
@@ -306,6 +331,9 @@ func keepInCode(raw string, removed []bool, clean string) string {
 			last.opens = last.opens || shown[line].kind == lineOpens
 			last.raw = last.raw || shown[line].raw
 			last.note = last.note || shown[line].note
+			for _, lines := range readings {
+				last.denied = last.denied || lines[line].kind != lineProse || lines[line].note
+			}
 		}
 		if text[i] == '\n' {
 			line++
@@ -320,7 +348,7 @@ func keepInCode(raw string, removed []bool, clean string) string {
 		pre := reader.raw && !reader.join && reader.html != nil && reader.pre // 이 줄이 <pre>를 열었다
 		read := kind == lineProse && !reader.inNote() && grants(line)         // 권한으로 읽히는 줄이다
 		code := from[i].code && (kind == lineCloses || pre || read)
-		if code || from[i].note && read || kind == lineOpens && !from[i].opens || pre && !from[i].raw {
+		if code || (from[i].note && read) || (from[i].denied && kind == lineProse && deletionLine(line)) || kind == lineOpens && !from[i].opens || pre && !from[i].raw {
 			reader, lines[i] = before, codeMark+line
 			reader.next(lines[i])
 		}

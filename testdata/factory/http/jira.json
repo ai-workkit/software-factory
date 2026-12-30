@@ -4689,5 +4689,99 @@
       "url": "http://server/browse/PROJ-1"
     },
     "error": ""
+  },
+  {
+    "name": "글 머리 BOM 뒤의 울타리는 글자",
+    "setup": {
+      "project": "PROJ",
+      "ready": "Ready",
+      "in_progress": "In Progress",
+      "review": "In Review"
+    },
+    "call": "get",
+    "args": {
+      "id": "PROJ-7"
+    },
+    "answers": [
+      {
+        "status": 200,
+        "body": [
+          {
+            "text": "{\"key\": \"PROJ-7\", \"fields\": {\"summary\": \"나눗셈 추가\", \"status\": {\"name\": \"ready\", \"statusCategory\": {\"key\": \"new\"}}, \"description\": \"﻿```\\nh2. 범위\\n* 값\", \"priority\": {\"name\": \"High\"}, \"issuetype\": {\"name\": \"bUg\"}, \"reporter\": {\"accountId\": \"acc-1\"}, \"fixVersions\": [{\"name\": \"v1\"}, {\"name\": \"v2\"}], \"labels\": [\"a\"], \"issuelinks\": [{\"type\": {\"inward\": \"is blocked by\", \"outward\": \"x\"}, \"inwardIssue\": {\"key\": \"PROJ-3\"}}, {\"type\": {\"inward\": \"is blocked by\", \"outward\": \"x\"}, \"outwardIssue\": {\"key\": \"PROJ-9\"}}, {\"type\": {\"inward\": \"relates to\", \"outward\": \"x\"}, \"inwardIssue\": {\"key\": \"PROJ-4\"}}, {\"type\": {\"inward\": \"Is BlocKed By\", \"outward\": \"x\"}, \"inwardIssue\": {\"key\": \"PROJ-5\"}}]}}"
+          }
+        ]
+      }
+    ],
+    "requests": [
+      {
+        "method": "GET",
+        "uri": "/rest/api/2/issue/PROJ-7?fields=summary,description,status,priority,reporter,issuelinks,fixVersions,labels,issuetype",
+        "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
+        "accept": "application/json"
+      }
+    ],
+    "result": {
+      "author": "acc-1",
+      "blocked_by": [
+        "PROJ-3",
+        "PROJ-5"
+      ],
+      "body": "\\```\n## 범위\n- 값",
+      "bug": true,
+      "id": "PROJ-7",
+      "milestone": "v1",
+      "priority": 2,
+      "status": "ready",
+      "title": "나눗셈 추가",
+      "url": "http://server/browse/PROJ-7"
+    },
+    "error": ""
+  },
+  {
+    "name": "글 머리 BOM 둘 뒤의 울타리도 글자",
+    "setup": {
+      "project": "PROJ",
+      "ready": "Ready",
+      "in_progress": "In Progress",
+      "review": "In Review"
+    },
+    "call": "get",
+    "args": {
+      "id": "PROJ-7"
+    },
+    "answers": [
+      {
+        "status": 200,
+        "body": [
+          {
+            "text": "{\"key\": \"PROJ-7\", \"fields\": {\"summary\": \"나눗셈 추가\", \"status\": {\"name\": \"ready\", \"statusCategory\": {\"key\": \"new\"}}, \"description\": \"﻿﻿```\\nh2. 범위\\n* 값\", \"priority\": {\"name\": \"High\"}, \"issuetype\": {\"name\": \"bUg\"}, \"reporter\": {\"accountId\": \"acc-1\"}, \"fixVersions\": [{\"name\": \"v1\"}, {\"name\": \"v2\"}], \"labels\": [\"a\"], \"issuelinks\": [{\"type\": {\"inward\": \"is blocked by\", \"outward\": \"x\"}, \"inwardIssue\": {\"key\": \"PROJ-3\"}}, {\"type\": {\"inward\": \"is blocked by\", \"outward\": \"x\"}, \"outwardIssue\": {\"key\": \"PROJ-9\"}}, {\"type\": {\"inward\": \"relates to\", \"outward\": \"x\"}, \"inwardIssue\": {\"key\": \"PROJ-4\"}}, {\"type\": {\"inward\": \"Is BlocKed By\", \"outward\": \"x\"}, \"inwardIssue\": {\"key\": \"PROJ-5\"}}]}}"
+          }
+        ]
+      }
+    ],
+    "requests": [
+      {
+        "method": "GET",
+        "uri": "/rest/api/2/issue/PROJ-7?fields=summary,description,status,priority,reporter,issuelinks,fixVersions,labels,issuetype",
+        "authorization": "Basic bWVAZXhhbXBsZS5jb206dG9r",
+        "accept": "application/json"
+      }
+    ],
+    "result": {
+      "author": "acc-1",
+      "blocked_by": [
+        "PROJ-3",
+        "PROJ-5"
+      ],
+      "body": "\\```\n## 범위\n- 값",
+      "bug": true,
+      "id": "PROJ-7",
+      "milestone": "v1",
+      "priority": 2,
+      "status": "ready",
+      "title": "나눗셈 추가",
+      "url": "http://server/browse/PROJ-7"
+    },
+    "error": ""
   }
 ]

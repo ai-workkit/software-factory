@@ -44,6 +44,8 @@ pub fn to_markdown(wiki: &str) -> String {
     // 앞줄이 목록 항목이다
     let mut in_list = false;
     // 마크다운이 줄바꿈으로 읽는 것을 모두 LF로 맞춘다
+    // 일감을 읽는 쪽은 글 머리의 BOM을 빼고 읽는다. 몇 개든 먼저 빼야 그 뒤의 울타리를 글자로 막는다
+    let wiki = wiki.trim_start_matches('\u{feff}');
     for raw in wiki.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
         let trimmed = raw.trim();
         if let Some(open) = &mut block {

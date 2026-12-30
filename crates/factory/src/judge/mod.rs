@@ -11,6 +11,7 @@ mod comments;
 pub mod diff;
 pub mod hidden;
 pub mod markup;
+mod notes;
 pub mod outgoing;
 pub mod paths;
 pub mod plan;
@@ -18,6 +19,7 @@ pub mod prompt;
 pub mod replay;
 mod scopetrace;
 pub mod spec;
+mod unseen;
 
 use regex::Regex;
 

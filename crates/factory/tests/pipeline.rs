@@ -1572,45 +1572,85 @@ fn an_unread_scope_stops_before_the_agent() {
     assert!(r.detail.as_str().contains(why), "{r:?}");
 }
 
-/// 처음부터 다시 하는 실행은 관문을 지나지 않는다. 읽지 못한 허용 경로는 그때도 두 에이전트를 모두 부르지 않는다.
+/// 처음부터 다시 하는 실행은 관문을 지나지 않는다. 읽지 못한 허용 경로와 각주 정의는 그때도 두 에이전트를 모두 부르지 않는다.
 #[test]
 fn a_restart_with_an_unread_scope_calls_no_agent() {
-    let lab = Lab::plain();
-    let gone = Bot::new(|_, _, _, _| panic!("에이전트를 부름"));
-    let mut d = lab.deps(&gone, &[]);
-    d.spec_checker = Some(gone.clone());
-    left_open(&lab, "");
-    lab.edit(|t| {
-        t.status = Status::InProgress;
-        t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: hello.txt\n");
-    });
-    let r = polled(&d).remove("T-1").unwrap();
-    assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
-    assert!(r.detail.as_str().contains("읽은 패턴이 없습니다"), "{r:?}");
+    let unread = "\n## 범위\n\n- 고쳐도 되는 경로: hello.txt\n";
+    for (added, why) in [
+        (unread, "읽은 패턴이 없습니다"),
+        ("\n[^x]: 설명\n", "각주 정의"),
+    ] {
+        let lab = Lab::plain();
+        let gone = Bot::new(|_, _, _, _| panic!("에이전트를 부름"));
+        let mut d = lab.deps(&gone, &[]);
+        d.spec_checker = Some(gone.clone());
+        left_open(&lab, "");
+        lab.edit(|t| {
+            t.status = Status::InProgress;
+            t.body = format!("{BODY}{added}");
+        });
+        let r = polled(&d).remove("T-1").unwrap();
+        assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
+        assert!(r.detail.as_str().contains(why), "{r:?}");
+    }
 }
 
-/// 각주에 범위를 적은 일감은 범위 검사 없이 돌지 않게 구현 전에 멈춘다. 본문에 범위가 있어도, 지우는 글이 각주를 삼켜도 같다.
+/// 각주 정의가 있는 일감은 에이전트를 부르기 전에 멈추고 사유를 남긴다. 각주에 범위를 적은 것, 본문에 범위가 있는 것,
+/// 지우는 글이 각주를 삼키는 것도 같다. 명세 검사를 켜도 검사 세션을 부르지 않는다.
 #[test]
-fn a_note_scope_stops_before_the_agent() {
+fn a_note_definition_stops_before_the_agent() {
+    let why = "각주의 글은 본문에 풀어 적고";
     let scope = "## 범위\n\n- 고쳐도 되는 경로: `hello.txt`\n";
     let note = "\n[^x]:\n    ## 범위\n\n    - 고쳐도 되는 경로: `hello.txt`\n";
     let lab = Lab::plain();
     let agent = writes("ok\n");
-    let d = lab.deps(&agent, &[]);
+    let checker = Bot::new(|_, _, _, _| panic!("명세 검사를 부름"));
+    let mut d = lab.deps(&agent, &[]);
     for body in [
         format!("본문[^x]\n\n{BODY}\n{note}"),
         format!("{BODY}\n## 범위\n\n[^x]: - 고쳐도 되는 경로: `hello.txt`\n"),
         format!("본문[^x]\n\n{BODY}\n{scope}{note}"),
         format!("본문[^x] 글 <!--\n{note}\n끝 -->\n\n{BODY}"),
+        format!("{BODY}\n{scope}\n[^x]: 설명\n"),
+        format!("{BODY}\n{scope}\n<!--\n[^x]: 설명\n-->\n"),
     ] {
         lab.edit(|t| t.body.clone_from(&body));
-        let why = ended(&d, Outcome::Skipped);
-        assert!(why.contains("각주 밖의 본문에"), "{body:?}: {why}");
-        assert!(agent.prompts().is_empty());
+        for spec_checker in [None, Some(Arc::clone(&checker) as Arc<dyn Agent>)] {
+            d.spec_checker = spec_checker;
+            let told = ended(&d, Outcome::Skipped);
+            assert!(told.contains(why), "{body:?}: {told}");
+            assert!(agent.prompts().is_empty());
+        }
     }
 
-    lab.edit(|t| t.body = format!("{BODY}\n{scope}\n[^x]: 설명\n"));
+    d.spec_checker = None;
+    lab.edit(|t| t.body = format!("{BODY}\n{scope}\n정의 없는 글[^x]\n"));
     ended(&d, Outcome::Published);
+}
+
+/// 올린 뒤의 수정 요청이나 본문에 각주 정의가 생기면 재작업이 에이전트를 부르기 전에 멈춘다.
+#[test]
+fn a_rework_with_a_note_definition_calls_no_agent() {
+    let scope = "## 범위\n\n- 고쳐도 되는 경로: `hello.txt`\n";
+    for (added, asked) in [
+        ("", "고쳐 주세요[^x]\n\n[^x]: 설명"),
+        ("", "고쳐 주세요\n\n<!--\n[^x]: 설명\n-->"),
+        ("\n[^x]: 설명\n", "고쳐 주세요"),
+        ("", "\u{feff}[^x]: 설명"),
+    ] {
+        let lab = Lab::plain();
+        let agent = writes("ok\n");
+        let mut d = lab.deps(&agent, &[]);
+        lab.edit(|t| t.body = format!("{BODY}\n{scope}"));
+        ended(&d, Outcome::Published);
+        lab.edit(|t| t.body = format!("{BODY}\n{scope}{added}"));
+        lab.ask(asked);
+        let gone = Bot::new(|_, _, _, _| panic!("에이전트를 부름"));
+        d.agent = Arc::clone(&gone) as Arc<dyn Agent>;
+        let r = polled(&d).remove("T-1").unwrap();
+        assert_eq!(r.outcome, Some(Outcome::Blocked), "{asked:?}: {r:?}");
+        assert!(r.detail.as_str().contains("각주 정의"), "{r:?}");
+    }
 }
 
 /// 결함 일감은 바뀐 테스트가 고치기 전 코드에서 실패해야 올린다.

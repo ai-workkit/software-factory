@@ -9,20 +9,34 @@ import (
 // textLine은 원래 글의 한 줄이다. 줄바꿈은 넣지 않는다.
 type textLine struct {
 	span
-	kind lineKind
-	raw  bool // HTML 블록의 줄이다. 적은 HTML이 그대로 화면의 HTML이 된다
-	join bool // 앞줄과 같은 문단이나 HTML 블록에 든다
-	note bool // 각주 안이다
+	kind  lineKind
+	raw   bool // HTML 블록의 줄이다. 적은 HTML이 그대로 화면의 HTML이 된다
+	join  bool // 앞줄과 같은 문단이나 HTML 블록에 든다
+	note  bool // 각주 안이다
+	table bool // 표의 구분 줄이나 내용 줄이다
+	// quotes는 이 줄에서 앞서 열린 인용의 표시인 `>`의 수다. 그 뒤의 `>`는 글자일 수 있다
+	quotes int
 }
 
 // readLines는 줄바꿈을 LF로 맞춘 글의 줄마다 블록을 읽는다.
-func readLines(text string) []textLine {
+func readLines(text string) []textLine { return readLinesWith(text, blockReader{}) }
+
+// lineReadings는 글의 블록을 읽는 방식 전부다. HTML 블록인지 문단인지 GitHub과 다르게 읽힐 수 있는 줄이 있으면
+// GitHub처럼 읽은 것도 낸다. 어느 한쪽에서 화면에 없는 글은 지운다.
+func lineReadings(text string) [][]textLine {
+	lines := readLines(text)
+	if github := readLinesWith(text, blockReader{github: true}); !slices.Equal(lines, github) {
+		return [][]textLine{lines, github}
+	}
+	return [][]textLine{lines}
+}
+
+func readLinesWith(text string, b blockReader) []textLine {
 	var out []textLine
-	var b blockReader
 	at := 0
 	for line := range strings.SplitSeq(text, "\n") {
 		kind := b.next(line)
-		out = append(out, textLine{span{at, at + len(line)}, kind, b.raw, b.join, b.inNote()})
+		out = append(out, textLine{span{at, at + len(line)}, kind, b.raw, b.join, b.inNote(), b.table, b.quotes})
 		at += len(line) + 1
 	}
 	return out
@@ -44,6 +58,7 @@ const (
 // 문장 안에서 짝이 없는 `<!--`도 화면에는 나오지만 주석으로 보고 지운다. 그래서 범위 절이 달라지면 keepScope가 일감을 멈춘다.
 func markdownComments(text string, lines []textLine) []comment {
 	code, sure := inlineCode(text, lines)
+	html := scanMarkup(text, lines, definitions(text, nil), nil).html
 	var out []comment
 	n := 0
 	for at := 0; ; {
@@ -75,6 +90,9 @@ func markdownComments(text string, lines []textLine) []comment {
 		case inside >= 0:
 			at = code[inside].end
 			continue
+		case slices.ContainsFunc(html, func(s span) bool { return s.start < start && start < s.end }):
+			// 태그 속성이나 `<? ?>`에 적은 `<!--`가 화면의 HTML에서 주석을 열 수 있다. HTML 블록의 `-->`만 닫는다
+			c.end = rawCommentEnd(text, lines[n:], start)
 		default:
 			if j := strings.Index(text[start+len(commentOpen):], commentClose); j >= 0 {
 				c.end = start + len(commentOpen) + j + len(commentClose)
@@ -230,34 +248,37 @@ func codeSize(s string, n int) int {
 const (
 	lostScopeItem    = "고쳐도 되는 경로: (화면과 다름)"
 	lostScopeSection = "## 범위\n\n- " + lostScopeItem + "\n\n"
-	// noteScopeSection은 지운 글에 각주의 범위가 남지 않았을 때 앞에 붙여 scopeInNote가 알아보게 한다.
-	noteScopeSection = "[^범위]:\n    - 고쳐도 되는 경로: (각주에 있음)\n\n"
 )
 
 // keepScope는 clean의 범위가 화면에 보이는 것과 다르면 lostScopeSection을 앞에 붙인다.
+// 블록을 읽는 방식에 따라 범위가 다르면 어느 것이 화면인지 정하지 않고 다른 것으로 본다.
 // 허용 경로가 사라지면 범위를 검사하지 않으므로, 사람이 본 제한이 풀린 채로 구현이 돌게 된다.
 func keepScope(raw, clean string) string {
 	text := normalizeNewlines(raw)
-	// 화면의 각주에 있던 범위가 지운 뒤에는 각주 밖의 `| ` 줄이 되어도 멈춘다
-	if scopeInNote(shownLines(text, true)) && !scopeInNote(noteLines(clean)) {
-		return noteScopeSection + clean
+	readings := lineReadings(text)
+	shown, problem := scopeOf(shownLines(text, readings[0]))
+	same := true
+	agrees := func(lines iter.Seq[string]) {
+		paths, other := scopeOf(lines)
+		same = same && slices.Equal(paths, shown) && other == problem
 	}
-	shown, problem := scopeOf(shownLines(text, false))
-	if len(shown) == 0 && problem == "" {
+	for _, lines := range readings[1:] {
+		agrees(shownLines(text, lines))
+	}
+	if same && len(shown) == 0 && problem == "" {
 		return clean
 	}
-	paths, after := scopeOf(proseLines(clean))
-	if slices.Equal(paths, shown) && after == problem {
+	agrees(proseLines(clean))
+	if same {
 		return clean
 	}
 	return lostScopeSection + clean
 }
 
-// shownLines는 화면에서 코드 블록 밖에 있는 줄이다. inNote면 각주 안의 줄만, 아니면 각주 밖의 줄만이다. 화면에서 지워지는 것이 확실한 주석만 뺀다.
+// shownLines는 화면에서 코드 블록과 각주 밖에 있는 줄이다. 화면에서 지워지는 것이 확실한 주석만 뺀다.
 // 제목과 목록 항목은 문장 안의 주석을 끊으므로 짝이 없는 `<!--` 뒤에서도 화면에 나온다.
-func shownLines(text string, inNote bool) iter.Seq[string] {
+func shownLines(text string, lines []textLine) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		lines := readLines(text)
 		var cuts []span
 		for _, c := range markdownComments(text, lines) {
 			cuts = append(cuts, span{c.start, c.shown})
@@ -272,7 +293,7 @@ func shownLines(text string, inNote bool) iter.Seq[string] {
 					end = lines[n].end
 				}
 			}
-			if first.kind != lineProse || first.note != inNote {
+			if first.kind != lineProse || first.note {
 				continue
 			}
 			var here []span

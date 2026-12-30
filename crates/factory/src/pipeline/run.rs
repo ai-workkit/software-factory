@@ -32,8 +32,8 @@ use crate::judge::paths::{inside, outside, Rules, CONFIG_PATH};
 use crate::judge::plan::{judge_shadow, ShadowInput, ShadowVerdict};
 use crate::judge::prompt::{self, Implement, ReviewInput, SECURITY_MARK};
 use crate::judge::spec::{
-    allowed_path_problem, allowed_paths, allows_test_deletion, criteria, scope_unread,
-    spec_problem, visible,
+    allowed_path_problem, allowed_paths, allows_test_deletion, criteria, spec_problem,
+    stops_before_agent, visible,
 };
 use crate::roles::{Agent, AgentError, Cancel, Context, Phase, Stop};
 
@@ -82,7 +82,7 @@ pub fn run(cx: &Cancel, d: &Deps, id: &str) -> Result<RunResult, RunError> {
     }
     // 명세 검사를 켜면 여기서 거르지 않고 실행을 연 뒤 같은 문제를 질문으로 남긴다
     // 허용 경로를 읽지 못한 일감은 명세 검사 세션도 부르지 않고 여기서 거른다
-    if d.spec_checker.is_none() || scope_unread(&task.body) {
+    if d.spec_checker.is_none() || stops_before_agent(&task.body) {
         if let Some(problem) = spec_problem(&task.body, &d.required_sections(cx, &task)) {
             return refuse(Outcome::Skipped, HEAD_SKIPPED, problem);
         }
@@ -652,7 +652,7 @@ impl<'a> Making<'a> {
         }
         // 빈 명세에 준비와 기준선 검증 시간을 쓰지 않게 준비 전에 본다
         // 처음부터 다시 하는 실행은 관문을 지나지 않으므로 읽지 못한 허용 경로는 명세 검사 세션 앞에서 본다
-        let unchecked = self.human.is_some() || scope_unread(&self.task.body);
+        let unchecked = self.human.is_some() || stops_before_agent(&self.task.body);
         if let Some(checker) = d.spec_checker.as_ref().filter(|_| !unchecked) {
             self.spec_check(checker, &ws)?;
         }

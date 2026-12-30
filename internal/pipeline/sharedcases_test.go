@@ -122,6 +122,13 @@ func runeRanges(found func(rune) bool) []hiddenRange {
 	return ranges
 }
 
+type unseenCase struct {
+	Name string `json:"name"`
+	In   string `json:"in"`
+	Out  string `json:"out"`
+	Stop bool   `json:"stop,omitempty"` // 각주 정의가 있어 일감이 멈춤
+}
+
 type wordCase struct {
 	Kind  string   `json:"kind"`
 	Words []string `json:"words"`
@@ -378,6 +385,13 @@ func TestJudge_SharedCases(t *testing.T) {
 				Ranges: runeRanges(func(r rune) bool { return Sanitize(string(r)) == "" }),
 				Emoji:  runeRanges(func(r rune) bool { return strings.HasSuffix(Sanitize(string(r)+"\uFE0F"), "\uFE0F") }),
 			}
+		})
+	})
+	t.Run("unseen", func(t *testing.T) {
+		sharedCases(t, "unseen.json", 223, func(_ *testing.T, c unseenCase) unseenCase {
+			c.Out = Sanitize(c.In)
+			c.Stop = AllowedPathProblem(visible(core.Task{Body: c.In}).Body) == noteProblem
+			return c
 		})
 	})
 	t.Run("words", func(t *testing.T) {

@@ -9,7 +9,7 @@ use regex::Regex;
 
 use super::hidden::{closes_fence, normalize_newlines, FENCE_LINE};
 use super::re;
-use super::spec::grants;
+use super::spec::{deletion_line, grants};
 
 /// GitHub 화면에서 그 줄이 코드 블록과 어떤 사이인지다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ struct Html {
 /// 블록의 규칙은 CommonMark(<https://spec.commonmark.org/0.31.2/#blocks-and-inlines>)와 GitHub의 각주를 따른다.
 /// 인용이나 목록 항목이 끝나면 그 안의 코드 블록도 끝나므로 감싼 블록을 함께 센다.
 #[derive(Clone, Default)]
-struct BlockReader {
+pub(super) struct BlockReader {
     /// 바깥 것이 앞이다
     nest: Vec<Nest>,
     /// 마지막 목록 항목이 아직 기호뿐이다. 다음 줄이 비면 항목이 끝난다
@@ -60,15 +60,22 @@ struct BlockReader {
     html: Option<Html>,
     /// 앞줄이 문단이면 그 줄을 표의 머리로 볼 때의 칸 수다
     paragraph: Option<usize>,
+    /// 그 문단에서 표의 구분 줄이 머리의 칸 수와 달랐다. GitHub은 그 문단을 다시 표로 읽지 않는다
+    visited: bool,
     /// 앞줄이 표다. 문단과 달리 들여쓴 줄이 이어지지 않는다
     table: bool,
     /// 방금 읽은 줄이 HTML 블록의 줄이다
     raw: bool,
     /// 방금 읽은 줄이 앞줄의 문단이나 HTML 블록에 이어진다
     join: bool,
+    /// 방금 읽은 줄에서 앞서 열린 인용의 표시로 뗀 `>`의 수다
+    quotes: usize,
+    /// HTML 블록을 여는 줄을 GitHub 화면처럼 읽는다(`HTML_BLOCKS`)
+    github: bool,
 }
 
 /// 원래 글의 한 줄이다. 줄바꿈은 넣지 않는다.
+#[derive(PartialEq)]
 pub(super) struct TextLine {
     pub span: Range<usize>,
     pub kind: LineKind,
@@ -78,11 +85,34 @@ pub(super) struct TextLine {
     pub join: bool,
     /// 각주 안이다
     pub note: bool,
+    /// 표의 구분 줄이나 내용 줄이다
+    pub table: bool,
+    /// 이 줄에서 앞서 열린 인용의 표시인 `>`의 수다. 그 뒤의 `>`는 글자일 수 있다
+    pub quotes: usize,
 }
 
 /// 줄바꿈을 LF로 맞춘 글의 줄마다 블록을 읽는다.
 pub(super) fn read_lines(text: &str) -> Vec<TextLine> {
-    let mut reader = BlockReader::default();
+    read_lines_with(text, BlockReader::default())
+}
+
+/// 글의 블록을 읽는 방식 전부다. HTML 블록인지 문단인지 GitHub과 다르게 읽힐 수 있는 줄이 있으면
+/// GitHub처럼 읽은 것도 낸다. 어느 한쪽에서 화면에 없는 글은 지운다.
+pub(super) fn line_readings(text: &str) -> Vec<Vec<TextLine>> {
+    let lines = read_lines(text);
+    let github = read_lines_as(text, true);
+    if lines == github {
+        return vec![lines];
+    }
+    vec![lines, github]
+}
+
+/// `read_lines`를 정한 방식으로 읽은 것이다.
+fn read_lines_as(text: &str, github: bool) -> Vec<TextLine> {
+    read_lines_with(text, reader_as(github))
+}
+
+fn read_lines_with(text: &str, mut reader: BlockReader) -> Vec<TextLine> {
     let mut at = 0;
     let lines = text.split('\n').map(|line| {
         let kind = reader.next(line);
@@ -94,6 +124,8 @@ pub(super) fn read_lines(text: &str) -> Vec<TextLine> {
             raw: reader.raw,
             join: reader.join,
             note: reader.in_note(),
+            table: reader.table,
+            quotes: reader.quotes,
         }
     });
     lines.collect()
@@ -107,27 +139,55 @@ static LIST_MARKER: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:[-+*]|([0-9]{1,9
 static TABLE_RULE: LazyLock<Regex> = LazyLock::new(|| re(r"^\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$"));
 static FOOTNOTE_HEAD: LazyLock<Regex> = LazyLock::new(|| re(r"^\[\^[^\] ]+\]: *"));
 static BLANK_END: LazyLock<Regex> = LazyLock::new(|| re(r"^ *$"));
-/// 여는 꼴, 그 블록이 끝나는 줄, 안의 글을 그대로 두는지. 앞의 것부터 본다
-static HTML_BLOCKS: LazyLock<[(Regex, Regex, bool); 6]> = LazyLock::new(|| {
+/// 이름만으로 HTML 블록을 여는 태그의 꼴이다. `extra`는 더할 이름이다.
+fn block_tags(extra: &str) -> Regex {
+    re(&format!(
+        concat!(
+            r"(?i)^</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|",
+            r"fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|",
+            r"nav|noframes|ol|optgroup|option|p|param|{}section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)"
+        ),
+        extra
+    ))
+}
+
+/// HTML 블록을 여는 한 가지 꼴이다.
+struct HtmlStart {
+    start: Regex,
+    /// GitHub 화면이 다르게 여는 꼴
+    github: Option<Regex>,
+    end: Regex,
+    pre: bool,
+}
+
+/// 앞의 것부터 본다. GitHub 화면은 CDATA의 대소문자를 가리지 않고, `<!` 선언은 대문자만 읽고,
+/// `<search>`로 문단을 끊지 못한다
+static HTML_BLOCKS: LazyLock<[HtmlStart; 6]> = LazyLock::new(|| {
+    let block = |start: &str, github: Option<&str>, end: &str| HtmlStart {
+        start: re(start),
+        github: github.map(re),
+        end: re(end),
+        pre: false,
+    };
     [
-        (
-            re(r"(?i)^<(?:script|pre|style|textarea)(?:[ >]|$)"),
-            re(r"(?i)</(?:script|pre|style|textarea)>"),
-            true,
-        ),
-        (re("^<!--"), re("-->"), false),
-        (re(r"^<\?"), re(r"\?>"), false),
-        (re(r"^<!\[CDATA\["), re(r"\]\]>"), false),
-        (re("^<![A-Za-z]"), re(">"), false),
-        (
-            re(concat!(
-                r"(?i)^</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|",
-                r"fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|",
-                r"nav|noframes|ol|optgroup|option|p|param|search|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)"
-            )),
-            BLANK_END.clone(),
-            false,
-        ),
+        HtmlStart {
+            pre: true,
+            ..block(
+                r"(?i)^<(?:script|pre|style|textarea)(?:[ >]|$)",
+                None,
+                r"(?i)</(?:script|pre|style|textarea)>",
+            )
+        },
+        block("^<!--", None, "-->"),
+        block(r"^<\?", None, r"\?>"),
+        block(r"^<!\[CDATA\[", Some(r"(?i)^<!\[CDATA\["), r"\]\]>"),
+        block("^<![A-Za-z]", Some("^<![A-Z]"), ">"),
+        HtmlStart {
+            start: block_tags("search|"),
+            github: Some(block_tags("")),
+            end: BLANK_END.clone(),
+            pre: false,
+        },
     ]
 });
 /// 태그 하나뿐인 줄도 HTML 블록을 열지만 문단을 끊지는 못한다
@@ -144,7 +204,7 @@ fn blank(line: &str) -> bool {
 
 impl BlockReader {
     /// 다음 줄을 읽는다.
-    fn next(&mut self, line: &str) -> LineKind {
+    pub(super) fn next(&mut self, line: &str) -> LineKind {
         let expanded = expand_tabs(line.strip_suffix('\r').unwrap_or(line));
         let mut rest = Cow::Borrowed(expanded.as_ref());
         (self.raw, self.join) = (false, false);
@@ -157,6 +217,8 @@ impl BlockReader {
             rest = Cow::Owned(inner.to_string());
             depth += 1;
         }
+        let quotes = self.nest[..depth].iter();
+        self.quotes = quotes.filter(|n| matches!(n, Nest::Quote)).count();
         let whole = depth == self.nest.len();
         self.empty = self.empty && whole && blank(&rest);
         if !whole {
@@ -228,8 +290,10 @@ impl BlockReader {
                 self.empty = blank(&inner);
                 (Nest::Item(indent + width), inner)
             } else {
-                let rule = |cells| cells == columns(body) && TABLE_RULE.is_match(body);
-                table = table || interrupts.is_some_and(rule);
+                if let Some(cells) = interrupts.filter(|_| TABLE_RULE.is_match(body)) {
+                    table = table || !self.visited && cells == columns(body);
+                    self.visited = !table;
+                }
                 break;
             };
             self.nest.truncate(depth);
@@ -246,6 +310,7 @@ impl BlockReader {
         // 문단이다. 감싼 블록의 표시가 없어도 문단은 이어진다
         if paragraph.is_none() {
             self.nest.truncate(depth);
+            self.visited = false;
         }
         self.join = paragraph.is_some();
         self.paragraph = Some(columns(&rest));
@@ -257,15 +322,25 @@ impl BlockReader {
         if !body.starts_with('<') {
             return false;
         }
-        for (start, end, pre) in HTML_BLOCKS.iter() {
-            if start.is_match(body) {
-                if !end.is_match(body) {
-                    self.html = Some(Html { end, pre: *pre });
+        // GitHub은 태그 줄의 세로 탭과 폼 피드를 빈칸으로 읽는다
+        let body = if self.github {
+            Cow::Owned(body.replace(['\u{b}', '\u{c}'], " "))
+        } else {
+            Cow::Borrowed(body)
+        };
+        for block in HTML_BLOCKS.iter() {
+            let github = block.github.as_ref().filter(|_| self.github);
+            if github.unwrap_or(&block.start).is_match(&body) {
+                if !block.end.is_match(&body) {
+                    self.html = Some(Html {
+                        end: &block.end,
+                        pre: block.pre,
+                    });
                 }
                 return true;
             }
         }
-        if interrupts || !HTML_TAG_LINE.is_match(body) {
+        if interrupts || !HTML_TAG_LINE.is_match(&body) {
             return false;
         }
         let end = &*BLANK_END;
@@ -274,7 +349,7 @@ impl BlockReader {
     }
 
     /// 방금 읽은 줄이 각주 안인지다. 각주를 여는 줄도 안이다.
-    fn in_note(&self) -> bool {
+    pub(super) fn in_note(&self) -> bool {
         self.nest.iter().any(|n| matches!(n, Nest::Note))
     }
 
@@ -319,7 +394,7 @@ fn list_item(body: &str, interrupts: bool) -> Option<(usize, String)> {
 }
 
 /// 표의 한 줄로 볼 때의 칸 수다. `|` 하나뿐인 줄은 표의 머리가 되지 못한다.
-fn columns(line: &str) -> usize {
+pub(super) fn columns(line: &str) -> usize {
     if line.trim() == "|" {
         return 0;
     }
@@ -351,28 +426,31 @@ fn expand_tabs(line: &str) -> Cow<'_, str> {
 /// GitHub은 부르지 않는 각주와 이름이 같은 둘째 각주를 화면에 내지 않는다. 부르는 각주도 읽지 않는다.
 /// 닫히지 않은 블록은 그것을 감싼 블록의 끝까지, 감싼 것이 없으면 글의 끝까지다.
 pub(super) fn prose_lines(body: &str) -> impl Iterator<Item = &str> {
-    let mut reader = BlockReader::default();
+    prose_lines_as(body, false)
+}
+
+/// `BlockReader::github`의 두 값이다. 권한과 범위는 두 방식 모두로 읽는다.
+pub(super) const BLOCK_WAYS: [bool; 2] = [false, true];
+
+pub(super) fn reader_as(github: bool) -> BlockReader {
+    BlockReader {
+        github,
+        ..BlockReader::default()
+    }
+}
+
+/// `prose_lines`를 정한 방식으로 읽은 것이다.
+pub(super) fn prose_lines_as(body: &str, github: bool) -> impl Iterator<Item = &str> {
+    let mut reader = reader_as(github);
     body.split('\n')
         .filter(move |line| reader.next(line) == LineKind::Prose && !reader.in_note())
 }
 
-/// 각주 안의 줄에서 코드 블록을 뺀 것이다. 권한은 읽지 않고, 범위를 적었는지만 본다(`scope_in_note`).
-pub(super) fn note_lines(body: &str) -> impl Iterator<Item = &str> {
-    let mut reader = BlockReader::default();
-    body.split('\n')
-        .filter(move |line| reader.next(line) == LineKind::Prose && reader.in_note())
-}
-
 /// 코드 블록 밖의 줄이다. 각주 안의 줄도 있다.
-pub(super) fn all_prose_lines(body: &str) -> impl Iterator<Item = &str> {
-    let mut reader = BlockReader::default();
+pub(super) fn all_prose_lines(body: &str, github: bool) -> impl Iterator<Item = &str> {
+    let mut reader = reader_as(github);
     body.split('\n')
         .filter(move |line| reader.next(line) == LineKind::Prose)
-}
-
-/// 각주 머리를 뗀 뒤의 글이다. 각주 머리가 아니면 `None`이다.
-pub(super) fn after_note_head(line: &str) -> Option<&str> {
-    FOOTNOTE_HEAD.find(line).map(|head| &line[head.end()..])
 }
 
 /// 숨은 글을 지워 코드 블록이나 각주 밖으로 나온 줄의 머리다. 제목, 목록 항목, 울타리, 「테스트 삭제 허용」 줄로 읽히지 않게 한다.
@@ -385,10 +463,13 @@ struct Origin {
     opens: bool,
     raw: bool,
     note: bool,
+    /// 어느 방식으로든 코드 블록이나 각주 안이던 줄에서 온 글자가 있다
+    denied: bool,
 }
 
 /// 숨은 글을 지우기 전에 코드 블록이나 각주 안이던 줄이 지운 뒤 밖으로 나왔으면 앞에 `CODE_MARK`를 붙인다.
 /// 지운 글이 울타리나 각주 머리를 삼키거나 울타리 앞의 글이 지워지면 화면의 코드 블록이 지운 글에서는 다른 자리에서 닫힌다.
+/// 권한을 주는 줄은 더 좁게 본다. 원래 글을 읽는 어느 방식에서든 코드 블록이나 각주 안이던 줄은 지운 뒤에 권한이 되지 않는다.
 /// 읽는 데 상관없는 줄은 그대로 둔다. `spans`는 `raw`에서 지운 구간, `clean`은 지운 뒤의 글이다.
 pub(super) fn keep_in_code(raw: &str, spans: &[Range<usize>], clean: String) -> String {
     if raw == clean {
@@ -399,7 +480,8 @@ pub(super) fn keep_in_code(raw: &str, spans: &[Range<usize>], clean: String) -> 
         removed[span.clone()].fill(true);
     }
     let text = normalize_newlines(raw);
-    let shown = read_lines(&text);
+    let readings = line_readings(&text);
+    let shown = &readings[0];
     let (mut from, mut last, mut line) = (Vec::new(), Origin::default(), 0);
     for (i, c) in raw.char_indices() {
         if removed[i] {
@@ -410,6 +492,9 @@ pub(super) fn keep_in_code(raw: &str, spans: &[Range<usize>], clean: String) -> 
             last.opens |= shown[line].kind == LineKind::Opens;
             last.raw |= shown[line].raw;
             last.note |= shown[line].note;
+            last.denied |= readings
+                .iter()
+                .any(|lines| lines[line].kind != LineKind::Prose || lines[line].note);
         }
         if text.as_bytes()[i] == b'\n' {
             line += 1;
@@ -428,7 +513,12 @@ pub(super) fn keep_in_code(raw: &str, spans: &[Range<usize>], clean: String) -> 
         let escapes = match kind {
             LineKind::Closes => from.code,
             LineKind::Opens => !from.opens,
-            LineKind::Prose => pre && !from.raw || from.code && (pre || read) || from.note && read,
+            LineKind::Prose => {
+                pre && !from.raw
+                    || from.code && (pre || read)
+                    || from.note && read
+                    || from.denied && !reader.in_note() && deletion_line(line)
+            }
             LineKind::Code => false,
         };
         if !escapes {

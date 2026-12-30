@@ -4,16 +4,16 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use gocompat::gofmt::to_lower;
 use redact::hidden::{cut, strip_spans};
 use regex::Regex;
 
-use super::blocks::{keep_in_code, read_lines};
+use super::blocks::{keep_in_code, line_readings};
 use super::comments::markdown_comments;
+use super::unseen::{fold_case, scan_markup, spaced, CHECKBOX};
 use super::{blank, re};
 
 /// 줄 앞의 들여쓰기, 인용 표시, 목록 기호, 각주 머리. 링크 정의는 이 안쪽에서도 화면에 나오지 않는다.
-static BLOCK_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static BLOCK_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:[ \t]*(?:>|(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)|\[\^[^\] \t]+\]:))*[ \t]*")
 });
 pub(super) static FENCE_LINE: LazyLock<Regex> =
@@ -44,44 +44,73 @@ fn quoted(open: &str, marks: &str, end: &str) -> String {
     )
 }
 
-/// 사람 눈에 보이지 않는 글을 지운다. `strip_hidden`이 지우는 것에 더해 화면에 나오지 않는 링크 정의를 지운다.
+/// 글 머리의 BOM 하나를 뺀다. GitHub은 이것을 건너뛰고 읽으므로 블록을 읽기 전에 뺀다.
+pub(super) fn trim_bom(s: &str) -> &str {
+    s.strip_prefix('\u{feff}').unwrap_or(s)
+}
+
+/// 사람 눈에 보이지 않는 글을 지운다. `strip_hidden`이 지우는 것에 더해 화면에 나오지 않는 링크 정의, 링크 제목,
+/// 태그 속성 같은 글을 지운다(`unseen`).
 /// 일감 화면에서 안 보이는 글이 에이전트에게만 읽히는 일을 막는다.
 ///
 /// 코드 블록과 인라인 코드 안의 `<!--`는 화면에 나오므로 주석으로 보지 않는다(`markdown_comments`).
 /// 화면에서 코드 블록 안이던 줄은 지운 뒤에도 코드 블록 밖의 글로 읽히지 않는다(`keep_in_code`).
-/// 주석과 링크 정의는 둘 다 원래 글에서 찾아 함께 지운다. 하나를 먼저 지우면 겹친 자리에서 나머지의 모양이 깨져 숨은 글이 남는다.
+/// HTML 블록인지 문단인지 갈릴 수 있는 글은 두 방식으로 읽어 찾은 것을 모두 지운다(`line_readings`).
+/// 주석, 링크 정의, 나머지 숨은 글은 모두 원래 글에서 찾아 함께 지운다. 하나를 먼저 지우면 겹친 자리에서 나머지의 모양이 깨져 숨은 글이 남는다.
 pub fn sanitize(s: &str) -> String {
+    let s = trim_bom(s);
     let text = normalize_newlines(s);
-    let comments = markdown_comments(&text, &read_lines(&text));
-    let mut spans: Vec<Range<usize>> = comments.into_iter().map(|c| c.span).collect();
-    spans.extend(hidden_definitions(&text, &spans));
+    let readings = line_readings(&text);
+    let comments: Vec<Range<usize>> = readings
+        .iter()
+        .flat_map(|lines| markdown_comments(&text, lines))
+        .map(|c| c.span)
+        .collect();
+    let defs = definitions(&text, &comments);
+    let defined = defs.iter().map(|d| fold_label(&d.label)).collect();
+    let mut spans = comments;
+    for lines in &readings {
+        spans.extend(scan_markup(&text, lines, &defs, &defined).hidden);
+    }
+    spans.extend(hidden_definitions(&text, defs, &spans));
     let clean = strip_spans(s, spans.clone());
     keep_in_code(s, &spans, clean)
 }
 
 /// 글에서 찾은 링크 정의다.
-struct Definition {
-    span: Range<usize>,
-    label: String,
+pub(super) struct Definition {
+    pub(super) span: Range<usize>,
+    pub(super) label: String,
     /// 주소가 끝나는 자리
     address: usize,
+    /// 적은 주소의 구간
+    pub(super) destination: Range<usize>,
+    /// 주소에 빈칸이 있다
+    spaced: bool,
 }
 
 /// 링크 정의에서 화면에 나오지 않는 구간이다.
 /// 다른 곳에서 쓰는 이름의 첫 정의는 주소까지 남기고 제목만 지운다. 나머지 정의는 통째로 지운다.
+/// 주소에 빈칸이 있는 정의는 쓰더라도 통째로 지운다. `unseen`은 따로 지우는 구간이라 그 안에서 부른 것은 치지 않는다.
 /// `text`는 줄바꿈을 LF로 맞춘 글이다.
-fn hidden_definitions(text: &str, comments: &[Range<usize>]) -> Vec<Range<usize>> {
-    let defs = definitions(text, comments);
+fn hidden_definitions(
+    text: &str,
+    defs: Vec<Definition>,
+    unseen: &[Range<usize>],
+) -> Vec<Range<usize>> {
     if defs.is_empty() {
         return Vec::new();
     }
-    let whole = comments.iter().chain(defs.iter().map(|d| &d.span));
-    let rest = cut(text, whole.cloned().collect());
+    let checkboxes = CHECKBOX.captures_iter(text).filter_map(|c| c.get(1));
+    let mut whole: Vec<Range<usize>> = checkboxes.map(|m| m.range()).collect();
+    whole.extend(unseen.iter().cloned());
+    whole.extend(defs.iter().map(|d| d.span.clone()));
+    let rest = cut(text, whole);
     let labels = REFERENCE.captures_iter(&rest).filter_map(|c| c.get(1));
     let mut used: HashSet<String> = labels.map(|l| fold_label(l.as_str())).collect();
     let spans = defs.into_iter().map(|d| {
         // 같은 이름은 첫 정의만 쓰인다
-        if used.remove(&fold_label(&d.label)) {
+        if used.remove(&fold_label(&d.label)) && !d.spaced {
             d.address..d.span.end
         } else {
             d.span
@@ -90,8 +119,8 @@ fn hidden_definitions(text: &str, comments: &[Range<usize>]) -> Vec<Range<usize>
     spans.collect()
 }
 
-fn fold_label(label: &str) -> String {
-    to_lower(&label.split_whitespace().collect::<Vec<_>>().join(" "))
+pub(super) fn fold_label(label: &str) -> String {
+    fold_case(&label.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 /// 줄바꿈을 길이를 바꾸지 않고 LF로 맞춘다. CRLF의 CR은 줄 끝의 빈칸이 된다.
@@ -101,7 +130,7 @@ pub(super) fn normalize_newlines(s: &str) -> String {
 
 /// GitHub이 링크 정의로 읽어 화면에 내지 않는 자리를 찾는다. 코드 블록 안과 문단 가운데의 같은 글은 화면에 나오므로 뺀다.
 /// Markdown 전체를 읽지는 않는다. 코드 블록이나 문단인지 확실하지 않으면 정의로 본다(보이는 글이 지워질 수는 있어도 숨은 글은 남지 않는다).
-fn definitions(text: &str, comments: &[Range<usize>]) -> Vec<Definition> {
+pub(super) fn definitions(text: &str, comments: &[Range<usize>]) -> Vec<Definition> {
     let mut out = Vec::new();
     // 열린 코드 블록의 울타리
     let mut fence = "";
@@ -199,6 +228,8 @@ fn read_definition(text: &str, start: usize) -> Option<(Definition, usize)> {
         span: start..start + end.len(),
         label: label.as_str().to_string(),
         address: start + address.end(),
+        destination: start + address.start()..start + address.end(),
+        spaced: spaced(address.as_str()),
     };
     Some((read, start + whole.end()))
 }

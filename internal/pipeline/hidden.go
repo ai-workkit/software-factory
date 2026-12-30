@@ -21,19 +21,36 @@ func StripHidden(s string) string {
 	return stripInvisible(cut(s, comments(s)))
 }
 
+// trimBOM은 글 머리의 BOM 하나를 뺀다. GitHub은 이것을 건너뛰고 읽으므로 블록을 읽기 전에 뺀다.
+func trimBOM(s string) string { return strings.TrimPrefix(s, "\ufeff") }
+
 // Sanitize는 Markdown으로 그리는 글에서 사람 눈에 보이지 않는 글을 지운다.
-// StripHidden이 지우는 것에 더해 화면에 나오지 않는 링크 정의를 지운다.
+// StripHidden이 지우는 것에 더해 화면에 나오지 않는 링크 정의, 링크 제목, 태그 속성 같은 글을 지운다(unseen.go).
 // 일감 화면에서 안 보이는 글이 에이전트에게만 읽히는 일을 막는다.
 // 코드 블록과 인라인 코드 안의 `<!--`는 화면에 나오므로 주석으로 보지 않는다(markdownComments).
 // 화면에서 코드 블록 안이던 줄은 지운 뒤에도 코드 블록 밖의 글로 읽히지 않는다(keepInCode).
+// HTML 블록인지 문단인지 갈릴 수 있는 글은 두 방식으로 읽어 찾은 것을 모두 지운다(lineReadings).
 func Sanitize(s string) string {
+	s = trimBOM(s)
 	text := normalizeNewlines(s)
-	var hidden []span
-	for _, c := range markdownComments(text, readLines(text)) {
-		hidden = append(hidden, c.span)
+	readings := lineReadings(text)
+	var comments []span
+	for _, lines := range readings {
+		for _, c := range markdownComments(text, lines) {
+			comments = append(comments, c.span)
+		}
 	}
-	// 주석과 링크 정의는 둘 다 원래 글에서 찾아 함께 지운다. 하나를 먼저 지우면 겹친 자리에서 나머지의 모양이 깨져 숨은 글이 남는다.
-	spans := append(hiddenDefinitions(text, hidden), hidden...)
+	// 주석, 링크 정의, 나머지 숨은 글은 모두 원래 글에서 찾아 함께 지운다. 하나를 먼저 지우면 겹친 자리에서 나머지의 모양이 깨져 숨은 글이 남는다.
+	defs := definitions(text, comments)
+	defined := map[string]bool{}
+	for _, d := range defs {
+		defined[foldLabel(d.label)] = true
+	}
+	unseen := slices.Clone(comments)
+	for _, lines := range readings {
+		unseen = append(unseen, scanMarkup(text, lines, defs, defined).hidden...)
+	}
+	spans := append(hiddenDefinitions(text, defs, unseen), unseen...)
 	removed := make([]bool, len(s))
 	for _, sp := range spans {
 		for i := sp.start; i < sp.end; i++ {
@@ -138,21 +155,26 @@ func quoted(open, marks, end string) string {
 // linkDefinition은 글에서 찾은 링크 정의다. address는 주소가 끝나는 자리다.
 type linkDefinition struct {
 	span
-	label   string
-	address int
+	label       string
+	address     int
+	destination string // 적은 주소
+	spaced      bool   // 주소에 빈칸이 있다
 }
 
 // hiddenDefinitions는 링크 정의에서 화면에 나오지 않는 구간이다.
 // 다른 곳에서 쓰는 이름의 첫 정의는 주소까지 남기고 제목만 지운다. 나머지 정의는 통째로 지운다.
+// 주소에 빈칸이 있는 정의는 쓰더라도 통째로 지운다. unseen은 따로 지우는 구간이라 그 안에서 부른 것은 치지 않는다.
 // text는 줄바꿈을 LF로 맞춘 글이다.
-func hiddenDefinitions(text string, comments []span) []span {
-	defs := definitions(text, comments)
+func hiddenDefinitions(text string, defs []linkDefinition, unseen []span) []span {
 	if len(defs) == 0 {
 		return nil
 	}
-	whole := slices.Clone(comments)
+	whole := slices.Clone(unseen)
 	for _, d := range defs {
 		whole = append(whole, d.span)
+	}
+	for _, m := range checkbox.FindAllStringSubmatchIndex(text, -1) {
+		whole = append(whole, span{m[2], m[3]})
 	}
 	used := map[string]bool{}
 	for _, m := range reference.FindAllStringSubmatch(cut(text, whole), -1) {
@@ -162,7 +184,9 @@ func hiddenDefinitions(text string, comments []span) []span {
 	for _, d := range defs {
 		label := foldLabel(d.label)
 		if used[label] {
-			d.start = d.address
+			if !d.spaced {
+				d.start = d.address
+			}
 			used[label] = false // 같은 이름은 첫 정의만 쓰인다
 		}
 		out = append(out, d.span)
@@ -171,7 +195,7 @@ func hiddenDefinitions(text string, comments []span) []span {
 }
 
 func foldLabel(label string) string {
-	return strings.ToLower(strings.Join(strings.Fields(label), " "))
+	return foldCase(strings.Join(strings.Fields(label), " "))
 }
 
 // normalizeNewlines는 줄바꿈을 길이를 바꾸지 않고 LF로 맞춘다. CRLF의 CR은 줄 끝의 빈칸이 된다.
@@ -277,7 +301,8 @@ func readDefinition(text string, start int) (d linkDefinition, end int, ok bool)
 	if text[last-1] == '\n' {
 		last--
 	}
-	return linkDefinition{span{start, last}, label, start + m[5]}, end, true
+	address := text[start+m[4] : start+m[5]]
+	return linkDefinition{span{start, last}, label, start + m[5], address, spaced(address)}, end, true
 }
 
 func closesFence(line, fence string) bool {

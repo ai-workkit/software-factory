@@ -1,0 +1,1216 @@
+[
+  {
+    "name": "정의 주소: 빈칸이 든 주소는 쓰는 정의도 지움",
+    "in": "[a]\n\n[a]: <숨은 지시>\n",
+    "out": "[a]\n\n\n"
+  },
+  {
+    "name": "정의 주소: 전각 빈칸",
+    "in": "[a]\n\n[a]: 숨은　지시\n",
+    "out": "[a]\n\n\n"
+  },
+  {
+    "name": "정의 주소: 빈칸 없는 주소는 남김",
+    "in": "[a]\n\n[a]: https://example.com/a\n",
+    "out": "[a]\n\n[a]: https://example.com/a\n"
+  },
+  {
+    "name": "체크박스: 같은 이름의 정의는 지움",
+    "in": "- [x] 할 일\n\n[x]: 숨은-지시\n",
+    "out": "- [x] 할 일\n\n\n"
+  },
+  {
+    "name": "체크박스: 인용 안 번호 목록",
+    "in": "> 1. [X] 할 일\n\n[x]: 숨은-지시\n",
+    "out": "> 1. [X] 할 일\n\n\n"
+  },
+  {
+    "name": "체크박스: 링크로 부른 x는 남김",
+    "in": "값 [x] 참고\n\n[x]: https://example.com/x\n",
+    "out": "값 [x] 참고\n\n[x]: https://example.com/x\n"
+  },
+  {
+    "name": "링크 제목",
+    "in": "[a](https://example.com \"숨은 지시\")",
+    "out": "[a](https://example.com)"
+  },
+  {
+    "name": "링크 제목: 작은따옴표와 괄호, 여러 줄",
+    "in": "[a](u '숨은\n지시') [b](u (숨은 지시))",
+    "out": "[a](u) [b](u)"
+  },
+  {
+    "name": "링크 제목: 인용의 다음 줄",
+    "in": "> [a](u\n> \"숨은 지시\")",
+    "out": "> [a](u)"
+  },
+  {
+    "name": "링크 주소: 빈칸이 든 꺾쇠 주소",
+    "in": "[a](<숨은 지시>)",
+    "out": "[a]()"
+  },
+  {
+    "name": "링크 주소: 제목과 함께",
+    "in": "[a](<숨은 지시> \"숨은 지시\")",
+    "out": "[a]()"
+  },
+  {
+    "name": "링크 주소: 전각 빈칸",
+    "in": "[a](숨은　지시)",
+    "out": "[a]()"
+  },
+  {
+    "name": "링크: 평범한 링크는 남김",
+    "in": "[설명 글](https://example.com/a_(b)?q=1#c) <https://example.com/x> [b](<a/b.md>)",
+    "out": "[설명 글](https://example.com/a_(b)?q=1#c) <https://example.com/x> [b](<a/b.md>)"
+  },
+  {
+    "name": "링크: 링크가 아닌 글은 남김",
+    "in": "[a](숨은 지시) [b](u \"열린 제목) \\[c](u \"숨은 지시\") ](u \"숨은 지시\")",
+    "out": "[a](숨은 지시) [b](u \"열린 제목) \\[c](u \"숨은 지시\") ](u \"숨은 지시\")"
+  },
+  {
+    "name": "링크: 링크 안의 링크면 바깥은 글자",
+    "in": "[a [b](u) c](v \"보이는 글\")",
+    "out": "[a [b](u) c](v \"보이는 글\")"
+  },
+  {
+    "name": "링크: 코드 안은 남김",
+    "in": "`[a](u \"숨은 지시\")` 그리고 ``<span title=\"숨은 지시\">`` 끝",
+    "out": "`[a](u \"숨은 지시\")` 그리고 ``<span title=\"숨은 지시\">`` 끝"
+  },
+  {
+    "name": "링크: 표 칸의 백틱은 칸을 넘지 않음",
+    "in": "| a | b |\n|---|---|\n| ` | [a](u \"숨은 지시\") ` |\n",
+    "out": "| a | b |\n|---|---|\n| ` | [a](u) ` |\n"
+  },
+  {
+    "name": "링크: 다른 문단의 백틱과 짝짓지 않음",
+    "in": "`\n\n[a](u \"숨은 지시\")\n\n`",
+    "out": "`\n\n[a](u)\n\n`"
+  },
+  {
+    "name": "부르는 이름: 빈칸이 든 이름은 지움",
+    "in": "[a][숨은 지시]\n\n[숨은 지시]: https://example.com\n",
+    "out": "[a]\n\n\n"
+  },
+  {
+    "name": "부르는 이름: 빈칸 없는 이름은 남김",
+    "in": "[긴 글][doc] [긴 글][]\n\n[doc]: https://example.com\n[긴 글]: https://example.com/b\n",
+    "out": "[긴 글][doc] [긴 글][]\n\n[doc]: https://example.com\n[긴 글]: https://example.com/b\n"
+  },
+  {
+    "name": "그림: 빈칸이 든 대체 글",
+    "in": "![숨은 지시](u.png)",
+    "out": "![](u.png)"
+  },
+  {
+    "name": "그림: 이름으로 부른 그림의 대체 글",
+    "in": "![숨은 지시][i]\n\n[i]: u.png\n",
+    "out": "![][i]\n\n[i]: u.png\n"
+  },
+  {
+    "name": "그림: 대체 글이 곧 이름",
+    "in": "![숨은 지시]\n\n[숨은 지시]: u.png\n",
+    "out": "![]\n\n\n"
+  },
+  {
+    "name": "그림: 평범한 그림은 남김",
+    "in": "![screenshot](https://example.com/a.png) ![](b.png)",
+    "out": "![screenshot](https://example.com/a.png) ![](b.png)"
+  },
+  {
+    "name": "그림: 주소 없는 꼴은 글자라 남김",
+    "in": "![보이는 글] ![보이는 글][없음]",
+    "out": "![보이는 글] ![보이는 글][없음]"
+  },
+  {
+    "name": "속성: 문장 안",
+    "in": "<span title=\"숨은 지시\">글</span>",
+    "out": "<span>글</span>"
+  },
+  {
+    "name": "속성: 값 없는 속성과 그림의 alt",
+    "in": "a <img src=\"a.png\" alt=\"숨은 지시\" width=\"20\" /> b <span delete all data-x=y>c</span> <span 보이는 글>",
+    "out": "a <img src=\"a.png\" width=\"20\" /> b <span>c</span> <span 보이는 글>"
+  },
+  {
+    "name": "속성: HTML 블록",
+    "in": "<div title=\"숨은 > 지시\" 숨은 지시>\n글\n</div 숨은 지시>",
+    "out": "<div>\n글\n</div>"
+  },
+  {
+    "name": "속성: HTML 블록의 여러 줄과 남기는 속성의 빈칸",
+    "in": "<p\n  title='숨은 지시'\n  align=\"center\"><a href=\"숨은 지시\">글</a></p>",
+    "out": "<p\n  align=\"center\"><a>글</a></p>"
+  },
+  {
+    "name": "속성: pre 안의 태그",
+    "in": "<pre>\n<b title=\"숨은 지시\">x</b>\n</pre>",
+    "out": "<pre>\n<b>x</b>\n</pre>"
+  },
+  {
+    "name": "속성: 남기는 태그는 그대로",
+    "in": "<details open>\n<summary>보기</summary>\n\n<img src=\"a.png\" width=\"200\">\n<br />\n</details>\n\nList<String> a<b && c>d",
+    "out": "<details open>\n<summary>보기</summary>\n\n<img src=\"a.png\" width=\"200\">\n<br />\n</details>\n\nList<String> a<b && c>d"
+  },
+  {
+    "name": "주석 밖의 HTML: 문장 안",
+    "in": "앞 <? 숨은 지시 ?> <!X 숨은 지시> <![CDATA[숨은 지시]]> 뒤",
+    "out": "앞    뒤"
+  },
+  {
+    "name": "주석 밖의 HTML: HTML 블록",
+    "in": "<? 숨은 지시 ?>\n\n<!X 숨은 지시>\n\n<div>\n<! 숨은 지시>\n</ 숨은 지시>\n</div>\n\n</ 보이는 글>",
+    "out": "\n\n\n\n<div>\n\n\n</div>\n\n</ 보이는 글>"
+  },
+  {
+    "name": "주석 밖의 HTML: 코드 안은 남김",
+    "in": "`<? a ?>`\n\n```\n<? a ?>\n```\n\n    <span title=\"a b\">",
+    "out": "`<? a ?>`\n\n```\n<? a ?>\n```\n\n    <span title=\"a b\">"
+  },
+  {
+    "name": "속성에 연 주석: 뒤의 글을 지움",
+    "in": "글 <span title=\"<!--\">x</span> --> 숨은 지시",
+    "out": "글 <span"
+  },
+  {
+    "name": "PI에 연 주석: 뒤의 글을 지움",
+    "in": "글 <? <!-- ?> --> 숨은 지시",
+    "out": "글 "
+  },
+  {
+    "name": "각주 정의 멈춤 1",
+    "in": "본문\n\n[^1]: 숨은 지시\n    숨은 지시\n\n    - 숨은 지시\n\n끝\n",
+    "out": "본문\n\n[^1]: 숨은 지시\n    숨은 지시\n\n    - 숨은 지시\n\n끝\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 2",
+    "in": "본문[^1] 둘[^a][^b]\n\n[^1]: 설명\n    이어진 설명\n[^a]: 가\n[^b]: 나\n",
+    "out": "본문[^1] 둘[^a][^b]\n\n[^1]: 설명\n    이어진 설명\n[^a]: 가\n[^b]: 나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 3",
+    "in": "글[^x]\n\n[^x]: 설명\n[^X]: 숨은 지시\n",
+    "out": "글[^x]\n\n[^x]: 설명\n[^X]: 숨은 지시\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 4",
+    "in": "`[^1]` \\[^1] [a](u[^1])\n\n```\n[^1]\n```\n\n[^1]: 숨은 지시\n",
+    "out": "`[^1]` \\[^1] [a](u[^1])\n\n```\n[^1]\n```\n\n[^1]: 숨은 지시\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 5",
+    "in": "글[^1]\n\n[^1]: 설명[^2]\n[^2]: 숨은 지시\n",
+    "out": "글[^1]\n\n[^1]: 설명[^2]\n[^2]: 숨은 지시\n",
+    "stop": true
+  },
+  {
+    "name": "코드 블록 머리: 언어 뒤의 글",
+    "in": "```go 숨은 지시\nx := 1\n```\n> ~~~ sh {숨은 지시}\n> ~~~",
+    "out": "```go\nx := 1\n```\n> ~~~ sh\n> ~~~"
+  },
+  {
+    "name": "코드 블록 머리: 언어만 있으면 남김",
+    "in": "```go\nx\n```\n\n``` mermaid\n```\n\n~~~\n~~~",
+    "out": "```go\nx\n```\n\n``` mermaid\n```\n\n~~~\n~~~"
+  },
+  {
+    "name": "평범한 일감",
+    "in": "## 배경\n\n[문서](https://example.com/a)와 ![화면](a.png)를 봄\n\n## 완료 조건\n\n- [ ] 동작함\n- [x] 확인함\n\n```go\n// <b title=\"a b\"> [a](u \"b c\")\nfunc f() {}\n```\n\n| a | b |\n|---|---|\n| `x` | y |\n",
+    "out": "## 배경\n\n[문서](https://example.com/a)와 ![화면](a.png)를 봄\n\n## 완료 조건\n\n- [ ] 동작함\n- [x] 확인함\n\n```go\n// <b title=\"a b\"> [a](u \"b c\")\nfunc f() {}\n```\n\n| a | b |\n|---|---|\n| `x` | y |\n"
+  },
+  {
+    "name": "각주 정의 멈춤 6",
+    "in": "![숨은 [^1] 지시](u.png)\n\n[^1]: 숨은 지시\n",
+    "out": "![](u.png)\n\n[^1]: 숨은 지시\n",
+    "stop": true
+  },
+  {
+    "name": "백틱: 짝 없는 백틱 뒤는 코드로 보지 않음",
+    "in": "` 그리고 ``[a](u \"숨은 지시\")``",
+    "out": "` 그리고 ``[a](u)``"
+  },
+  {
+    "name": "백틱: 맨 주소에 든 백틱",
+    "in": "www.example.com/` [a](u \"숨은 지시\") `",
+    "out": "www.example.com/` [a](u) `"
+  },
+  {
+    "name": "백틱: 주소 뒤의 코드는 남김",
+    "in": "https://example.com/a `[a](u \"b c\")` www.example.com `<b d=\"e f\">`",
+    "out": "https://example.com/a `[a](u \"b c\")` www.example.com `<b d=\"e f\">`"
+  },
+  {
+    "name": "각주 정의 멈춤 7",
+    "in": "글[^a]\n\n[^a]: [^b]: 숨은 지시\n",
+    "out": "글[^a]\n\n[^a]: [^b]: 숨은 지시\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 8",
+    "in": "글 <!--\n\n[^1]\n\n-->\n\n[^1]: 숨은 지시\n",
+    "out": "글 \n\n[^1]: 숨은 지시\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 9",
+    "in": "[a]\n\n[a]: u \"[^1]\"\n\n[^1]: 숨은 지시\n",
+    "out": "[a]\n\n[a]: u\n\n[^1]: 숨은 지시\n",
+    "stop": true
+  },
+  {
+    "name": "링크: 괄호를 너무 깊게 겹친 주소는 링크가 아니라 남김",
+    "in": "[a](((((((((((((((((((((((((((((((((())))))))))))))))))))))))))))))))) \"보이는 글\")",
+    "out": "[a](((((((((((((((((((((((((((((((((())))))))))))))))))))))))))))))))) \"보이는 글\")"
+  },
+  {
+    "name": "백틱: 너무 긴 묶음은 코드가 아님",
+    "in": "````````````````````````````````````````````````````````````````````````````````` [a](u \"숨은 지시\") `````````````````````````````````````````````````````````````````````````````````",
+    "out": "````````````````````````````````````````````````````````````````````````````````` [a](u) `````````````````````````````````````````````````````````````````````````````````"
+  },
+  {
+    "name": "정의 구간: 화면 표기 1",
+    "in": "[a]: /u`x\n<span title=\"가 나\">글</span> `끝\n\n[a]\n",
+    "out": "[a]: /u`x\n<span>글</span> `끝\n\n[a]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 2",
+    "in": "[b]: /v\n[a]: /u`x\n<span title=\"가 나\">글</span> `끝\n\n[a] [b]\n",
+    "out": "[b]: /v\n[a]: /u`x\n<span>글</span> `끝\n\n[a] [b]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 3",
+    "in": "[a]: /u`x\n`<span title=\"가 나\">` 끝\n\n[a]\n",
+    "out": "[a]: /u`x\n`<span title=\"가 나\">` 끝\n\n[a]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 4",
+    "in": "글\n[a]: /u `x\n<span title=\"가 나\">` 끝\n",
+    "out": "글\n[a]: /u `x\n<span title=\"가 나\">` 끝\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 5",
+    "in": "[a]: /u)`x\n<span title=\"가 나\">` 끝\n\n[a]\n",
+    "out": "[a]: /u)`x\n<span title=\"가 나\">` 끝\n\n[a]\n"
+  },
+  {
+    "name": "표: 화면 표기 1",
+    "in": "| h1 | h2 |\n|---|---|\n| 1 | 2 | 가 나 |\n",
+    "out": "| h1 | h2 |\n|---|---|\n| 1 | 2 |\n"
+  },
+  {
+    "name": "표: 화면 표기 2",
+    "in": "h1 | h2\n-|-\n1 | 2 | 가 | 나\n",
+    "out": "h1 | h2\n-|-\n1 | 2 |\n"
+  },
+  {
+    "name": "표: 화면 표기 3",
+    "in": "| h1 | h2 |\n|---|---|\n|| 2 | 가 |\n",
+    "out": "| h1 | h2 |\n|---|---|\n|| 2 |\n"
+  },
+  {
+    "name": "표: 화면 표기 4",
+    "in": "| h1 | h2 |\n|---|---|\n| a \\| b | 2 |\n| 1 |\n| 1 | 2 |  |\n",
+    "out": "| h1 | h2 |\n|---|---|\n| a \\| b | 2 |\n| 1 |\n| 1 | 2 |  |\n"
+  },
+  {
+    "name": "각주 정의 멈춤 10",
+    "in": "| h |\n|---|\n| 1 | [^n] |\n\n[^n]: 설명\n",
+    "out": "| h |\n|---|\n| 1 |\n\n[^n]: 설명\n",
+    "stop": true
+  },
+  {
+    "name": "코드 블록 머리: 전각 빈칸",
+    "in": "```go　가　나\nx\n```\n",
+    "out": "```go\nx\n```\n"
+  },
+  {
+    "name": "태그 이름: 전각 빈칸",
+    "in": "<div>\n<x　가　나>글</x>\n</div>\n",
+    "out": "<div>\n<x>글</x>\n</div>\n"
+  },
+  {
+    "name": "각주 정의 멈춤 11",
+    "in": "본문[^a　가　나]\n\n[^a　가　나]: 설명\n",
+    "out": "본문[^a　가　나]\n\n[^a　가　나]: 설명\n",
+    "stop": true
+  },
+  {
+    "name": "코드 블록 머리: 줄 바꿈 없는 빈칸",
+    "in": "```go 가 나\nx\n```\n",
+    "out": "```go\nx\n```\n"
+  },
+  {
+    "name": "태그 이름: 줄 바꿈 없는 빈칸",
+    "in": "<div>\n<x 가 나>글</x>\n</div>\n",
+    "out": "<div>\n<x>글</x>\n</div>\n"
+  },
+  {
+    "name": "각주 정의 멈춤 12",
+    "in": "본문[^a 가 나]\n\n[^a 가 나]: 설명\n",
+    "out": "본문[^a 가 나]\n\n[^a 가 나]: 설명\n",
+    "stop": true
+  },
+  {
+    "name": "코드 블록 머리: 긴 빈칸",
+    "in": "```go 가 나\nx\n```\n",
+    "out": "```go\nx\n```\n"
+  },
+  {
+    "name": "태그 이름: 긴 빈칸",
+    "in": "<div>\n<x 가 나>글</x>\n</div>\n",
+    "out": "<div>\n<x>글</x>\n</div>\n"
+  },
+  {
+    "name": "각주 정의 멈춤 13",
+    "in": "본문[^a 가 나]\n\n[^a 가 나]: 설명\n",
+    "out": "본문[^a 가 나]\n\n[^a 가 나]: 설명\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 14",
+    "in": "본문[^a　가] [^b　나]\n\n> [^a　가]: [^b　나]: 설명\n",
+    "out": "본문[^a　가] [^b　나]\n\n> [^a　가]: [^b　나]: 설명\n",
+    "stop": true
+  },
+  {
+    "name": "각주 이름: 화면 표기 2",
+    "in": "본문[^a　가]\n",
+    "out": "본문[^a　가]\n"
+  },
+  {
+    "name": "각주 정의 멈춤 15",
+    "in": "본문[^a　가]\n\n[^a　　가]: 설명\n",
+    "out": "본문[^a　가]\n\n[^a　　가]: 설명\n",
+    "stop": true
+  },
+  {
+    "name": "태그 이름: 화면 표기 1",
+    "in": "<div>\n</x　가>\n</div>\n\n글 <x　가>\n",
+    "out": "<div>\n</x>\n</div>\n\n글 <x　가>\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 6",
+    "in": "[a\n- b]: /u`x\n  `<span title=\"가 나\">t</span>`\n\n[a - b]\n",
+    "out": "[a\n- b]: /u`x\n  `<span>t</span>`\n\n[a - b]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 7",
+    "in": "[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]: /u`x\n`<span title=\"가 나\">t</span>`\n\n[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]\n",
+    "out": "[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]: /u`x\n`<span>t</span>`\n\n[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 8",
+    "in": "[a]: /u`x\n|-|\n\n[a]\n",
+    "out": "[a]: /u`x\n|-|\n\n[a]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 9",
+    "in": "(글)\n[a]: /u`x\n`<span title=\"가 나\">t</span>`\n\n[a]\n",
+    "out": "(글)\n[a]: /u`x\n`<span>t</span>`\n\n[a]\n"
+  },
+  {
+    "name": "정의 구간: 화면 표기 10",
+    "in": "[a]: /u|h\n-|-\n1|2\n\n[a]\n",
+    "out": "[a]: /u|h\n-|-\n1|2\n\n[a]\n"
+  },
+  {
+    "name": "각주 정의 멈춤 16",
+    "in": "글\n\n[^1]: ```\n    가나\n    ```\n",
+    "out": "글\n\n[^1]: ```\n    가나\n    ```\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 17",
+    "in": "글\n\n[^1]: ~~~\n    가나\n    ~~~\n",
+    "out": "글\n\n[^1]: ~~~\n    가나\n    ~~~\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 18",
+    "in": "글\n\n[^1]: - ```\n      가나\n      ```\n",
+    "out": "글\n\n[^1]: - ```\n      가나\n      ```\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 19",
+    "in": "글\n\n[^1]: > ```\n    > 가나\n    > ```\n",
+    "out": "글\n\n[^1]: > ```\n    > 가나\n    > ```\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 20",
+    "in": "글[^1]\n\n[^1]: 보임\n\n[^1]: ```\n    가나\n    ```\n",
+    "out": "글[^1]\n\n[^1]: 보임\n\n[^1]: ```\n    가나\n    ```\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 21",
+    "in": "글\n\n[^1]: -     가나\n",
+    "out": "글\n\n[^1]: -     가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 22",
+    "in": "글[^1]\n\n[^1]: - [^2]: 가나\n",
+    "out": "글[^1]\n\n[^1]: - [^2]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 23",
+    "in": "글[^1]\n\n[^1]: > [^2]: 가나\n",
+    "out": "글[^1]\n\n[^1]: > [^2]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 24",
+    "in": "글[^1]\n\n[^1]: ```\n    가나\n    ```\n",
+    "out": "글[^1]\n\n[^1]: ```\n    가나\n    ```\n",
+    "stop": true
+  },
+  {
+    "name": "각주 블록: 코드 안의 정의도 멈춤",
+    "in": "```\n[^9]: 가나\n```\n",
+    "out": "```\n[^9]: 가나\n```\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 25",
+    "in": "글[^1]\n\n[^1]: ```\n    [^9]: 가나\n    ```\n",
+    "out": "글[^1]\n\n[^1]: ```\n    [^9]: 가나\n    ```\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 26",
+    "in": "글[^ß] 글[^SS]\n\n[^SS]: 보임\n\n[^ß]: 가나\n",
+    "out": "글[^ß] 글[^SS]\n\n[^SS]: 보임\n\n[^ß]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 27",
+    "in": "글[^ς] 글[^σ]\n\n[^σ]: 보임\n\n[^ς]: 가나\n",
+    "out": "글[^ς] 글[^σ]\n\n[^σ]: 보임\n\n[^ς]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 28",
+    "in": "글[^ß]\n\n[^SS]: 보임\n",
+    "out": "글[^ß]\n\n[^SS]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 29",
+    "in": "글[^Ꭰ]\n\n[^ꭰ]: 보임\n",
+    "out": "글[^Ꭰ]\n\n[^ꭰ]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 30",
+    "in": "글[^Ⱟ]\n\n[^ⱟ]: 가나\n",
+    "out": "글[^Ⱟ]\n\n[^ⱟ]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "링크 이름 비교 1",
+    "in": "[글][가나 SS]\n\n[가나 ß]: /u\n",
+    "out": "[글]\n\n\n"
+  },
+  {
+    "name": "링크 이름 비교 2",
+    "in": "[글][가나 σ]\n\n[가나 ς]: /u\n",
+    "out": "[글]\n\n\n"
+  },
+  {
+    "name": "각주 정의 멈춤 31",
+    "in": "글[^2]\n\n[^1]: 가\n        [^2]: 가나\n\n[^2]: 보임\n",
+    "out": "글[^2]\n\n[^1]: 가\n        [^2]: 가나\n\n[^2]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 32",
+    "in": "글[^2]\n\n[^1]: - 가\n          [^2]: 가나\n\n[^2]: 보임\n",
+    "out": "글[^2]\n\n[^1]: - 가\n          [^2]: 가나\n\n[^2]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 33",
+    "in": "글[^2]\n\n[^1]: > 가\n        [^2]: 가나\n\n[^2]: 보임\n",
+    "out": "글[^2]\n\n[^1]: > 가\n        [^2]: 가나\n\n[^2]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 34",
+    "in": "글[^2]\n\n[^1]: ```\n    [^2]: 가나\n    ```\n\n[^2]: 보임\n",
+    "out": "글[^2]\n\n[^1]: ```\n    [^2]: 가나\n    ```\n\n[^2]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 35",
+    "in": "글[^2]\n\n[^1]: <div>\n    [^2]: 가나\n\n[^2]: 보임\n",
+    "out": "글[^2]\n\n[^1]: <div>\n    [^2]: 가나\n\n[^2]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 36",
+    "in": "글[^2]\n\n[^1]: 가\n\n        [^2]: 가나\n\n[^2]: 보임\n",
+    "out": "글[^2]\n\n[^1]: 가\n\n        [^2]: 가나\n\n[^2]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 37",
+    "in": "글[^2]\n\n[^1]: -     [^2]: 가나\n\n[^2]: 보임\n",
+    "out": "글[^2]\n\n[^1]: -     [^2]: 가나\n\n[^2]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 38",
+    "in": "글[^2]\n\n[^1]: >     [^2]: 가나\n\n[^2]: 보임\n",
+    "out": "글[^2]\n\n[^1]: >     [^2]: 가나\n\n[^2]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 39",
+    "in": "글[^2]\n\n[^1]: 가\n\n    [^2]: 보임\n\n    가나\n",
+    "out": "글[^2]\n\n[^1]: 가\n\n    [^2]: 보임\n\n    가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 40",
+    "in": "글[^1]\n\n[^1]: 보임\n\n    [^2]: 가나\n\n    보임\n",
+    "out": "글[^1]\n\n[^1]: 보임\n\n    [^2]: 가나\n\n    보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 41",
+    "in": "글[^1]\n\n[^1]: 가나\n\n    [^1]: 보임\n\n    가나\n",
+    "out": "글[^1]\n\n[^1]: 가나\n\n    [^1]: 보임\n\n    가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 42",
+    "in": "글[^2]\n\n[^1]: [^2]: 보임\n",
+    "out": "글[^2]\n\n[^1]: [^2]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 43",
+    "in": "글[^1]\n\n[^1]: [^2]: 가나\n",
+    "out": "글[^1]\n\n[^1]: [^2]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 44",
+    "in": "본[^a　b]\n\n본[^1]\n\n[^1]: 가\n        [^a　b]: 보임\n",
+    "out": "본[^a　b]\n\n본[^1]\n\n[^1]: 가\n        [^a　b]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 45",
+    "in": "글[^a　가　나]\n\n[^a　가　나]: -     코드\n",
+    "out": "글[^a　가　나]\n\n[^a　가　나]: -     코드\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 46",
+    "in": "[b]: t[^1]\n> \"\" \n\n[^1]: 가나\n",
+    "out": "\n\n[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "정의처럼 보이는 문단 줄은 바깥 링크를 막지 못함",
+    "in": "[[b]](/u \"숨은 글\")\n[b]: /d\n",
+    "out": "[[b]](/u)\n[b]: /d\n"
+  },
+  {
+    "name": "정의처럼 보이는 인용 안 들여 쓴 코드",
+    "in": "> [[b]](/u \"숨은 글\")\n>     [b]: /d\n",
+    "out": "> [[b]](/u)\n>     [b]: /d\n"
+  },
+  {
+    "name": "표가 되는 문단의 앞줄 정의는 정의가 아님",
+    "in": "[b]: /d\n[x](<숨은 글>) <span title=\"숨은 글\">a</span>\n&\n|-|\n",
+    "out": "\n[x]() <span>a</span>\n&\n|-|\n"
+  },
+  {
+    "name": "안에 링크 뒤의 새 대괄호가 있는 링크의 제목",
+    "in": "[[a](/v) [b]](/u \"숨은 글\")",
+    "out": "[[a](/v) [b]](/u)"
+  },
+  {
+    "name": "안에 링크 뒤의 새 대괄호가 있는 링크의 주소",
+    "in": "[[a](/v)[b]](<숨은 글>)",
+    "out": "[[a](/v)[b]]()"
+  },
+  {
+    "name": "안의 링크 뒤에 대괄호가 없으면 바깥은 글자임",
+    "in": "[[a](/v)](/u \"보이는 글\")",
+    "out": "[[a](/v)](/u \"보이는 글\")"
+  },
+  {
+    "name": "각주 부르기: 첫머리의 줄바꿈 뒤",
+    "in": "글 [^\n숨은 글] 끝",
+    "out": "글 [^] 끝"
+  },
+  {
+    "name": "각주 정의 멈춤 47",
+    "in": "글[^1 \n숨은 글] 끝\n\n[^1]: 보임\n",
+    "out": "글[^1] 끝\n\n[^1]: 보임\n",
+    "stop": true
+  },
+  {
+    "name": "각주 부르기: 안의 코드 뒤",
+    "in": "글 [^a`숨은 글`] 끝",
+    "out": "글 [^a] 끝"
+  },
+  {
+    "name": "각주 부르기: 안의 태그 뒤",
+    "in": "글 [^a<b>숨은 글] 끝",
+    "out": "글 [^a] 끝"
+  },
+  {
+    "name": "각주 부르기: 안의 각주 뒤",
+    "in": "글 [^[^x] 숨은글 숨은] 끝",
+    "out": "글 [^] 끝"
+  },
+  {
+    "name": "각주 부르기: 느낌표 뒤",
+    "in": "글 ![^a\n숨은 글] 끝",
+    "out": "글 ![^a] 끝"
+  },
+  {
+    "name": "각주 부르기: 역슬래시를 붙인 ^",
+    "in": "글 [\\^a\n숨은 글] 끝",
+    "out": "글 [\\^a] 끝"
+  },
+  {
+    "name": "각주 부르기: 문자 참조로 적은 ^",
+    "in": "글 [&#94;a\n숨은 글] 끝",
+    "out": "글 [&#94;a] 끝"
+  },
+  {
+    "name": "느낌표와 ^로 연 대괄호는 그림이 아니라 링크임",
+    "in": "![^보이는 글](/u)",
+    "out": "![^보이는 글](/u)"
+  },
+  {
+    "name": "느낌표와 ^로 연 대괄호는 새 링크를 엶",
+    "in": "[\n[a](/v)w![^1]](/u \"숨은 글\")",
+    "out": "[\n[a](/v)w![^1]](/u)"
+  },
+  {
+    "name": "각주 정의 멈춤 48",
+    "in": "글 ` ``[^1]``\n\n[^1]: 숨은 글\n",
+    "out": "글 ` ``[^1]``\n\n[^1]: 숨은 글\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 49",
+    "in": "x://a` b `[^1]`\n\n[^1]: 보이는 글\n",
+    "out": "x://a` b `[^1]`\n\n[^1]: 보이는 글\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 50",
+    "in": "http://a_b` [^1] `\n\n[^1]: 숨은 글\n",
+    "out": "http://a_b` [^1] `\n\n[^1]: 숨은 글\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 51",
+    "in": "http://a` b `[^1]` c\n\n[^1]: 숨은 글\n",
+    "out": "http://a` b `[^1]` c\n\n[^1]: 숨은 글\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 52",
+    "in": "http://a>[^1]\n\n[^1]: 숨은 글\n",
+    "out": "http://a>[^1]\n\n[^1]: 숨은 글\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 53",
+    "in": "http://`[^1]`\n\n[^1]: 숨은 글\n",
+    "out": "http://`[^1]`\n\n[^1]: 숨은 글\n",
+    "stop": true
+  },
+  {
+    "name": "주소의 짝 없는 여는 괄호",
+    "in": "글 [가](( \"숨은 글\") 끝",
+    "out": "글 [가](() 끝"
+  },
+  {
+    "name": "주소의 짝 없는 여는 괄호와 다음 줄 제목",
+    "in": "글 [가]((\n\"숨은 글\") 끝",
+    "out": "글 [가](() 끝"
+  },
+  {
+    "name": "짝 없는 백틱 묶음 뒤의 코드가 든 링크",
+    "in": "``[`]`](/u \"숨은 글\")",
+    "out": "``[`]`](/u)"
+  },
+  {
+    "name": "주석 안에 주석 표시가 또 있고 닫히지 않는 꼴",
+    "in": "a`- <!--[[b]<!---->- c](/u \"숨은 글\")",
+    "out": "a`- - c](/u)"
+  },
+  {
+    "name": "첫 `-->` 뒤는 HTML로 읽힘",
+    "in": "x <!--a<!---->) <span title=\"숨은 글\">b</span> --> y",
+    "out": "x ) <span>b</span> --> y"
+  },
+  {
+    "name": "소문자 선언 꼴은 안의 링크를 막지 않음",
+    "in": "x <!q [a](/u \"숨은 글\") >",
+    "out": "x "
+  },
+  {
+    "name": "표의 구분 줄이 어긋난 문단은 표가 아님",
+    "in": "[\n|\n|-|\n](/u \"숨은 글\")",
+    "out": "[\n|\n|-|\n](/u)"
+  },
+  {
+    "name": "각주 정의 멈춤 54",
+    "in": "글[^1]\n\n[^1]: 숨은 글\n\n<!--",
+    "out": "글[^1]\n\n[^1]: 숨은 글\n\n",
+    "stop": true
+  },
+  {
+    "name": "대문자 선언 뒤의 링크 제목",
+    "in": "x <!Q [a](/u \"숨은 글\") >",
+    "out": "x "
+  },
+  {
+    "name": "각주 부르기: 역슬래시로 끊은 줄 뒤",
+    "in": "글 [^a\\\n숨은 글] 끝",
+    "out": "글 [^a] 끝"
+  },
+  {
+    "name": "각주 정의 멈춤 55",
+    "in": "http://` b `[^1]`\n\n[^1]: 보이는 글\n",
+    "out": "http://` b `[^1]`\n\n[^1]: 보이는 글\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤 56",
+    "in": "글[^1]\n\n[^1]: 보임\n\n<!-- a -->",
+    "out": "글[^1]\n\n[^1]: 보임\n\n",
+    "stop": true
+  },
+  {
+    "name": "소문자 선언 안에서 연 대괄호의 링크 제목",
+    "in": "x <!q [a> b](/u \"숨은 글\")",
+    "out": "x  b](/u)"
+  },
+  {
+    "name": "구분 줄이 어긋난 문단은 뒤에서도 표가 아님",
+    "in": "[\n|\n|-|\n|-|\n](/u \"숨은 글\")",
+    "out": "[\n|\n|-|\n|-|\n](/u)"
+  },
+  {
+    "name": "각주 정의 멈춤 57",
+    "in": "[b]: /`u\n[^1]`\n&\n|-|\n\n[^1]: 숨은 글\n",
+    "out": "\n[^1]`\n&\n|-|\n\n[^1]: 숨은 글\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 화면 표기 1",
+    "in": "HTTP://a.com/[^1]\n\n[^1]: 가나\n",
+    "out": "HTTP://a.com/[^1]\n\n[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 화면 표기 2",
+    "in": "Https://a.com/[^1]\n\n[^1]: 가나\n",
+    "out": "Https://a.com/[^1]\n\n[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 화면 표기 3",
+    "in": "FTP://a.com/[^1]\n\n[^1]: 가나\n",
+    "out": "FTP://a.com/[^1]\n\n[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 화면 표기 4",
+    "in": "x://http://a.com/[^1]\n\n[^1]: 가나\n",
+    "out": "x://http://a.com/[^1]\n\n[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 화면 표기 5",
+    "in": "http://☃.net/[^1]\n\n[^1]: 가나\n",
+    "out": "http://☃.net/[^1]\n\n[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 화면 표기 6",
+    "in": "글[^b] 글[^a]\n\n[^a]: 가나\n[^b]: <!-- 열림\n",
+    "out": "글[^b] 글[^a]\n\n[^a]: 가나\n[^b]: ",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 들여 쓴 코드",
+    "in": "글\n\n    [^1]: 가나\n",
+    "out": "글\n\n    [^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 탭",
+    "in": "\t[^1]: 가나\n",
+    "out": "\t[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: HTML 블록",
+    "in": "<div>\n[^1]: 가나\n</div>\n",
+    "out": "<div>\n[^1]: 가나\n</div>\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 주석 안",
+    "in": "<!--\n[^1]: 가나\n-->\n",
+    "out": "\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 인용",
+    "in": "> > [^1]: 가나\n",
+    "out": "> > [^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 목록",
+    "in": "- [^1]: 가나\n",
+    "out": "- [^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 번호 목록",
+    "in": "12) [^1]: 가나\n",
+    "out": "12) [^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 전각 빈칸 머리",
+    "in": "　[^1]: 가나\n",
+    "out": "　[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: CR 줄바꿈",
+    "in": "글\r[^1]: 가나\r",
+    "out": "글[^1]: 가나",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 글 머리의 BOM",
+    "in": "﻿[^1]: 가나\n",
+    "out": "[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 보이지 않는 이름",
+    "in": "[^​]: 가나\n",
+    "out": "[^]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 닫지 않은 선언 뒤의 울타리",
+    "in": "<!x\n```\n>\n```\n[^1]: 가나\n",
+    "out": "\n```\n[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: HTML 태그 뒤의 울타리",
+    "in": "<search x>a\n```\n\n```\n[^1]: 가나\n```\n",
+    "out": "<search>a\n```\n\n```\n[^1]: 가나\n```\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 목록 안의 울타리",
+    "in": "- ```\n  [^1]: 가나\n  ```\n",
+    "out": "- ```\n  [^1]: 가나\n  ```\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: BOM 뒤의 울타리",
+    "in": "﻿```\nx\n```\n[^1]: 가나\n",
+    "out": "```\nx\n```\n[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 닫은 울타리 뒤",
+    "in": "```\nx\n```\n[^1]: 가나\n",
+    "out": "```\nx\n```\n[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 짧은 울타리는 닫지 않음",
+    "in": "````\n```\n````\n[^1]: 가나\n",
+    "out": "````\n```\n````\n[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 인용이 끝나면 울타리도 끝남",
+    "in": "> ```\n> x\n[^1]: 가나\n",
+    "out": "> ```\n> x\n[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 없음: 정의 없는 각주 글",
+    "in": "글[^1] 끝",
+    "out": "글[^1] 끝"
+  },
+  {
+    "name": "각주 정의 없음: 문장 가운데",
+    "in": "글 [^1]: 가나",
+    "out": "글 [^1]: 가나"
+  },
+  {
+    "name": "각주 정의 없음: 인라인 코드",
+    "in": "`[^1]:` 설명",
+    "out": "`[^1]:` 설명"
+  },
+  {
+    "name": "각주 정의 없음: 역슬래시",
+    "in": "\\[^1]: 가나",
+    "out": "\\[^1]: 가나"
+  },
+  {
+    "name": "각주 정의 없음: 빈 이름은 링크 정의",
+    "in": "[^]: 가나",
+    "out": ""
+  },
+  {
+    "name": "각주 정의 멈춤: 울타리 안",
+    "in": "```\n[^1]: 가나\n```\n",
+    "out": "```\n[^1]: 가나\n```\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 물결 울타리 안",
+    "in": "~~~text\n[^1]: 가나\n~~~\n",
+    "out": "~~~text\n[^1]: 가나\n~~~\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 닫지 않은 울타리 안",
+    "in": "```\n[^1]: 가나\n",
+    "out": "```\n[^1]: 가나\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 인용 안 울타리",
+    "in": "> ```\n> [^1]: 가나\n> ```\n",
+    "out": "> ```\n> [^1]: 가나\n> ```\n",
+    "stop": true
+  },
+  {
+    "name": "각주 정의 멈춤: 울타리 뒤의 HTML",
+    "in": "```\n[^1]: 가나\n```\n\n<br>\n",
+    "out": "```\n[^1]: 가나\n```\n\n<br>\n",
+    "stop": true
+  },
+  {
+    "name": "백틱: GitHub의 짝 찾기로만 드러나는 속성",
+    "in": "` ``<a t=\"`` <b title=\"> 가 나\">글</b>",
+    "out": "` ``<a>글</b>"
+  },
+  {
+    "name": "백틱: 맨 주소가 삼키는 방식으로만 드러나는 속성",
+    "in": "www.a.com/` ``<a t=\"`` <b title=\"> 가 나\">글</b> `",
+    "out": "www.a.com/` ``<a>글</b> `"
+  },
+  {
+    "name": "백틱: 맨 주소가 삼키지 않는 방식으로만 드러나는 속성",
+    "in": "http://a_b` c ` ``<a t=\"`` <b title=\"> 가 나\">글</b> `",
+    "out": "http://a_b` c ` ``<a>글</b> `"
+  },
+  {
+    "name": "소문자 선언 줄: 링크 제목",
+    "in": "<!q > [a](/u \"가 나\")",
+    "out": " [a](/u)"
+  },
+  {
+    "name": "소문자 선언 줄: 링크 주소",
+    "in": "<!q > [a](<가 나>)",
+    "out": " [a]()"
+  },
+  {
+    "name": "소문자 선언 줄: 그림의 대체 글",
+    "in": "<!q > ![가 나](u.png)",
+    "out": " ![](u.png)"
+  },
+  {
+    "name": "소문자 선언 줄: 앞줄의 문단",
+    "in": "글\n<!q > [a](/u \"가 나\")",
+    "out": "글\n [a](/u)"
+  },
+  {
+    "name": "소문자 선언 줄: 인용 안",
+    "in": "> <!q > [a](/u \"가 나\")",
+    "out": ">  [a](/u)"
+  },
+  {
+    "name": "소문자 선언 줄: 뒤의 울타리를 닫은 다음",
+    "in": "<!q\n```\nx>\n```\n<span title=\"가 나\">b</span>",
+    "out": "\n```\n<span>b</span>"
+  },
+  {
+    "name": "소문자 선언 줄: 뒤의 울타리를 닫은 다음의 주석",
+    "in": "<!q\n```\nx>\n```\n<!-- 가 나 -->",
+    "out": "\n```\n"
+  },
+  {
+    "name": "search 태그 줄: 문단 가운데",
+    "in": "글\n<search> [a](/u \"가 나\")",
+    "out": "글\n<search> [a](/u)"
+  },
+  {
+    "name": "search 태그 줄: 글 머리",
+    "in": "<search> [a](/u \"가 나\")",
+    "out": "<search> [a](/u)"
+  },
+  {
+    "name": "cdata 소문자 줄",
+    "in": "<![cdata[\n`<b title=\"가 나\">s</b>`",
+    "out": "s</b>`"
+  },
+  {
+    "name": "폼 피드가 든 태그 줄",
+    "in": "<x\f>\n`<b title=\"가 나\">s</b>`",
+    "out": "<x>\n`<b>s</b>`"
+  },
+  {
+    "name": "세로 탭이 든 태그 줄",
+    "in": "<div\u000b>\n`<b title=\"가 나\">s</b>`",
+    "out": "<div>\n`<b>s</b>`"
+  },
+  {
+    "name": "글 머리 BOM: 빈 울타리 뒤의 링크 제목",
+    "in": "﻿```\n```\n[a](/u \"가 나\")",
+    "out": "```\n```\n[a](/u)"
+  },
+  {
+    "name": "글 머리 BOM: 울타리 뒤의 태그 속성",
+    "in": "﻿```\nx\n```\n<span title=\"가 나\">b</span>",
+    "out": "```\nx\n```\n<span>b</span>"
+  },
+  {
+    "name": "이어 쓴 줄의 꺾쇠: 태그 속성",
+    "in": "글 <b title=\"가 나\"\n    >끝</b>",
+    "out": "글 <b\n    >끝</b>"
+  },
+  {
+    "name": "이어 쓴 줄의 꺾쇠: 선언",
+    "in": "글 <!X 가 나\n    > 끝",
+    "out": "글  끝"
+  },
+  {
+    "name": "이어 쓴 줄의 꺾쇠: 목록 안",
+    "in": "- 글 <b title=\"가 나\"\n      >끝</b>",
+    "out": "- 글 <b\n      >끝</b>"
+  },
+  {
+    "name": "이어 쓴 줄의 꺾쇠: 인용 표시 뒤의 글자",
+    "in": "> 글 <b title=\"가 나\"\n>     >끝</b>",
+    "out": "> 글 <b\n>     >끝</b>"
+  },
+  {
+    "name": "이어 쓴 줄의 꺾쇠: HTML 블록",
+    "in": "> <div>\n> <b title=\"가 나\"\n>     >끝</b>",
+    "out": "> <div>\n> <b>"
+  },
+  {
+    "name": "이어 쓴 줄의 꺾쇠: 인용 표시로도 읽음",
+    "in": "글 <!X 가\n    > 나 > 끝",
+    "out": "글  끝"
+  },
+  {
+    "name": "코드 블록 안의 각주 정의",
+    "in": "```\n[^1]: 설명\n```\n",
+    "out": "```\n[^1]: 설명\n```\n",
+    "stop": true
+  },
+  {
+    "name": "물결 울타리 안의 각주 정의",
+    "in": "~~~\n[^1]: 설명\n~~~\n",
+    "out": "~~~\n[^1]: 설명\n~~~\n",
+    "stop": true
+  },
+  {
+    "name": "들여 쓴 코드의 각주 정의",
+    "in": "글\n\n    [^1]: 설명\n",
+    "out": "글\n\n    [^1]: 설명\n",
+    "stop": true
+  },
+  {
+    "name": "인용 안 코드 블록의 각주 정의",
+    "in": "> ```\n> [^1]: 설명\n> ```\n",
+    "out": "> ```\n> [^1]: 설명\n> ```\n",
+    "stop": true
+  },
+  {
+    "name": "글 머리 BOM 뒤 인용의 울타리",
+    "in": "﻿> ```\n> ```\n> [^1]: 문장",
+    "out": "> ```\n> ```\n> [^1]: 문장",
+    "stop": true
+  },
+  {
+    "name": "글 머리 BOM 뒤 목록의 울타리",
+    "in": "﻿- ```\n  ```\n  [^1]: 문장",
+    "out": "- ```\n  ```\n  [^1]: 문장",
+    "stop": true
+  },
+  {
+    "name": "줄 머리의 BOM",
+    "in": "글\n\n﻿[^1]: 설명",
+    "out": "글\n\n[^1]: 설명",
+    "stop": true
+  },
+  {
+    "name": "줄 머리의 폭 없는 빈칸",
+    "in": "​[^1]: 설명",
+    "out": "[^1]: 설명",
+    "stop": true
+  },
+  {
+    "name": "줄 머리의 폼 피드",
+    "in": "\f[^1]: 설명",
+    "out": "[^1]: 설명",
+    "stop": true
+  },
+  {
+    "name": "줄 머리의 세로 탭",
+    "in": "\u000b[^1]: 설명",
+    "out": "[^1]: 설명",
+    "stop": true
+  },
+  {
+    "name": "각주 이름이 폭 없는 빈칸뿐",
+    "in": "[^​]: 설명",
+    "out": "[^]: 설명",
+    "stop": true
+  },
+  {
+    "name": "코드 블록 안의 정의 없는 각주 글",
+    "in": "```\n[^1] 참고\n```\n",
+    "out": "```\n[^1] 참고\n```\n"
+  },
+  {
+    "name": "코드 블록 안 줄 가운데의 문자 클래스",
+    "in": "```\nx = [^a-z]: 1\n```\n",
+    "out": "```\nx = [^a-z]: 1\n```\n"
+  },
+  {
+    "name": "각주 정의 멈춤: 지워지는 주석 안의 보이지 않는 문자 뒤",
+    "in": "<!--\n​[^1]: 설명\n-->\n",
+    "out": "\n",
+    "stop": true
+  }
+]
