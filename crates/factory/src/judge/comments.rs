@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use redact::hidden::strip_spans;
 
-use super::blocks::{prose_lines, read_lines, LineKind, TextLine};
+use super::blocks::{line_readings, prose_lines, LineKind, TextLine};
 use super::hidden::{definitions, normalize_newlines};
 use super::spec::{grants, scope_of};
 use super::unseen::scan_markup;
@@ -203,11 +203,22 @@ fn code_size(s: &str, n: usize) -> usize {
 pub(super) const LOST_SCOPE_ITEM: &str = "고쳐도 되는 경로: (화면과 다름)";
 pub(super) const LOST_SCOPE_SECTION: &str = "## 범위\n\n- 고쳐도 되는 경로: (화면과 다름)\n\n";
 /// `clean`의 범위가 화면에 보이는 것과 다르면 `LOST_SCOPE_SECTION`을 앞에 붙인다.
+/// 블록을 읽는 방식에 따라 범위가 다르면 어느 것이 화면인지 정하지 않고 다른 것으로 본다.
 /// 허용 경로가 사라지면 범위를 검사하지 않으므로, 사람이 본 제한이 풀린 채로 구현이 돌게 된다.
 pub(super) fn keep_scope(raw: &str, clean: String) -> String {
     let text = normalize_newlines(raw);
-    let shown = scope_of(shown_lines(&text).into_iter());
-    if shown == (Vec::new(), None) || shown == scope_of(prose_lines(&clean)) {
+    let readings = line_readings(&text);
+    let mut all = readings
+        .iter()
+        .map(|lines| scope_of(shown_lines(&text, lines).into_iter()));
+    let Some(shown) = all.next() else {
+        return clean;
+    };
+    let same = all.all(|other| other == shown);
+    if same && shown == (Vec::new(), None) {
+        return clean;
+    }
+    if same && scope_of(prose_lines(&clean)) == shown {
         return clean;
     }
     LOST_SCOPE_SECTION.to_string() + &clean
@@ -215,9 +226,8 @@ pub(super) fn keep_scope(raw: &str, clean: String) -> String {
 
 /// 화면에서 코드 블록과 각주 밖에 있는 줄이다. 화면에서 지워지는 것이 확실한 주석만 뺀다.
 /// 제목과 목록 항목은 문장 안의 주석을 끊으므로 짝이 없는 `<!--` 뒤에서도 화면에 나온다.
-fn shown_lines(text: &str) -> Vec<String> {
-    let lines = read_lines(text);
-    let comments = markdown_comments(text, &lines).into_iter();
+fn shown_lines(text: &str, lines: &[TextLine]) -> Vec<String> {
+    let comments = markdown_comments(text, lines).into_iter();
     let cuts: Vec<Range<usize>> = comments.map(|c| c.span.start..c.shown).collect();
     let mut out = Vec::new();
     let mut n = 0;

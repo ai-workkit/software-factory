@@ -284,9 +284,15 @@ func expandTabs(line string) string {
 // proseLines는 코드 블록과 각주 밖의 줄이다. 일감 글에서 권한과 조건을 읽는 자리는 모두 이것을 거친다.
 // GitHub은 부르지 않는 각주와 이름이 같은 둘째 각주를 화면에 내지 않는다. 부르는 각주도 읽지 않는다.
 // 닫히지 않은 블록은 그것을 감싼 블록의 끝까지, 감싼 것이 없으면 글의 끝까지다.
-func proseLines(body string) iter.Seq[string] {
+func proseLines(body string) iter.Seq[string] { return proseLinesAs(body, false) }
+
+// blockWays는 blockReader.github의 두 값이다. 권한과 범위는 두 방식 모두로 읽는다.
+var blockWays = []bool{false, true}
+
+// proseLinesAs는 proseLines를 정한 방식으로 읽은 것이다.
+func proseLinesAs(body string, github bool) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		var b blockReader
+		b := blockReader{github: github}
 		for line := range strings.SplitSeq(body, "\n") {
 			if b.next(line) == lineProse && !b.inNote() && !yield(line) {
 				return

@@ -6,7 +6,7 @@ use gocompat::gofmt::to_lower;
 use redact::hidden::strip_hidden;
 use regex::Regex;
 
-use super::blocks::prose_lines;
+use super::blocks::{prose_lines, prose_lines_as, BLOCK_WAYS};
 use super::comments::{keep_scope, LOST_SCOPE_ITEM, LOST_SCOPE_SECTION};
 use super::hidden::{sanitize, trim_bom};
 use super::notes::{mark_notes, note_defined, NOTE_PROBLEM};
@@ -231,11 +231,14 @@ fn pattern_problem(value: &str) -> Option<String> {
 /// 일감 본문에 「테스트 삭제 허용」으로 시작하는 줄이 있는지다. 목록 항목이어도 되고 어느 절에 있어도 된다.
 /// 문장 가운데나 백틱 안에 나온 것은 세지 않는다. 그 말을 설명하는 글이 허용으로 읽히지 않게 한다.
 pub fn allows_test_deletion(body: &str) -> bool {
-    prose_lines(body).any(|line| {
-        list_item(line)
-            .unwrap_or(line)
-            .trim()
-            .starts_with(ALLOW_TEST_DELETION)
+    // 블록을 읽는 두 방식 모두에서 있어야 허용한다
+    BLOCK_WAYS.iter().all(|&github| {
+        prose_lines_as(body, github).any(|line| {
+            list_item(line)
+                .unwrap_or(line)
+                .trim()
+                .starts_with(ALLOW_TEST_DELETION)
+        })
     })
 }
 
@@ -248,7 +251,7 @@ pub fn visible(task: &Task) -> Task {
     Task {
         title: strip_hidden(&task.title),
         body: mark_notes(
-            keep_unread(body, keep_scope(body, sanitize(body))),
+            keep_unread(body, keep_scope(body, sanitize(&task.body))),
             std::iter::once(body),
         ),
         ..task.clone()

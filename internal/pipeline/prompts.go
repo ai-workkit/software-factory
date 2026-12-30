@@ -182,8 +182,13 @@ const allowTestDeletion = "테스트 삭제 허용"
 
 // AllowsTestDeletion은 일감 본문에 「테스트 삭제 허용」으로 시작하는 줄이 있는지다. 목록 항목이어도 되고 어느 절에 있어도 된다.
 // 문장 가운데나 백틱 안에 나온 것은 세지 않는다. 그 말을 설명하는 글이 허용으로 읽히지 않게 한다.
+// 블록을 읽는 두 방식 모두에서 있어야 허용한다.
 func AllowsTestDeletion(body string) bool {
-	for line := range proseLines(body) {
+	return !slices.ContainsFunc(blockWays, func(github bool) bool { return !deletionLine(proseLinesAs(body, github)) })
+}
+
+func deletionLine(lines iter.Seq[string]) bool {
+	for line := range lines {
 		if m := listItem.FindStringSubmatch(line); m != nil {
 			line = m[1]
 		}

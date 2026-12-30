@@ -100,15 +100,16 @@ pub(super) fn read_lines(text: &str) -> Vec<TextLine> {
 /// GitHub처럼 읽은 것도 낸다. 어느 한쪽에서 화면에 없는 글은 지운다.
 pub(super) fn line_readings(text: &str) -> Vec<Vec<TextLine>> {
     let lines = read_lines(text);
-    let github = BlockReader {
-        github: true,
-        ..BlockReader::default()
-    };
-    let github = read_lines_with(text, github);
+    let github = read_lines_as(text, true);
     if lines == github {
         return vec![lines];
     }
     vec![lines, github]
+}
+
+/// `read_lines`를 정한 방식으로 읽은 것이다.
+pub(super) fn read_lines_as(text: &str, github: bool) -> Vec<TextLine> {
+    read_lines_with(text, reader_as(github))
 }
 
 fn read_lines_with(text: &str, mut reader: BlockReader) -> Vec<TextLine> {
@@ -425,14 +426,29 @@ fn expand_tabs(line: &str) -> Cow<'_, str> {
 /// GitHub은 부르지 않는 각주와 이름이 같은 둘째 각주를 화면에 내지 않는다. 부르는 각주도 읽지 않는다.
 /// 닫히지 않은 블록은 그것을 감싼 블록의 끝까지, 감싼 것이 없으면 글의 끝까지다.
 pub(super) fn prose_lines(body: &str) -> impl Iterator<Item = &str> {
-    let mut reader = BlockReader::default();
+    prose_lines_as(body, false)
+}
+
+/// `BlockReader::github`의 두 값이다. 권한과 범위는 두 방식 모두로 읽는다.
+pub(super) const BLOCK_WAYS: [bool; 2] = [false, true];
+
+fn reader_as(github: bool) -> BlockReader {
+    BlockReader {
+        github,
+        ..BlockReader::default()
+    }
+}
+
+/// `prose_lines`를 정한 방식으로 읽은 것이다.
+pub(super) fn prose_lines_as(body: &str, github: bool) -> impl Iterator<Item = &str> {
+    let mut reader = reader_as(github);
     body.split('\n')
         .filter(move |line| reader.next(line) == LineKind::Prose && !reader.in_note())
 }
 
 /// 코드 블록 밖의 줄이다. 각주 안의 줄도 있다.
-pub(super) fn all_prose_lines(body: &str) -> impl Iterator<Item = &str> {
-    let mut reader = BlockReader::default();
+pub(super) fn all_prose_lines(body: &str, github: bool) -> impl Iterator<Item = &str> {
+    let mut reader = reader_as(github);
     body.split('\n')
         .filter(move |line| reader.next(line) == LineKind::Prose)
 }

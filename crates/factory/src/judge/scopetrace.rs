@@ -7,7 +7,7 @@ use gocompat::gofmt::to_lower;
 use redact::hidden::strip_spans;
 use regex::Regex;
 
-use super::blocks::{all_prose_lines, prose_lines, read_lines};
+use super::blocks::{all_prose_lines, prose_lines_as, read_lines_as, BLOCK_WAYS};
 use super::comments::{markdown_comments, COMMENT_CLOSE};
 use super::hidden::normalize_newlines;
 use super::re;
@@ -63,8 +63,8 @@ const LABEL_CLOSERS: [char; 10] = ['*', '_', '~', '`', '"', '\'', '」', '』', 
 
 /// 코드 블록 밖의 줄에 허용 경로를 적은 흔적이 있는지다. 절과 목록 모양은 보지 않고 각주도 본다.
 /// 숨은 글을 지우기 전의 원문을 넣는다.
-fn scope_written(raw: &str) -> bool {
-    all_prose_lines(&normalize_newlines(raw)).any(names_scope)
+fn scope_written(raw: &str, github: bool) -> bool {
+    all_prose_lines(&normalize_newlines(raw), github).any(names_scope)
 }
 
 /// 줄이 허용 경로를 적는 꼴인지다. 이름이 줄 머리(표시는 뺌)에 있으면 뒤가 비었거나, 쌍점이나 표의 칸이 오거나,
@@ -116,8 +116,8 @@ fn writes_paths(rest: &str, head: bool) -> bool {
 
 /// 범위 절에 「고쳐도 되는 경로」나 allowed paths로 시작하는 목록 항목이 있는지다. 이름 앞의 표시와 빈칸은 빼고 보고,
 /// 이름 뒤의 모양은 보지 않는다.
-fn lists_scope(body: &str) -> bool {
-    section_items(prose_lines(body)).any(|item| {
+fn lists_scope(body: &str, github: bool) -> bool {
+    section_items(prose_lines_as(body, github)).any(|item| {
         let s = compact(&item);
         let head = LABEL_LEAD.replace(&s, "");
         head.starts_with("고쳐도되는경로") || head.starts_with("allowedpaths")
@@ -125,9 +125,9 @@ fn lists_scope(body: &str) -> bool {
 }
 
 /// 채우지 않은 양식의 항목을 빈 줄로 바꾼다. 적지 않은 것으로 보는 이름만의 목록 항목이다(`unfilled`).
-fn drop_name_only(body: &str) -> String {
+fn drop_name_only(body: &str, github: bool) -> String {
     let text = normalize_newlines(body);
-    let lines = read_lines(&text);
+    let lines = read_lines_as(&text, github);
     let comments: Vec<Range<usize>> = markdown_comments(&text, &lines)
         .into_iter()
         .map(|c| c.span)
@@ -251,9 +251,13 @@ fn indent(line: &str) -> usize {
 /// 그대로 두면 적지 않은 일감과 같아 범위를 검사하지 않고 돈다.
 pub(super) fn keep_unread(raw: &str, clean: String) -> String {
     let (paths, problem) = read_allowed_paths(&clean);
-    let filled = drop_name_only(raw);
-    let written =
-        scope_written(&filled) || lists_scope(&filled) || lists_scope(&drop_name_only(&clean));
+    // 흔적은 블록을 읽는 어느 방식에서 보여도 있는 것으로 본다
+    let written = BLOCK_WAYS.iter().any(|&github| {
+        let filled = drop_name_only(raw, github);
+        scope_written(&filled, github)
+            || lists_scope(&filled, github)
+            || lists_scope(&drop_name_only(&clean, github), github)
+    });
     if !paths.is_empty() || problem.is_some() || !written {
         return clean;
     }

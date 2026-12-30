@@ -196,7 +196,7 @@ func (d Deps) requiredSections(ctx context.Context, task core.Task) []string {
 // 원문에 적은 허용 경로를 읽지 못한 일감과 각주 정의가 있는 일감도 같다(keepUnread, markNotes).
 func visible(task core.Task) core.Task {
 	body := trimBOM(task.Body)
-	task.Title, task.Body = StripHidden(task.Title), markNotes(keepUnread(body, keepScope(body, Sanitize(body))), body)
+	task.Title, task.Body = StripHidden(task.Title), markNotes(keepUnread(body, keepScope(body, Sanitize(task.Body))), body)
 	return task
 }
 

@@ -251,15 +251,25 @@ const (
 )
 
 // keepScope는 clean의 범위가 화면에 보이는 것과 다르면 lostScopeSection을 앞에 붙인다.
+// 블록을 읽는 방식에 따라 범위가 다르면 어느 것이 화면인지 정하지 않고 다른 것으로 본다.
 // 허용 경로가 사라지면 범위를 검사하지 않으므로, 사람이 본 제한이 풀린 채로 구현이 돌게 된다.
 func keepScope(raw, clean string) string {
 	text := normalizeNewlines(raw)
-	shown, problem := scopeOf(shownLines(text))
-	if len(shown) == 0 && problem == "" {
+	readings := lineReadings(text)
+	shown, problem := scopeOf(shownLines(text, readings[0]))
+	same := true
+	agrees := func(lines iter.Seq[string]) {
+		paths, other := scopeOf(lines)
+		same = same && slices.Equal(paths, shown) && other == problem
+	}
+	for _, lines := range readings[1:] {
+		agrees(shownLines(text, lines))
+	}
+	if same && len(shown) == 0 && problem == "" {
 		return clean
 	}
-	paths, after := scopeOf(proseLines(clean))
-	if slices.Equal(paths, shown) && after == problem {
+	agrees(proseLines(clean))
+	if same {
 		return clean
 	}
 	return lostScopeSection + clean
@@ -267,9 +277,8 @@ func keepScope(raw, clean string) string {
 
 // shownLines는 화면에서 코드 블록과 각주 밖에 있는 줄이다. 화면에서 지워지는 것이 확실한 주석만 뺀다.
 // 제목과 목록 항목은 문장 안의 주석을 끊으므로 짝이 없는 `<!--` 뒤에서도 화면에 나온다.
-func shownLines(text string) iter.Seq[string] {
+func shownLines(text string, lines []textLine) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		lines := readLines(text)
 		var cuts []span
 		for _, c := range markdownComments(text, lines) {
 			cuts = append(cuts, span{c.start, c.shown})
