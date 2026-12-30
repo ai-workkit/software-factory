@@ -1,15 +1,17 @@
 //! 적은 허용 경로를 읽지 못한 일감을 알아본다. Go `internal/pipeline/scopetrace.go`와 같다.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use gocompat::gofmt::to_lower;
 use redact::hidden::strip_spans;
 use regex::Regex;
 
-use super::blocks::{all_prose_lines, prose_lines};
+use super::blocks::{all_prose_lines, prose_lines, read_lines};
+use super::comments::{markdown_comments, COMMENT_CLOSE};
 use super::hidden::normalize_newlines;
 use super::re;
-use super::spec::{read_allowed_paths, section_items};
+use super::spec::{is_heading, read_allowed_paths, section_items};
 
 /// 허용 경로를 적은 흔적이 있는데 읽은 패턴이 없다는 항목이다. 이 항목이 있는 일감은 `allowed_path_problem`이 멈춘다.
 pub(super) const UNREAD_SCOPE_ITEM: &str = "고쳐도 되는 경로: (읽지 못함)";
@@ -49,12 +51,12 @@ static LABEL_NOTE: LazyLock<Regex> = LazyLock::new(|| re(r"^[(（][^()（）]*[)
 /// 이름 뒤의 글에 경로를 적은 것으로 보이는 글자다.
 static PATH_LIKE: LazyLock<Regex> = LazyLock::new(|| re(r"[/*`]|\.[a-z]"));
 static HANGUL: LazyLock<Regex> = LazyLock::new(|| re(r"^\p{Hangul}"));
-static ANY_HANGUL: LazyLock<Regex> = LazyLock::new(|| re(r"\p{Hangul}"));
 /// 목록 항목의 머리다.
 static ITEM_MARKER: LazyLock<Regex> = LazyLock::new(|| re(r"^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]+"));
-/// 다음 줄의 첫 낱말 앞에 오는 빈칸, 주석 머리, HTML 태그, 목록과 인용 기호, 번호, 체크박스, 굵게 표시다.
-static NEXT_LEAD: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^(?:[ \t]+|<!--|<[^<>]*>|[-+>]|[0-9]+[.)]|\[[ xX]?\]|\*+)+"));
+/// 양식 항목의 이름 앞에 올 수 있는 체크박스와 굵게, 기울임, 취소선 표시다. 빈칸을 뺀 꼴에서 본다.
+static TEMPLATE_LEAD: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:\[x?\])?[*_~]*"));
+/// 일감 양식에서 허용 경로 항목 뒤에 오는 항목의 이름이다. 빈칸을 뺀 꼴이다.
+const TEMPLATE_NAMES: [&str; 2] = ["범위밖", "보호경로"];
 
 /// 이름 바로 뒤에서 닫는 기호다.
 const LABEL_CLOSERS: [char; 10] = ['*', '_', '~', '`', '"', '\'', '」', '』', '】', ']'];
@@ -122,22 +124,106 @@ fn lists_scope(body: &str) -> bool {
     })
 }
 
-/// 값도 하위 목록도 없는 이름만의 목록 항목을 빈 줄로 바꾼다. 채우지 않은 양식의 항목이라 적지 않은 것으로 본다.
+/// 채우지 않은 양식의 항목을 빈 줄로 바꾼다. 적지 않은 것으로 보는 이름만의 목록 항목이다(`unfilled`).
 fn drop_name_only(body: &str) -> String {
-    let normalized = normalize_newlines(body);
-    let lines: Vec<&str> = normalized.split('\n').collect();
-    let kept: Vec<&str> = lines
-        .iter()
-        .enumerate()
-        .map(|(i, &line)| {
-            if name_only(line) && !continues(line, &lines[i + 1..]) {
-                ""
-            } else {
-                line
-            }
-        })
+    let text = normalize_newlines(body);
+    let lines = read_lines(&text);
+    let comments: Vec<Range<usize>> = markdown_comments(&text, &lines)
+        .into_iter()
+        .map(|c| c.span)
         .collect();
-    kept.join("\n")
+    let mut out: Vec<&str> = text.split('\n').collect();
+    for (i, l) in lines.iter().enumerate() {
+        let item = &text[l.span.clone()];
+        if !name_only(item) {
+            continue;
+        }
+        let around = comment_around(&text, &comments, l.span.end);
+        let rest = lines[i + 1..].iter().map(|l| l.span.clone());
+        if unfilled(&text, rest, item, around) {
+            out[i] = "";
+        }
+    }
+    out.join("\n")
+}
+
+/// `at`이 건너뛰는 주석(`skipped_comment`) 안이면 그 주석의 끝이다. 아니면 0이다.
+fn comment_around(text: &str, comments: &[Range<usize>], at: usize) -> usize {
+    comments
+        .iter()
+        .filter(|c| c.contains(&at))
+        .filter_map(|c| {
+            let line = text[..c.start].rfind('\n').map_or(0, |n| n + 1);
+            skipped_comment(text, line)
+        })
+        .find(|&end| at < end)
+        .unwrap_or(0)
+}
+
+/// `at`에서 시작하는 줄이 건너뛰는 주석을 열면 그 주석의 끝이다. 빈칸 세 개 이하 뒤에서 `<!--`로 열고,
+/// 처음 나오는 `-->` 뒤에 그 줄의 빈칸만 있어야 한다. 숨은 글을 지우기 전의 원문을 본다.
+/// HTML은 `--!>`에서도 주석을 닫으므로 그것이 든 주석은 건너뛰지 않는다.
+fn skipped_comment(text: &str, at: usize) -> Option<usize> {
+    let open = text.len() - text[at..].trim_start_matches(' ').len();
+    if open - at > 3 || !text[open..].starts_with("<!--") {
+        return None;
+    }
+    // `<!-->`는 여는 기호의 `--`에서 닫힌다
+    let from = open + "<!".len();
+    let end = from + text[from..].find(COMMENT_CLOSE)? + COMMENT_CLOSE.len();
+    let tail = text[end..].split('\n').next().unwrap_or_default();
+    (tail.trim_matches([' ', '\t', '\r']).is_empty() && !text[open..end].contains("--!>"))
+        .then_some(end)
+}
+
+/// 이름만의 항목 `item` 뒤에 값이 없는지다. 뒷줄 `rest`에서 빈 줄과 건너뛰는 주석을 지난 첫 글이 없거나, 제목이거나,
+/// 양식의 다음 항목이어야 한다. 제목과 항목은 `item`보다 깊지 않아야 한다. 그 밖의 글은 경로처럼 보이지 않아도 적은 것이다.
+/// 제목과 항목은 보이지 않는 문자를 빼지 않은 원문 줄에서 본다. 그 문자가 앞에 붙은 줄은 GitHub 화면에서 글로 나온다.
+/// `around`는 `item`이 든 주석의 끝이다. 그 주석의 뒷줄은 `item`에게 글이고 닫는 기호만 뺀다.
+fn unfilled(
+    text: &str,
+    rest: impl Iterator<Item = Range<usize>>,
+    item: &str,
+    around: usize,
+) -> bool {
+    let mut skip = 0; // 건너뛰는 주석의 끝
+    for l in rest {
+        if l.start < skip {
+            continue;
+        }
+        let mut end = l.end;
+        if l.start < around {
+            let closer = around - COMMENT_CLOSE.len();
+            if l.end >= closer {
+                end = closer.max(l.start);
+            }
+        } else if let Some(close) = skipped_comment(text, l.start) {
+            skip = close;
+            continue;
+        }
+        let line = &text[l.start..end];
+        if strip_spans(line, Vec::new()).trim().is_empty() {
+            continue;
+        }
+        return indent(line) <= indent(item)
+            && (is_heading(line.trim_start_matches([' ', '\t'])) || template_item(line));
+    }
+    true
+}
+
+/// 줄이 양식의 `범위 밖`이나 `보호 경로` 항목인지다. 이름 뒤에는 아무것도 없거나 쌍점이 와야 한다.
+fn template_item(line: &str) -> bool {
+    let Some(marker) = ITEM_MARKER.find(line) else {
+        return false;
+    };
+    let s = compact(&line[marker.end()..]);
+    let head = TEMPLATE_LEAD.replace(&s, "");
+    TEMPLATE_NAMES.iter().any(|name| {
+        head.strip_prefix(name).is_some_and(|rest| {
+            let rest = rest.trim_start_matches(['*', '_', '~']);
+            rest.is_empty() || rest.starts_with([':', '：'])
+        })
+    })
 }
 
 /// 줄이 허용 경로의 이름만 적은 목록 항목인지다. 이름 뒤에는 닫는 기호, 복수형 `들`, 쌍점만 올 수 있다.
@@ -155,25 +241,6 @@ fn name_only(line: &str) -> bool {
                 .is_empty()
         })
     })
-}
-
-/// `item` 다음의 첫 글 있는 줄이 `item`의 값인지다. 더 깊이 들여썼거나, 첫 낱말이 경로처럼 보이거나
-/// 줄이 한글 없는 낱말 하나(`Makefile`)면 값이다.
-fn continues(item: &str, rest: &[&str]) -> bool {
-    for line in rest {
-        let text = strip_spans(line, Vec::new());
-        let content = NEXT_LEAD.replace(&text, "");
-        let content = content.trim_end();
-        let content = content.strip_suffix("-->").unwrap_or(content);
-        let mut words = content.split_whitespace();
-        let Some(first) = words.next() else {
-            continue;
-        };
-        return indent(&text) > indent(item)
-            || PATH_LIKE.is_match(first)
-            || words.next().is_none() && !ANY_HANGUL.is_match(first);
-    }
-    false
 }
 
 fn indent(line: &str) -> usize {

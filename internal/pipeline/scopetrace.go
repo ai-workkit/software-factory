@@ -31,9 +31,12 @@ var (
 	pathLike = regexp.MustCompile("[/*`]|\\.[a-z]")
 	// itemMarker는 목록 항목의 머리다.
 	itemMarker = regexp.MustCompile(`^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]+`)
-	// nextLead는 다음 줄의 첫 낱말 앞에 오는 빈칸, 주석 머리, HTML 태그, 목록과 인용 기호, 번호, 체크박스, 굵게 표시다.
-	nextLead = regexp.MustCompile(`^(?:[ \t]+|<!--|<[^<>]*>|[-+>]|[0-9]+[.)]|\[[ xX]?\]|\*+)+`)
+	// templateLead는 양식 항목의 이름 앞에 올 수 있는 체크박스와 굵게, 기울임, 취소선 표시다. 빈칸을 뺀 꼴에서 본다.
+	templateLead = regexp.MustCompile(`^(?:\[x?\])?[*_~]*`)
 )
+
+// templateNames는 일감 양식에서 허용 경로 항목 뒤에 오는 항목의 이름이다. 빈칸을 뺀 꼴이다.
+var templateNames = []string{"범위밖", "보호경로"}
 
 // labelClosers는 이름 바로 뒤에서 닫는 기호다.
 const labelClosers = "*_~`\"'」』】]"
@@ -103,16 +106,98 @@ func listsScope(body string) bool {
 	return false
 }
 
-// dropNameOnly는 값도 하위 목록도 없는 이름만의 목록 항목을 빈 줄로 바꾼다. 채우지 않은 양식의 항목이라 적지 않은 것으로 본다.
+// dropNameOnly는 채우지 않은 양식의 항목을 빈 줄로 바꾼다. 적지 않은 것으로 보는 이름만의 목록 항목이다(unfilled).
 func dropNameOnly(body string) string {
-	lines := strings.Split(normalizeNewlines(body), "\n")
-	out := slices.Clone(lines)
-	for i, line := range lines {
-		if nameOnly(line) && !continues(line, lines[i+1:]) {
+	text := normalizeNewlines(body)
+	lines := readLines(text)
+	comments := markdownComments(text, lines)
+	out := strings.Split(text, "\n")
+	for i, l := range lines {
+		item := text[l.start:l.end]
+		if nameOnly(item) && unfilled(text, lines[i+1:], item, commentAround(text, comments, l.end)) {
 			out[i] = ""
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+// commentAround는 at이 건너뛰는 주석(skippedComment) 안이면 그 주석의 끝이다. 아니면 0이다.
+func commentAround(text string, comments []comment, at int) int {
+	for _, c := range comments {
+		if c.start <= at && at < c.end {
+			if end, ok := skippedComment(text, strings.LastIndexByte(text[:c.start], '\n')+1); ok && at < end {
+				return end
+			}
+		}
+	}
+	return 0
+}
+
+// skippedComment는 at에서 시작하는 줄이 건너뛰는 주석을 여는지와 그 주석의 끝이다. 빈칸 세 개 이하 뒤에서 `<!--`로 열고,
+// 처음 나오는 `-->` 뒤에 그 줄의 빈칸만 있어야 한다. 숨은 글을 지우기 전의 원문을 본다.
+// HTML은 `--!>`에서도 주석을 닫으므로 그것이 든 주석은 건너뛰지 않는다.
+func skippedComment(text string, at int) (end int, ok bool) {
+	open := at + len(text[at:]) - len(strings.TrimLeft(text[at:], " "))
+	if open-at > 3 || !strings.HasPrefix(text[open:], commentOpen) {
+		return 0, false
+	}
+	// `<!-->`는 여는 기호의 `--`에서 닫힌다
+	from := open + len("<!")
+	i := strings.Index(text[from:], commentClose)
+	if i < 0 {
+		return 0, false
+	}
+	end = from + i + len(commentClose)
+	tail, _, _ := strings.Cut(text[end:], "\n")
+	return end, strings.Trim(tail, " \t\r") == "" && !strings.Contains(text[open:end], "--!>")
+}
+
+// unfilled는 이름만의 항목 item 뒤에 값이 없는지다. 뒷줄 rest에서 빈 줄과 건너뛰는 주석을 지난 첫 글이 없거나, 제목이거나,
+// 양식의 다음 항목이어야 한다. 제목과 항목은 item보다 깊지 않아야 한다. 그 밖의 글은 경로처럼 보이지 않아도 적은 것이다.
+// 제목과 항목은 보이지 않는 문자를 빼지 않은 원문 줄에서 본다. 그 문자가 앞에 붙은 줄은 GitHub 화면에서 글로 나온다.
+// around는 item이 든 주석의 끝이다. 그 주석의 뒷줄은 item에게 글이고 닫는 기호만 뺀다.
+func unfilled(text string, rest []textLine, item string, around int) bool {
+	skip := 0 // 건너뛰는 주석의 끝
+	for _, l := range rest {
+		line := text[l.start:l.end]
+		switch {
+		case l.start < skip:
+			continue
+		case l.start < around:
+			if l.end >= around-len(commentClose) {
+				line = text[l.start:max(l.start, around-len(commentClose))]
+			}
+		default:
+			if end, ok := skippedComment(text, l.start); ok {
+				skip = end
+				continue
+			}
+		}
+		if strings.TrimSpace(stripInvisible(line)) == "" {
+			continue
+		}
+		return indent(line) <= indent(item) && (isHeading(strings.TrimLeft(line, " \t")) || templateItem(line))
+	}
+	return true
+}
+
+// isHeading은 뒤의 공백을 뗀 줄이 제목인지다. 절 제목을 읽는 곳처럼 `##` 뒤에 빈칸만 있는 줄은 제목이 아니다.
+func isHeading(line string) bool {
+	return headingLine.MatchString(strings.TrimRightFunc(line, unicode.IsSpace))
+}
+
+// templateItem은 줄이 양식의 `범위 밖`이나 `보호 경로` 항목인지다. 이름 뒤에는 아무것도 없거나 쌍점이 와야 한다.
+func templateItem(line string) bool {
+	marker := itemMarker.FindString(line)
+	if marker == "" {
+		return false
+	}
+	head := templateLead.ReplaceAllString(compact(line[len(marker):]), "")
+	return slices.ContainsFunc(templateNames, func(name string) bool {
+		rest, ok := strings.CutPrefix(head, name)
+		rest = strings.TrimLeft(rest, "*_~")
+		return ok && (rest == "" || strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, "："))
+	})
 }
 
 // nameOnly는 줄이 허용 경로의 이름만 적은 목록 항목인지다. 이름 뒤에는 닫는 기호, 복수형 `들`, 쌍점만 올 수 있다.
@@ -127,21 +212,6 @@ func nameOnly(line string) bool {
 		rest = strings.TrimLeft(rest, labelClosers+":：")
 		return ok && rest == ""
 	})
-}
-
-// continues는 item 다음의 첫 글 있는 줄이 item의 값인지다. 더 깊이 들여썼거나, 첫 낱말이 경로처럼 보이거나
-// 줄이 한글 없는 낱말 하나(`Makefile`)면 값이다.
-func continues(item string, rest []string) bool {
-	for _, line := range rest {
-		text := stripInvisible(line)
-		words := strings.Fields(strings.TrimSuffix(strings.TrimSpace(nextLead.ReplaceAllString(text, "")), "-->"))
-		if len(words) == 0 {
-			continue
-		}
-		return indent(text) > indent(item) || pathLike.MatchString(words[0]) ||
-			len(words) == 1 && !strings.ContainsFunc(words[0], func(r rune) bool { return unicode.Is(unicode.Hangul, r) })
-	}
-	return false
 }
 
 func indent(line string) int {
