@@ -17,6 +17,10 @@ use super::scopetrace::{
 use crate::core::Task;
 
 static HEADING: LazyLock<Regex> = LazyLock::new(|| re(r"^#{1,6}[\t\n\f\r ]+(.*)$"));
+/// 뒤의 공백을 뗀 줄이 제목인지다.
+pub(super) fn is_heading(line: &str) -> bool {
+    HEADING.is_match(line.trim_end())
+}
 static LIST_ITEM: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(
         r"^[\t\n\f\r ]*(?:[-*+]|[0-9]+[.)])[\t\n\f\r ]+",

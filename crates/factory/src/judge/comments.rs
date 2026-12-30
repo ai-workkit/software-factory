@@ -10,7 +10,7 @@ use super::spec::{grants, scope_of};
 use super::unseen::scan_markup;
 
 const OPEN: &str = "<!--";
-const CLOSE: &str = "-->";
+pub(super) const COMMENT_CLOSE: &str = "-->";
 /// 그대로 끝나는 빈 주석
 const EMPTY: [&str; 2] = ["<!-->", "<!--->"];
 
@@ -23,8 +23,8 @@ pub(super) struct Comment {
 
 /// `text[from..to]`에서 주석을 닫는 자리의 다음이다.
 fn close(text: &str, from: usize, to: usize) -> Option<usize> {
-    let found = text.get(from..to)?.find(CLOSE)?;
-    Some(from + found + CLOSE.len())
+    let found = text.get(from..to)?.find(COMMENT_CLOSE)?;
+    Some(from + found + COMMENT_CLOSE.len())
 }
 
 /// Markdown으로 그리는 글에서 HTML 주석의 구간을 찾는다. 코드 블록과 인라인 코드 안의 `<!--`는 화면에 나오는 글자라 주석이 아니다.
@@ -156,7 +156,7 @@ fn scan_inline(
                 return;
             };
             // `--->`에서는 GitHub이 주석을 닫지 않고 뒤의 `-->`까지 HTML로 읽는다
-            let inner = &rest[OPEN.len()..size - CLOSE.len()];
+            let inner = &rest[OPEN.len()..size - COMMENT_CLOSE.len()];
             if inner.ends_with('-')
                 || EMPTY.iter().any(|e| rest.starts_with(e))
                 || rest[..size].contains('|')
