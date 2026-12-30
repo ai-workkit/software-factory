@@ -277,8 +277,12 @@ func (d Docker) Run(ctx context.Context, dir string, phase Phase, argv []string,
 		}()
 		via = e
 	}
+	inside, err := guarded(dir, argv)
+	if err != nil {
+		return "", -1, fmt.Errorf("작업 폴더 목록 확인: %w", err)
+	}
 	name := "factory-" + rand.Text()
-	cmd := exec.CommandContext(ctx, "docker", d.Args(name, dir, phase, argv, via)...)
+	cmd := exec.CommandContext(ctx, "docker", d.Args(name, dir, phase, inside, via)...)
 	// docker 명령만 죽이면 컨테이너는 계속 돈다. 멈출 때는 컨테이너를 직접 끝낸다.
 	cmd.Cancel = func() error {
 		killErr := exec.Command("docker", "kill", name).Run()

@@ -283,7 +283,8 @@ fn run_all(bin: &OsStr, dir: &Dir, side: Side) -> Ran {
     }
 }
 
-/// 돌릴 때마다 다른 시각과 컨테이너 이름을 정해진 글로 바꾼다.
+/// 돌릴 때마다 다른 시각, 컨테이너 이름, 작업 폴더 목록의 지문을 정해진 글로 바꾼다. 지문은 `.git` 안의 객체 이름이
+/// 커밋 시각에 따라 달라진다. 지문이 맞는지는 가짜 docker가 감싸개를 실제로 돌려서 본다.
 fn settled(raw: &[u8]) -> String {
     static WHEN: LazyLock<Regex> = LazyLock::new(|| {
         let time = r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?";
@@ -292,8 +293,11 @@ fn settled(raw: &[u8]) -> String {
     static NAME: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(factory|factory-net|factory-proxy)-[0-9a-zA-Z]{26,}").unwrap()
     });
+    static SUM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("(\x1fsh\x1f)[0-9]+ [0-9]+\x1f").unwrap());
     let text = String::from_utf8_lossy(raw);
     let text = WHEN.replace_all(&text, "<시각>");
+    let text = SUM.replace_all(&text, "${1}<지문>\u{1f}");
     NAME.replace_all(&text, "$1-<이름>").into_owned()
 }
 

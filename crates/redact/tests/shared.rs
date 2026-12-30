@@ -164,7 +164,7 @@ fn leaves_text_wiki_does_not_flag() {
         "password:\nnext-line-word",
         "postgres://u:abcdefgh1@example.com/db",
         "postgres://u:abcdefgh1@localhost:5432/db",
-        "https://github.com/bot-loop/software-factory/issues/74",
+        "https://github.com/ai-workkit/software-factory/issues/74",
         "risk-assessment-of-the-whole-pipeline",
         "-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----",
         "줄 끝\r\n빈 줄\n\n",
