@@ -11,7 +11,7 @@
 //! 검증은 시도마다 새로 만드는 폴더에서 돈다. 그 폴더에는 올릴 내용(`clean`)과 준비 명령이 만든 것만 들어가고,
 //! 에이전트가 올릴 내용 밖에 남긴 것은 들어가지 않는다.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -231,10 +231,14 @@ pub struct Workspace<'a> {
     /// 위협 모델 파일의 내용. `origin/<base>`에서 읽어 변경이 자기 리뷰 기준을 바꾸지 못한다. 없으면 빈 값
     pub threat_model: String,
     runner: &'a dyn Runner,
+    /// 일감 폴더
+    top: PathBuf,
     /// base의 파일을 꺼내 준비 명령을 돌린 폴더. 에이전트는 보지 못한다
     setup_dir: PathBuf,
-    /// 검증을 돌리는 폴더. 시도마다 새로 만든다
-    verify_dir: PathBuf,
+    /// 지금까지 만든 준비 폴더의 수. 지운 경로를 다시 쓰지 않는다
+    setups: u32,
+    /// 지금까지 만든 검증 폴더의 수. 마지막 검증 폴더는 `verify-<이 값>`이다
+    verifies: Cell<u32>,
     /// 준비 폴더가 어떤 의존성 선언으로 준비됐는지. 빈 값이면 base의 것이고, `None`이면 어중간해서 다시 만들어야 한다
     setup_key: Option<String>,
     /// base에서 git이 관리하는 파일. 준비 폴더에서 이것을 뺀 나머지가 준비 명령이 만든 것이다
@@ -360,8 +364,10 @@ impl<'a> Workspace<'a> {
         let listed = git(cx, &clean, &["ls-tree", "-r", "--name-only", "-z", &base])?;
         let w = Workspace {
             tree: top.join("tree"),
-            setup_dir: top.join("setup"),
-            verify_dir: top.join("verify"),
+            setup_dir: top.join("setup-1"),
+            setups: 1,
+            verifies: Cell::new(0),
+            top: top.to_path_buf(),
             base: repo.base.clone(),
             tracked: names(&listed).into_iter().collect(),
             setup_key: Some(String::new()),
@@ -385,7 +391,9 @@ impl<'a> Workspace<'a> {
         git(cx, &w.tree, &["add", "-A"])?;
         let who = "user.name=factory";
         let mail = "user.email=factory@localhost";
-        let mut commit = vec!["-c", who, "-c", mail, "commit", "--quiet"];
+        // 커밋이 뒤에서 띄우는 gc가 목록을 바꾸면 컨테이너와의 대조가 어긋난다
+        let mut commit = vec!["-c", "gc.auto=0", "-c", "maintenance.auto=false"];
+        commit.extend(["-c", who, "-c", mail, "commit", "--quiet"]);
         commit.extend(["--allow-empty", "-m", "base"]);
         git(cx, &w.tree, &commit)?;
         Ok(w)
@@ -603,6 +611,8 @@ impl<'a> Workspace<'a> {
         self.setup_key = None;
         remove_all(&self.setup_dir)?;
         remove_all(&home_dir(&self.setup_dir))?;
+        self.setups += 1;
+        self.setup_dir = self.top.join(format!("setup-{}", self.setups));
         let ran = self.setup_with(cx, &declared)?;
         if !ran.ok {
             return Ok(Refreshed::Failed(ran));
@@ -848,34 +858,42 @@ impl<'a> Workspace<'a> {
     /// 검증 명령을 하나씩 돌리고 첫 실패에서 멈춘다. 통과 여부는 이 프로그램이 받은 종료 코드로만 정한다.
     /// `collect` 뒤에 부른다. 에이전트가 `.gitignore`에 걸리는 파일이나 홈 폴더의 도구 설정을 바꿔도 검증 폴더에는 들어오지 않는다.
     pub fn run_verify(&self, cx: &Cancel) -> Result<Ran3> {
-        self.fresh_verify_dir()?;
+        let dir = self.fresh_verify_dir()?;
         // clean의 작업 폴더에는 .gitignore에 걸려 올라가지 않는 파일도 있다. 스테이징된 것만 꺼낸다
-        let dir = prefix(&self.verify_dir);
-        let args: [&OsStr; 3] = ["checkout-index".as_ref(), "--all".as_ref(), &dir];
+        let into = prefix(&dir);
+        let args: [&OsStr; 3] = ["checkout-index".as_ref(), "--all".as_ref(), &into];
         self.git(cx, &args)?;
-        self.verify(cx)
+        self.verify(cx, &dir)
     }
 
     /// base의 코드에 올릴 내용의 파일 몇 개(바뀐 테스트)만 얹어 검증 명령을 돌린다.
     /// 결함을 고치는 일감에서, 새 테스트가 고치기 전의 코드에서 실패하는지 보는 데 쓴다. `collect` 뒤에 부른다.
     pub fn run_verify_on_base(&self, cx: &Cancel, overlay: &[String]) -> Result<Ran3> {
-        self.fresh_verify_dir()?;
-        self.export_base(cx, &self.verify_dir)?;
+        let dir = self.fresh_verify_dir()?;
+        self.export_base(cx, &dir)?;
         // 지워진 테스트는 base의 것을 그대로 둔다
-        self.overlay_staged(cx, &self.verify_dir, overlay, false)?;
-        self.verify(cx)
+        self.overlay_staged(cx, &dir, overlay, false)?;
+        self.verify(cx, &dir)
     }
 
-    fn fresh_verify_dir(&self) -> Result<()> {
-        remove_all(&self.verify_dir)?;
-        remove_all(&home_dir(&self.verify_dir))
+    /// 직전 검증 폴더를 지우고 다음 검증 폴더의 경로를 돌려준다. 실행 안에서 경로를 다시 쓰지 않는다. 지운 폴더와 같은
+    /// 경로에 곧바로 다시 만들어 마운트하면 컨테이너에 목록이 비어 보이는 파일 공유가 있다(macOS colima의 virtiofs).
+    fn fresh_verify_dir(&self) -> Result<PathBuf> {
+        let last = self.verifies.get();
+        let nth = |n: u32| self.top.join(format!("verify-{n}"));
+        if last > 0 {
+            remove_all(&nth(last))?;
+            remove_all(&home_dir(&nth(last)))?;
+        }
+        self.verifies.set(last + 1);
+        Ok(nth(last + 1))
     }
 
     /// 소스를 채운 검증 폴더에 준비 명령이 만든 것을 더하고 검증 명령을 돌린다.
-    fn verify(&self, cx: &Cancel) -> Result<Ran3> {
-        copy_tree(&self.setup_dir, &self.verify_dir, &self.made_by_setup())?;
-        copy_home(&self.setup_dir, &self.verify_dir)?;
-        self.run_all(cx, &self.verify_dir, Phase::Verify, &self.config.verify)
+    fn verify(&self, cx: &Cancel, dir: &Path) -> Result<Ran3> {
+        copy_tree(&self.setup_dir, dir, &self.made_by_setup())?;
+        copy_home(&self.setup_dir, dir)?;
+        self.run_all(cx, dir, Phase::Verify, &self.config.verify)
     }
 
     /// 마지막으로 검사한 트리와 부모로 커밋을 만들어 원격의 작업 브랜치에 올리고 그 SHA를 돌려준다.

@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use factory::io::agent::AgentCommand;
+use factory::io::listing::SAME_LISTING;
 use factory::io::proc::{self, CallError, EnvPlan, ProcError, Spawn, Streams};
 use factory::io::runner::{docker_args, home_dir, host_env, Docker, Egress, Host, OFFLINE_ENV};
 use factory::io::{git, Log};
@@ -71,6 +72,13 @@ fn phase(name: &str) -> Phase {
 
 fn words<S: ToString>(args: &[S]) -> Vec<String> {
     args.iter().map(S::to_string).collect()
+}
+
+/// 작업 폴더가 비었거나 아직 없을 때 컨테이너에 넘기는 감싼 argv다. 지문은 `printf '.\n' | cksum`의 값이다.
+fn wrapped_empty(argv: &[String]) -> Vec<String> {
+    let mut wrapped = words(&["sh", "-c", SAME_LISTING, "sh", "3989046790 2"]);
+    wrapped.extend_from_slice(argv);
+    wrapped
 }
 
 fn has_run(args: &[String], run: &[&str]) -> bool {
@@ -421,8 +429,9 @@ fn arguments_reach_the_child_untouched() {
         let call = fake.calls().pop().unwrap();
         let mount = format!("{}:/work", work.display());
         assert!(has_run(&call, &["-v", &mount]), "{call:?}");
-        let tail = &call[call.len() - TRICKY.len() - 1..];
-        assert_eq!((tail[0].as_str(), &tail[1..]), (*name, &words(TRICKY)[..]));
+        let inside = wrapped_empty(&words(TRICKY));
+        let tail = &call[call.len() - inside.len() - 1..];
+        assert_eq!((tail[0].as_str(), &tail[1..]), (*name, &inside[..]));
     }
     drop(fake);
 
@@ -698,7 +707,7 @@ fn docker_passes_stdin_and_exit_code() {
     assert!(name.starts_with("factory-"), "{name}");
     assert_eq!(
         calls[0],
-        docker_args(&d, name, &tree, Phase::Verify, &argv, None)
+        docker_args(&d, name, &tree, Phase::Verify, &wrapped_empty(&argv), None)
     );
     assert!(home_dir(&tree).is_dir());
 
@@ -789,7 +798,14 @@ fn allowlist_opens_and_closes_the_proxy() {
     let name = &calls[4][4];
     assert_eq!(
         calls[4],
-        docker_args(&d, name, dir.path(), Phase::Agent, &argv, Some(&via))
+        docker_args(
+            &d,
+            name,
+            dir.path(),
+            Phase::Agent,
+            &wrapped_empty(&argv),
+            Some(&via)
+        )
     );
     assert_eq!(calls[5..], cleanup(proxy, network));
     std::fs::remove_dir_all(home_dir(dir.path())).unwrap();
@@ -978,11 +994,15 @@ fn sweep_removes_only_its_own() {
 }
 
 /// 진짜 docker로 검증 컨테이너에 바깥으로 나가는 길이 없는지 본다. 바깥에 요청을 보내지 않고 네트워크 장치만 센다.
-/// `FACTORY_DOCKER_IMAGE`(셸과 `ls`가 있는 이미지)를 줄 때만 돈다.
+/// `FACTORY_DOCKER_IMAGE`(sh, ls, find, sort, cksum이 있는 이미지)를 줄 때만 돈다. CI에서는 빠지면 실패다.
 /// docker가 가상 머신에서 돌면 `TMPDIR`을 그 가상 머신과 함께 쓰는 폴더로 준다. 아니면 작업 폴더가 빈 폴더로 붙는다.
 #[test]
 fn verify_container_cannot_reach_the_network() {
     let Ok(image) = std::env::var("FACTORY_DOCKER_IMAGE") else {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI에는 FACTORY_DOCKER_IMAGE가 있어야 합니다"
+        );
         eprintln!("FACTORY_DOCKER_IMAGE가 없어 진짜 docker로 보지 않음");
         return;
     };

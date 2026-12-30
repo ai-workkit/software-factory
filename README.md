@@ -744,6 +744,8 @@ docker build -t factory-agent-python --build-arg PYTHON=3 images/agent          
 - 빌드 인자는 함께 줄 수 있음
 - 대상 레포의 검증 명령이 부르는 도구가 이미지에 있어야 함
   - `doctor`가 검증 명령이 부르는 도구를 이미지 안에서 찾음(「대상 레포 명령」 줄)
+- 어떤 이미지든 `sh`, `find`, `sort`, `cksum`이 있어야 함
+  - 컨테이너에 보이는 작업 폴더의 목록이 호스트와 같은지 대조한 뒤에 명령을 실행함. 없거나 다르면 실행 오류임
 
 - `GO_VERSION`은 대상 레포 `go.mod`의 `go` 줄 이상으로 줌
   - 낮으면 Go가 그 버전의 도구 모음을 내려받으려 함
