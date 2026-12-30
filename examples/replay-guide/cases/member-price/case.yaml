@@ -1,0 +1,5 @@
+repo: @REPO@
+base_sha: @SHA@
+holdout:
+  - test "$(sh bin/member.sh 10000)" = 9000   # 기능
+  - test "$(sh bin/member.sh 1999)" = 1790    # AGENTS.md의 규칙

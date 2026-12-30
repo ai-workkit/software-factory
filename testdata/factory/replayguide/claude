@@ -1,0 +1,30 @@
+#!/bin/sh
+# examples/replay-guide를 모델 없이 돌리는 가짜 claude다.
+# 작업 폴더의 AGENTS.md를 설정이 빼지 않았으면 그 규칙을 따르고, 뺐으면 흔한 방식으로 짠다.
+case "$1" in
+  --version) echo '가짜 claude 1.0'; exit 0 ;;
+  auth) echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0 ;;
+esac
+guide=
+if [ -f AGENTS.md ]; then guide=$(cat AGENTS.md); fi
+for arg in "$@"; do
+  case "$arg" in *'"**/AGENTS.md"'*) guide= ;; esac
+done
+floor= usage=
+case "$guide" in *'10원 아래를 버림'*) floor=1 ;; esac
+case "$guide" in *'종료 코드 64'*) usage=1 ;; esac
+case "$(cat)" in
+  *'제목: 회원가 명령 추가'*)
+    if [ "$floor" ]; then echo 'echo $(($1 * 90 / 1000 * 10))'; else echo 'echo $(($1 * 90 / 100))'; fi > bin/member.sh ;;
+  *'제목: 재고 조회 명령 추가'*)
+    if [ "$usage" ]; then
+      echo '[ $# -eq 1 ] || { echo "usage: stock.sh <item>" >&2; exit 64; }' > bin/stock.sh
+    else
+      echo '[ $# -eq 1 ] || exit 1' > bin/stock.sh
+    fi
+    echo 'awk -v item="$1" '\''$1 == item { print $2 }'\'' stock.txt' >> bin/stock.sh ;;
+  *'제목: 합계에서 주석 줄 빼기'*)
+    echo 'awk '\''!/^#/ { sum += $2 * $3 } END { print sum + 0 }'\'' "$1"' > bin/total.sh ;;
+  *) echo '모르는 일감' >&2; exit 1 ;;
+esac
+printf '%s\n' '{"type":"result","subtype":"success","result":"done","stop_reason":"end_turn","total_cost_usd":0.01,"num_turns":2}'

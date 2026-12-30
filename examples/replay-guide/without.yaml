@@ -1,0 +1,10 @@
+# 지침이 없는 설정. AGENTS.md를 지시에 싣지 않고 직접 여는 것도 막음
+sandbox: {kind: host}
+agent:
+  command: ["claude", "-p", "--model", "sonnet", "--output-format", "json", "--max-budget-usd", "0.20",
+    "--permission-mode", "acceptEdits", "--tools", "Read,Edit,Write,Glob,Grep",
+    "--strict-mcp-config", "--setting-sources", "project", "--no-session-persistence",
+    "--settings", '{"autoMemoryEnabled":false,"claudeMdExcludes":["**/.claude/CLAUDE.md","**/AGENTS.md"]}',
+    "--disallowedTools", "Read(AGENTS.md)"]
+  auth: subscription
+limits: {max_attempts: 1, max_minutes: 5}

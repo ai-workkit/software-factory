@@ -1,0 +1,9 @@
+# 지침이 있는 설정. without.yaml과는 AGENTS.md를 읽히는지만 다름
+sandbox: {kind: host}
+agent:
+  command: ["claude", "-p", "--model", "sonnet", "--output-format", "json", "--max-budget-usd", "0.20",
+    "--permission-mode", "acceptEdits", "--tools", "Read,Edit,Write,Glob,Grep",
+    "--strict-mcp-config", "--setting-sources", "project", "--no-session-persistence",
+    "--settings", '{"autoMemoryEnabled":false,"claudeMdExcludes":["**/.claude/CLAUDE.md"]}']
+  auth: subscription
+limits: {max_attempts: 1, max_minutes: 5}

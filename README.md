@@ -850,6 +850,7 @@ holdout:
   - `split: test` 사례는 지시를 고치는 동안 돌리지 않음. 결정을 확인할 때 `-split test`로 돌리고 `compare -split test`는 합계, p, 판정만 냄
   - 반복이 3번이면 3/3 대 0/3도 p = 0.1이라 유의하지 않음. 가르려면 사례를 늘리거나 반복을 늘림
 - 실제 에이전트로 돌리면 사례 수 × 반복 수만큼 사용량을 씀
+- 지침 파일(`AGENTS.md`)이 있을 때와 없을 때를 재는 예시는 [`examples/replay-guide`](examples/replay-guide/README.md)
 
 #### 반려한 PR을 사례로 꺼내기
 
