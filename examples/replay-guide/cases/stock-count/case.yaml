@@ -1,0 +1,5 @@
+repo: @REPO@
+base_sha: @SHA@
+holdout:
+  - test "$(sh bin/stock.sh apple)" = 12      # 기능
+  - sh bin/stock.sh; test "$?" = 64           # AGENTS.md의 규칙

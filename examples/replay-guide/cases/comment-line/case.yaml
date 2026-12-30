@@ -1,0 +1,5 @@
+# AGENTS.md의 규칙과 상관없는 사례. 지침이 있을 때 더 나빠지는지 봄
+repo: @REPO@
+base_sha: @SHA@
+holdout:
+  - printf '#old 500 2\n# 7 7\napple 1000 3\n' > hidden.txt && test "$(sh bin/total.sh hidden.txt)" = 3000
