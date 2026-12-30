@@ -7,7 +7,7 @@ use gocompat::gofmt::to_lower;
 use redact::hidden::strip_spans;
 use regex::Regex;
 
-use super::blocks::{all_prose_lines, prose_lines_as, read_lines_as, BLOCK_WAYS};
+use super::blocks::{all_prose_lines, prose_lines_as, read_lines, BLOCK_WAYS};
 use super::comments::{markdown_comments, COMMENT_CLOSE};
 use super::hidden::normalize_newlines;
 use super::re;
@@ -125,9 +125,9 @@ fn lists_scope(body: &str, github: bool) -> bool {
 }
 
 /// 채우지 않은 양식의 항목을 빈 줄로 바꾼다. 적지 않은 것으로 보는 이름만의 목록 항목이다(`unfilled`).
-fn drop_name_only(body: &str, github: bool) -> String {
+fn drop_name_only(body: &str) -> String {
     let text = normalize_newlines(body);
-    let lines = read_lines_as(&text, github);
+    let lines = read_lines(&text);
     let comments: Vec<Range<usize>> = markdown_comments(&text, &lines)
         .into_iter()
         .map(|c| c.span)
@@ -252,11 +252,9 @@ fn indent(line: &str) -> usize {
 pub(super) fn keep_unread(raw: &str, clean: String) -> String {
     let (paths, problem) = read_allowed_paths(&clean);
     // 흔적은 블록을 읽는 어느 방식에서 보여도 있는 것으로 본다
+    let (filled, rest) = (drop_name_only(raw), drop_name_only(&clean));
     let written = BLOCK_WAYS.iter().any(|&github| {
-        let filled = drop_name_only(raw, github);
-        scope_written(&filled, github)
-            || lists_scope(&filled, github)
-            || lists_scope(&drop_name_only(&clean, github), github)
+        scope_written(&filled, github) || lists_scope(&filled, github) || lists_scope(&rest, github)
     });
     if !paths.is_empty() || problem.is_some() || !written {
         return clean;

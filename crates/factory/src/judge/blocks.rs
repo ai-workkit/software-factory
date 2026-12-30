@@ -108,7 +108,7 @@ pub(super) fn line_readings(text: &str) -> Vec<Vec<TextLine>> {
 }
 
 /// `read_lines`를 정한 방식으로 읽은 것이다.
-pub(super) fn read_lines_as(text: &str, github: bool) -> Vec<TextLine> {
+fn read_lines_as(text: &str, github: bool) -> Vec<TextLine> {
     read_lines_with(text, reader_as(github))
 }
 

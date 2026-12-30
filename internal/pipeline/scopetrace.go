@@ -107,9 +107,9 @@ func listsScope(body string, github bool) bool {
 }
 
 // dropNameOnly는 채우지 않은 양식의 항목을 빈 줄로 바꾼다. 적지 않은 것으로 보는 이름만의 목록 항목이다(unfilled).
-func dropNameOnly(body string, github bool) string {
+func dropNameOnly(body string) string {
 	text := normalizeNewlines(body)
-	lines := readLinesWith(text, blockReader{github: github})
+	lines := readLines(text)
 	comments := markdownComments(text, lines)
 	out := strings.Split(text, "\n")
 	for i, l := range lines {
@@ -222,11 +222,10 @@ func indent(line string) int {
 // 그대로 두면 적지 않은 일감과 같아 범위를 검사하지 않고 돈다. 흔적은 블록을 읽는 어느 방식에서 보여도 있는 것으로 본다.
 func keepUnread(raw, clean string) string {
 	paths, problem := readAllowedPaths(clean)
-	written := false
-	for _, github := range blockWays {
-		filled := dropNameOnly(raw, github)
-		written = written || scopeWritten(filled, github) || listsScope(filled, github) || listsScope(dropNameOnly(clean, github), github)
-	}
+	filled, rest := dropNameOnly(raw), dropNameOnly(clean)
+	written := slices.ContainsFunc(blockWays, func(github bool) bool {
+		return scopeWritten(filled, github) || listsScope(filled, github) || listsScope(rest, github)
+	})
 	if len(paths) > 0 || problem != "" || !written {
 		return clean
 	}
