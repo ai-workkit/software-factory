@@ -32,7 +32,8 @@ func toMarkdown(wiki string) string {
 	var out []string
 	code, opened, fence := "", 0, "" // 열린 블록의 이름, 연 줄의 자리, 울타리
 	inList := false                  // 앞줄이 목록 항목이다
-	for _, line := range strings.Split(newlines.Replace(wiki), "\n") {
+	// 일감을 읽는 쪽은 글 머리의 BOM을 빼고 읽는다. 먼저 빼야 그 뒤의 울타리를 글자로 막는다
+	for _, line := range strings.Split(newlines.Replace(strings.TrimPrefix(wiki, "\ufeff")), "\n") {
 		trimmed := strings.TrimSpace(line)
 		block, list := wikiCode.FindStringSubmatch(trimmed), wikiList.FindStringSubmatch(trimmed)
 		afterItem := inList

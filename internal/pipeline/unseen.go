@@ -16,6 +16,7 @@ import (
 // 링크 제목, 빈칸이 든 링크·그림의 주소, 빈칸이 든 그림의 대체 글, HTML 태그의 속성, `<? ?>` 같은 주석 밖의 HTML,
 // 코드 블록 머리의 언어 이름 뒤 글, 표의 머리글보다 많은 칸이다.
 // 코드 블록의 언어 이름과 HTML 태그 이름은 유니코드 빈칸에서 끝난 것으로 본다. 각주 정의가 있는 일감은 지우지 않고 멈춘다(notes.go).
+// GitHub이 어떻게 읽는지 갈리는 것(HTML 블록의 시작, 이어 쓴 줄의 `>`, 백틱)은 가능한 방식으로 모두 읽는다.
 
 // markup은 Markdown의 문단과 HTML 블록을 읽어 찾은 것이다.
 type markup struct {
@@ -34,12 +35,20 @@ var (
 	upperDeclaration = regexp.MustCompile(`^<![A-Z]+[ \t\n]`)
 	declaration      = regexp.MustCompile(`(?s)^<(?:\?.*?\?>|!\[CDATA\[.*?\]\]>|![A-Za-z][^>]*>)`)
 	linkLabel        = regexp.MustCompile(`^\[(?:\\(?s:.)|[^\[\]\\])*\]`)
-	continuation     = regexp.MustCompile(`^[ \t]*(?:>[ \t]*)*`)
 	// 여는 울타리. 뒤의 첫 낱말이 언어 이름이다
 	fenceHead = regexp.MustCompile("(?:`{3,}|~{3,})[ \t]*")
 	// 목록의 체크박스. 같은 이름의 링크 정의가 있어도 링크를 부르지 않는다
 	checkbox = regexp.MustCompile(`(?m)^(?:[ \t]*>)*[ \t]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)+(\[[ \txX]\])(?:[ \t]|$)`)
 )
+
+// continuation은 이어 쓴 줄의 머리에서 떼는 길이다. 빈칸과 함께 `>`를 quotes개까지 뗀다. 음수면 모두 뗀다.
+func continuation(line string, quotes int) int {
+	rest := strings.TrimLeft(line, " \t")
+	for ; quotes != 0 && strings.HasPrefix(rest, ">"); quotes-- {
+		rest = strings.TrimLeft(rest[1:], " \t")
+	}
+	return len(line) - len(rest)
+}
 
 // segment는 화면에서 함께 읽히는 글이다. 줄마다 인용 표시와 들여쓰기를 뗐다. at은 글자마다의 원래 자리다.
 type segment struct {
@@ -65,7 +74,8 @@ func (s *segment) from(i, j int) span { return span{s.at[i], s.at[j-1] + 1} }
 
 // segments는 문단과 HTML 블록을 하나씩 모은다. 표의 줄은 칸마다 나눈다. raw면 HTML 블록만, 아니면 그 밖의 글만 모은다.
 // skip은 읽지 않는 구간이다. extra는 표의 머리글보다 많아 화면에 나오지 않는 칸이다.
-func segments(text string, lines []textLine, raw bool, skip []span) (out []segment, extra []span) {
+// literal이면 이어 쓴 줄에서 인용의 표시가 확실한 `>`만 떼고 나머지는 글자로 읽는다.
+func segments(text string, lines []textLine, raw bool, skip []span, literal bool) (out []segment, extra []span) {
 	shown := 0 // 읽고 있는 표의 머리글 칸 수
 	for n := 0; n < len(lines); {
 		first := lines[n]
@@ -88,9 +98,25 @@ func segments(text string, lines []textLine, raw bool, skip []span) (out []segme
 		for n++; n < len(lines) && lines[n].join && lines[n].raw == raw && !row(n) && !row(n+1); n++ {
 			l := lines[n]
 			s.add(text, skip, l.start-1, l.start) // 앞줄의 줄바꿈
-			s.add(text, skip, l.start+len(continuation.FindString(text[l.start:l.end])), l.end)
+			quotes := -1
+			if literal {
+				quotes = l.quotes
+			}
+			s.add(text, skip, l.start+continuation(text[l.start:l.end], quotes), l.end)
 		}
 		out = append(out, s)
+	}
+	return out, extra
+}
+
+// bothSegments는 segments에 이어 쓴 줄의 `>`를 글자로 읽은 것을 더한다. 두 방식이 다른 것만 더한다.
+func bothSegments(text string, lines []textLine, raw bool, skip []span) (out []segment, extra []span) {
+	out, extra = segments(text, lines, raw, skip, false)
+	literal, _ := segments(text, lines, raw, skip, true)
+	for i, s := range literal {
+		if !bytes.Equal(s.text, out[i].text) {
+			out = append(out, s)
+		}
 	}
 	return out, extra
 }
@@ -239,7 +265,7 @@ func readings(defined map[string]bool) []reading {
 func scanMarkup(text string, lines []textLine, defs []linkDefinition, defined map[string]bool) markup {
 	var m markup
 	// 링크 정의로 읽힌 구간은 빼고 읽는다
-	prose, extra := segments(text, lines, false, readAsDefinitions(text, lines, defs))
+	prose, extra := bothSegments(text, lines, false, readAsDefinitions(text, lines, defs))
 	m.hidden = extra
 	ways := readings(defined)
 	for _, s := range prose {
@@ -247,7 +273,7 @@ func scanMarkup(text string, lines []textLine, defs []linkDefinition, defined ma
 			m.inline(&s, way)
 		}
 	}
-	blocks, _ := segments(text, lines, true, nil)
+	blocks, _ := bothSegments(text, lines, true, nil)
 	for _, s := range blocks {
 		m.block(&s)
 	}

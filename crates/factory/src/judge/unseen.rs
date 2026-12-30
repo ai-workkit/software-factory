@@ -3,6 +3,7 @@
 //! 링크 제목, 빈칸이 든 링크·그림의 주소, 빈칸이 든 그림의 대체 글, HTML 태그의 속성, `<? ?>` 같은 주석 밖의 HTML,
 //! 코드 블록 머리의 언어 이름 뒤 글, 표의 머리글보다 많은 칸이다.
 //! 코드 블록의 언어 이름과 HTML 태그 이름은 유니코드 빈칸에서 끝난 것으로 본다. 각주 정의가 있는 일감은 지우지 않고 멈춘다(`notes`).
+//! GitHub이 어떻게 읽는지 갈리는 것(HTML 블록의 시작, 이어 쓴 줄의 `>`, 백틱)은 가능한 방식으로 모두 읽는다.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -54,7 +55,6 @@ static NOTE_CARET: LazyLock<Regex> =
 static DECLARATION: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?s)^<(?:\?.*?\?>|!\[CDATA\[.*?\]\]>|![A-Za-z][^>]*>)"));
 static LINK_LABEL: LazyLock<Regex> = LazyLock::new(|| re(r"^\[(?:\\(?s:.)|[^\[\]\\])*\]"));
-static CONTINUATION: LazyLock<Regex> = LazyLock::new(|| re(r"^[ \t]*(?:>[ \t]*)*"));
 /// 여는 울타리. 뒤의 첫 낱말이 언어 이름이다
 static FENCE_HEAD: LazyLock<Regex> = LazyLock::new(|| re(r"(?:`{3,}|~{3,})[ \t]*"));
 /// 목록의 체크박스. 같은 이름의 링크 정의가 있어도 링크를 부르지 않는다
@@ -101,13 +101,29 @@ impl Segment {
     }
 }
 
+/// 이어 쓴 줄의 머리에서 떼는 길이다. 빈칸과 함께 `>`를 `quotes`개까지 뗀다. `None`이면 모두 뗀다.
+fn continuation(line: &str, quotes: Option<usize>) -> usize {
+    let mut left = quotes.unwrap_or(usize::MAX);
+    let mut rest = line.trim_start_matches([' ', '\t']);
+    while left > 0 {
+        let Some(inner) = rest.strip_prefix('>') else {
+            break;
+        };
+        rest = inner.trim_start_matches([' ', '\t']);
+        left -= 1;
+    }
+    line.len() - rest.len()
+}
+
 /// 문단과 HTML 블록을 하나씩 모은다. 표의 줄은 칸마다 나눈다. `raw`면 HTML 블록만, 아니면 그 밖의 글만 모은다.
 /// `skip`은 읽지 않는 구간이다. 둘째 값은 표의 머리글보다 많아 화면에 나오지 않는 칸이다.
+/// `literal`이면 이어 쓴 줄에서 인용의 표시가 확실한 `>`만 떼고 나머지는 글자로 읽는다.
 fn segments(
     text: &str,
     lines: &[TextLine],
     raw: bool,
     skip: &[Range<usize>],
+    literal: bool,
 ) -> (Vec<Segment>, Vec<Range<usize>>) {
     let row = |i: usize| lines.get(i).is_some_and(|l| l.table);
     let mut out = Vec::new();
@@ -141,16 +157,32 @@ fn segments(
             let span = lines[n].span.clone();
             // 앞줄의 줄바꿈
             s.add(text, skip, span.start - 1..span.start);
-            let prefix = CONTINUATION.find(&text[span.clone()]);
-            s.add(
-                text,
-                skip,
-                span.start + prefix.map_or(0, |m| m.end())..span.end,
-            );
+            let quotes = literal.then_some(lines[n].quotes);
+            let head = continuation(&text[span.clone()], quotes);
+            s.add(text, skip, span.start + head..span.end);
             n += 1;
         }
         out.push(s);
     }
+    (out, extra)
+}
+
+/// `segments`에 이어 쓴 줄의 `>`를 글자로 읽은 것을 더한다. 두 방식이 다른 것만 더한다.
+fn both_segments(
+    text: &str,
+    lines: &[TextLine],
+    raw: bool,
+    skip: &[Range<usize>],
+) -> (Vec<Segment>, Vec<Range<usize>>) {
+    let (mut out, extra) = segments(text, lines, raw, skip, false);
+    let literal = segments(text, lines, raw, skip, true).0;
+    let differ: Vec<Segment> = literal
+        .into_iter()
+        .zip(&out)
+        .filter(|(literal, stripped)| literal.text != stripped.text)
+        .map(|(literal, _)| literal)
+        .collect();
+    out.extend(differ);
     (out, extra)
 }
 
@@ -311,7 +343,7 @@ pub(super) fn scan_markup(
     let mut m = Markup::default();
     // 링크 정의로 읽힌 구간은 빼고 읽는다
     let skip = read_as_definitions(text, lines, defs);
-    let (prose, extra) = segments(text, lines, false, &skip);
+    let (prose, extra) = both_segments(text, lines, false, &skip);
     m.hidden = extra;
     let none = HashSet::new();
     let ways = readings(defined, &none);
@@ -320,7 +352,7 @@ pub(super) fn scan_markup(
             m.inline(&s, way);
         }
     }
-    for s in segments(text, lines, true, &[]).0 {
+    for s in both_segments(text, lines, true, &[]).0 {
         m.block(&s);
     }
     // 여는 울타리의 언어 이름 뒤 글은 화면에 나오지 않는다

@@ -388,7 +388,7 @@ func TestJudge_SharedCases(t *testing.T) {
 		})
 	})
 	t.Run("unseen", func(t *testing.T) {
-		sharedCases(t, "unseen.json", 189, func(_ *testing.T, c unseenCase) unseenCase {
+		sharedCases(t, "unseen.json", 222, func(_ *testing.T, c unseenCase) unseenCase {
 			c.Out = Sanitize(c.In)
 			c.Stop = AllowedPathProblem(visible(core.Task{Body: c.In}).Body) == noteProblem
 			return c

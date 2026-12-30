@@ -68,9 +68,14 @@ pub(super) struct BlockReader {
     raw: bool,
     /// 방금 읽은 줄이 앞줄의 문단이나 HTML 블록에 이어진다
     join: bool,
+    /// 방금 읽은 줄에서 앞서 열린 인용의 표시로 뗀 `>`의 수다
+    quotes: usize,
+    /// HTML 블록을 여는 줄을 GitHub 화면처럼 읽는다(`HTML_BLOCKS`)
+    github: bool,
 }
 
 /// 원래 글의 한 줄이다. 줄바꿈은 넣지 않는다.
+#[derive(PartialEq)]
 pub(super) struct TextLine {
     pub span: Range<usize>,
     pub kind: LineKind,
@@ -82,11 +87,31 @@ pub(super) struct TextLine {
     pub note: bool,
     /// 표의 구분 줄이나 내용 줄이다
     pub table: bool,
+    /// 이 줄에서 앞서 열린 인용의 표시인 `>`의 수다. 그 뒤의 `>`는 글자일 수 있다
+    pub quotes: usize,
 }
 
 /// 줄바꿈을 LF로 맞춘 글의 줄마다 블록을 읽는다.
 pub(super) fn read_lines(text: &str) -> Vec<TextLine> {
-    let mut reader = BlockReader::default();
+    read_lines_with(text, BlockReader::default())
+}
+
+/// 글의 블록을 읽는 방식 전부다. HTML 블록인지 문단인지 GitHub과 다르게 읽힐 수 있는 줄이 있으면
+/// GitHub처럼 읽은 것도 낸다. 어느 한쪽에서 화면에 없는 글은 지운다.
+pub(super) fn line_readings(text: &str) -> Vec<Vec<TextLine>> {
+    let lines = read_lines(text);
+    let github = BlockReader {
+        github: true,
+        ..BlockReader::default()
+    };
+    let github = read_lines_with(text, github);
+    if lines == github {
+        return vec![lines];
+    }
+    vec![lines, github]
+}
+
+fn read_lines_with(text: &str, mut reader: BlockReader) -> Vec<TextLine> {
     let mut at = 0;
     let lines = text.split('\n').map(|line| {
         let kind = reader.next(line);
@@ -99,6 +124,7 @@ pub(super) fn read_lines(text: &str) -> Vec<TextLine> {
             join: reader.join,
             note: reader.in_note(),
             table: reader.table,
+            quotes: reader.quotes,
         }
     });
     lines.collect()
@@ -112,27 +138,55 @@ static LIST_MARKER: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:[-+*]|([0-9]{1,9
 static TABLE_RULE: LazyLock<Regex> = LazyLock::new(|| re(r"^\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$"));
 static FOOTNOTE_HEAD: LazyLock<Regex> = LazyLock::new(|| re(r"^\[\^[^\] ]+\]: *"));
 static BLANK_END: LazyLock<Regex> = LazyLock::new(|| re(r"^ *$"));
-/// 여는 꼴, 그 블록이 끝나는 줄, 안의 글을 그대로 두는지. 앞의 것부터 본다
-static HTML_BLOCKS: LazyLock<[(Regex, Regex, bool); 6]> = LazyLock::new(|| {
+/// 이름만으로 HTML 블록을 여는 태그의 꼴이다. `extra`는 더할 이름이다.
+fn block_tags(extra: &str) -> Regex {
+    re(&format!(
+        concat!(
+            r"(?i)^</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|",
+            r"fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|",
+            r"nav|noframes|ol|optgroup|option|p|param|{}section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)"
+        ),
+        extra
+    ))
+}
+
+/// HTML 블록을 여는 한 가지 꼴이다.
+struct HtmlStart {
+    start: Regex,
+    /// GitHub 화면이 다르게 여는 꼴
+    github: Option<Regex>,
+    end: Regex,
+    pre: bool,
+}
+
+/// 앞의 것부터 본다. GitHub 화면은 CDATA의 대소문자를 가리지 않고, `<!` 선언은 대문자만 읽고,
+/// `<search>`로 문단을 끊지 못한다
+static HTML_BLOCKS: LazyLock<[HtmlStart; 6]> = LazyLock::new(|| {
+    let block = |start: &str, github: Option<&str>, end: &str| HtmlStart {
+        start: re(start),
+        github: github.map(re),
+        end: re(end),
+        pre: false,
+    };
     [
-        (
-            re(r"(?i)^<(?:script|pre|style|textarea)(?:[ >]|$)"),
-            re(r"(?i)</(?:script|pre|style|textarea)>"),
-            true,
-        ),
-        (re("^<!--"), re("-->"), false),
-        (re(r"^<\?"), re(r"\?>"), false),
-        (re(r"^<!\[CDATA\["), re(r"\]\]>"), false),
-        (re("^<![A-Za-z]"), re(">"), false),
-        (
-            re(concat!(
-                r"(?i)^</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|",
-                r"fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|",
-                r"nav|noframes|ol|optgroup|option|p|param|search|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)"
-            )),
-            BLANK_END.clone(),
-            false,
-        ),
+        HtmlStart {
+            pre: true,
+            ..block(
+                r"(?i)^<(?:script|pre|style|textarea)(?:[ >]|$)",
+                None,
+                r"(?i)</(?:script|pre|style|textarea)>",
+            )
+        },
+        block("^<!--", None, "-->"),
+        block(r"^<\?", None, r"\?>"),
+        block(r"^<!\[CDATA\[", Some(r"(?i)^<!\[CDATA\["), r"\]\]>"),
+        block("^<![A-Za-z]", Some("^<![A-Z]"), ">"),
+        HtmlStart {
+            start: block_tags("search|"),
+            github: Some(block_tags("")),
+            end: BLANK_END.clone(),
+            pre: false,
+        },
     ]
 });
 /// 태그 하나뿐인 줄도 HTML 블록을 열지만 문단을 끊지는 못한다
@@ -162,6 +216,8 @@ impl BlockReader {
             rest = Cow::Owned(inner.to_string());
             depth += 1;
         }
+        let quotes = self.nest[..depth].iter();
+        self.quotes = quotes.filter(|n| matches!(n, Nest::Quote)).count();
         let whole = depth == self.nest.len();
         self.empty = self.empty && whole && blank(&rest);
         if !whole {
@@ -265,30 +321,30 @@ impl BlockReader {
         if !body.starts_with('<') {
             return false;
         }
-        for (start, end, pre) in HTML_BLOCKS.iter() {
-            if start.is_match(body) {
-                if !end.is_match(body) {
-                    self.html = Some(Html { end, pre: *pre });
+        // GitHub은 태그 줄의 세로 탭과 폼 피드를 빈칸으로 읽는다
+        let body = if self.github {
+            Cow::Owned(body.replace(['\u{b}', '\u{c}'], " "))
+        } else {
+            Cow::Borrowed(body)
+        };
+        for block in HTML_BLOCKS.iter() {
+            let github = block.github.as_ref().filter(|_| self.github);
+            if github.unwrap_or(&block.start).is_match(&body) {
+                if !block.end.is_match(&body) {
+                    self.html = Some(Html {
+                        end: &block.end,
+                        pre: block.pre,
+                    });
                 }
                 return true;
             }
         }
-        if interrupts || !HTML_TAG_LINE.is_match(body) {
+        if interrupts || !HTML_TAG_LINE.is_match(&body) {
             return false;
         }
         let end = &*BLANK_END;
         self.html = Some(Html { end, pre: false });
         true
-    }
-
-    /// 방금 읽은 줄이 울타리로 연 코드 블록 안이거나 그 여는 줄이다.
-    pub(super) fn in_fence(&self) -> bool {
-        self.fence.is_some()
-    }
-
-    /// 열린 목록 항목이 있는지다.
-    pub(super) fn in_list(&self) -> bool {
-        self.nest.iter().any(|n| matches!(n, Nest::Item(_)))
     }
 
     /// 방금 읽은 줄이 각주 안인지다. 각주를 여는 줄도 안이다.

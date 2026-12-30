@@ -21,17 +21,24 @@ func StripHidden(s string) string {
 	return stripInvisible(cut(s, comments(s)))
 }
 
+// trimBOM은 글 머리의 BOM 하나를 뺀다. GitHub은 이것을 건너뛰고 읽으므로 블록을 읽기 전에 뺀다.
+func trimBOM(s string) string { return strings.TrimPrefix(s, "\ufeff") }
+
 // Sanitize는 Markdown으로 그리는 글에서 사람 눈에 보이지 않는 글을 지운다.
 // StripHidden이 지우는 것에 더해 화면에 나오지 않는 링크 정의, 링크 제목, 태그 속성 같은 글을 지운다(unseen.go).
 // 일감 화면에서 안 보이는 글이 에이전트에게만 읽히는 일을 막는다.
 // 코드 블록과 인라인 코드 안의 `<!--`는 화면에 나오므로 주석으로 보지 않는다(markdownComments).
 // 화면에서 코드 블록 안이던 줄은 지운 뒤에도 코드 블록 밖의 글로 읽히지 않는다(keepInCode).
+// HTML 블록인지 문단인지 갈릴 수 있는 글은 두 방식으로 읽어 찾은 것을 모두 지운다(lineReadings).
 func Sanitize(s string) string {
+	s = trimBOM(s)
 	text := normalizeNewlines(s)
-	lines := readLines(text)
+	readings := lineReadings(text)
 	var comments []span
-	for _, c := range markdownComments(text, lines) {
-		comments = append(comments, c.span)
+	for _, lines := range readings {
+		for _, c := range markdownComments(text, lines) {
+			comments = append(comments, c.span)
+		}
 	}
 	// 주석, 링크 정의, 나머지 숨은 글은 모두 원래 글에서 찾아 함께 지운다. 하나를 먼저 지우면 겹친 자리에서 나머지의 모양이 깨져 숨은 글이 남는다.
 	defs := definitions(text, comments)
@@ -39,8 +46,10 @@ func Sanitize(s string) string {
 	for _, d := range defs {
 		defined[foldLabel(d.label)] = true
 	}
-	found := scanMarkup(text, lines, defs, defined)
-	unseen := slices.Concat(comments, found.hidden)
+	unseen := slices.Clone(comments)
+	for _, lines := range readings {
+		unseen = append(unseen, scanMarkup(text, lines, defs, defined).hidden...)
+	}
 	spans := append(hiddenDefinitions(text, defs, unseen), unseen...)
 	removed := make([]bool, len(s))
 	for _, sp := range spans {

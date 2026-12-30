@@ -14,16 +14,29 @@ type textLine struct {
 	join  bool // 앞줄과 같은 문단이나 HTML 블록에 든다
 	note  bool // 각주 안이다
 	table bool // 표의 구분 줄이나 내용 줄이다
+	// quotes는 이 줄에서 앞서 열린 인용의 표시인 `>`의 수다. 그 뒤의 `>`는 글자일 수 있다
+	quotes int
 }
 
 // readLines는 줄바꿈을 LF로 맞춘 글의 줄마다 블록을 읽는다.
-func readLines(text string) []textLine {
+func readLines(text string) []textLine { return readLinesWith(text, blockReader{}) }
+
+// lineReadings는 글의 블록을 읽는 방식 전부다. HTML 블록인지 문단인지 GitHub과 다르게 읽힐 수 있는 줄이 있으면
+// GitHub처럼 읽은 것도 낸다. 어느 한쪽에서 화면에 없는 글은 지운다.
+func lineReadings(text string) [][]textLine {
+	lines := readLines(text)
+	if github := readLinesWith(text, blockReader{github: true}); !slices.Equal(lines, github) {
+		return [][]textLine{lines, github}
+	}
+	return [][]textLine{lines}
+}
+
+func readLinesWith(text string, b blockReader) []textLine {
 	var out []textLine
-	var b blockReader
 	at := 0
 	for line := range strings.SplitSeq(text, "\n") {
 		kind := b.next(line)
-		out = append(out, textLine{span{at, at + len(line)}, kind, b.raw, b.join, b.inNote(), b.table})
+		out = append(out, textLine{span{at, at + len(line)}, kind, b.raw, b.join, b.inNote(), b.table, b.quotes})
 		at += len(line) + 1
 	}
 	return out

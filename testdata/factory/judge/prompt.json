@@ -753,5 +753,20 @@
       }
     ],
     "text": ""
+  },
+  {
+    "name": "지적: 글 머리 BOM",
+    "kind": "format_feedback",
+    "items": [
+      {
+        "author": "kim",
+        "body": "﻿```\n```\n[a](/u \"가 나\")"
+      },
+      {
+        "author": "lee",
+        "body": "﻿```\nx\n```\n<span title=\"가 나\">b</span>"
+      }
+    ],
+    "text": "- kim: ```\n```\n[a](/u)\n- lee: ```\nx\n```\n<span>b</span>\n"
   }
 ]

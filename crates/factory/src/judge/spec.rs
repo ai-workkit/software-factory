@@ -8,7 +8,7 @@ use regex::Regex;
 
 use super::blocks::prose_lines;
 use super::comments::{keep_scope, LOST_SCOPE_ITEM, LOST_SCOPE_SECTION};
-use super::hidden::sanitize;
+use super::hidden::{sanitize, trim_bom};
 use super::notes::{mark_notes, note_defined, NOTE_PROBLEM};
 use super::re;
 use super::scopetrace::{
@@ -240,11 +240,12 @@ pub fn allows_test_deletion(body: &str) -> bool {
 /// 화면에 보이는 범위 절을 지키지 못한 일감은 `allowed_path_problem`이 멈추게 표시를 남긴다(`keep_scope`).
 /// 원문에 적은 허용 경로를 읽지 못한 일감과 각주 정의가 있는 일감도 같다(`keep_unread`, `mark_notes`).
 pub fn visible(task: &Task) -> Task {
+    let body = trim_bom(&task.body);
     Task {
         title: strip_hidden(&task.title),
         body: mark_notes(
-            keep_unread(&task.body, keep_scope(&task.body, sanitize(&task.body))),
-            std::iter::once(task.body.as_str()),
+            keep_unread(body, keep_scope(body, sanitize(body))),
+            std::iter::once(body),
         ),
         ..task.clone()
     }

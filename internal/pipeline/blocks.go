@@ -44,6 +44,8 @@ type blockReader struct {
 	table     bool           // 앞줄이 표다. 문단과 달리 들여쓴 줄이 이어지지 않는다
 	raw       bool           // 방금 읽은 줄이 HTML 블록의 줄이다
 	join      bool           // 방금 읽은 줄이 앞줄의 문단이나 HTML 블록에 이어진다
+	quotes    int            // 방금 읽은 줄에서 앞서 열린 인용의 표시로 뗀 `>`의 수
+	github    bool           // HTML 블록을 여는 줄을 GitHub 화면처럼 읽는다(htmlBlocks)
 }
 
 var (
@@ -55,18 +57,26 @@ var (
 	footnoteHead  = regexp.MustCompile(`^\[\^[^\] ]+\]: *`)
 	rawHTML       = regexp.MustCompile(`(?i)^<(?:script|pre|style|textarea)(?:[ >]|$)`)
 	blankEnd      = regexp.MustCompile(`^ *$`)
-	// 여는 꼴과 그 블록이 끝나는 줄. 앞의 것부터 본다
-	htmlBlocks = []struct{ start, end *regexp.Regexp }{
-		{rawHTML, regexp.MustCompile(`(?i)</(?:script|pre|style|textarea)>`)},
-		{regexp.MustCompile(`^<!--`), regexp.MustCompile(`-->`)},
-		{regexp.MustCompile(`^<\?`), regexp.MustCompile(`\?>`)},
-		{regexp.MustCompile(`^<!\[CDATA\[`), regexp.MustCompile(`\]\]>`)},
-		{regexp.MustCompile(`^<![A-Za-z]`), regexp.MustCompile(`>`)},
-		{regexp.MustCompile(`(?i)^</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)`), blankEnd},
+	// 여는 꼴과 그 블록이 끝나는 줄. 앞의 것부터 본다. github은 GitHub 화면이 다르게 여는 꼴이다:
+	// CDATA는 대소문자를 가리지 않고, `<!` 선언은 대문자만이며, `<search>`는 문단을 끊지 못한다
+	htmlBlocks = []struct{ start, github, end *regexp.Regexp }{
+		{rawHTML, nil, regexp.MustCompile(`(?i)</(?:script|pre|style|textarea)>`)},
+		{regexp.MustCompile(`^<!--`), nil, regexp.MustCompile(`-->`)},
+		{regexp.MustCompile(`^<\?`), nil, regexp.MustCompile(`\?>`)},
+		{regexp.MustCompile(`^<!\[CDATA\[`), regexp.MustCompile(`(?i)^<!\[CDATA\[`), regexp.MustCompile(`\]\]>`)},
+		{regexp.MustCompile(`^<![A-Za-z]`), regexp.MustCompile(`^<![A-Z]`), regexp.MustCompile(`>`)},
+		{blockTags("search|"), blockTags(""), blankEnd},
 	}
+	// GitHub은 태그 줄의 세로 탭과 폼 피드를 빈칸으로 읽는다
+	githubSpaces = strings.NewReplacer("\v", " ", "\f", " ")
 	// 태그 하나뿐인 줄도 HTML 블록을 열지만 문단을 끊지는 못한다
 	htmlTagLine = regexp.MustCompile(`^(?:<[A-Za-z][A-Za-z0-9-]*(?: +[A-Za-z_:][A-Za-z0-9_.:-]*(?: *= *(?:[^ "'=<>` + "`" + `]+|'[^']*'|"[^"]*"))?)* */?>|</[A-Za-z][A-Za-z0-9-]* *>) *$`)
 )
+
+// blockTags는 이름만으로 HTML 블록을 여는 태그의 꼴이다. extra는 더할 이름이다.
+func blockTags(extra string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|` + extra + `section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)`)
+}
 
 // next는 다음 줄을 읽는다.
 func (b *blockReader) next(line string) lineKind {
@@ -83,6 +93,12 @@ func (b *blockReader) next(line string) lineKind {
 	b.empty = b.empty && depth == len(b.nest) && strings.TrimLeft(rest, " ") == ""
 	if depth < len(b.nest) {
 		b.fence, b.html = "", nil // 감싼 블록과 함께 끝난다
+	}
+	b.quotes = 0
+	for _, width := range b.nest[:depth] {
+		if width == quoteBlock {
+			b.quotes++
+		}
 	}
 	switch {
 	case b.fence != "" && closesFence(rest, b.fence):
@@ -223,8 +239,15 @@ func (b *blockReader) opensHTML(body string, interrupts bool) bool {
 	if body[0] != '<' {
 		return false
 	}
+	if b.github {
+		body = githubSpaces.Replace(body)
+	}
 	for _, h := range htmlBlocks {
-		if h.start.MatchString(body) {
+		start := h.start
+		if b.github && h.github != nil {
+			start = h.github
+		}
+		if start.MatchString(body) {
 			if !h.end.MatchString(body) {
 				b.html, b.pre = h.end, h.start == rawHTML
 			}

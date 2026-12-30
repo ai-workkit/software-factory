@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use redact::hidden::{cut, strip_spans};
 use regex::Regex;
 
-use super::blocks::{keep_in_code, read_lines};
+use super::blocks::{keep_in_code, line_readings};
 use super::comments::markdown_comments;
 use super::unseen::{fold_case, scan_markup, spaced, CHECKBOX};
 use super::{blank, re};
@@ -44,25 +44,34 @@ fn quoted(open: &str, marks: &str, end: &str) -> String {
     )
 }
 
+/// 글 머리의 BOM 하나를 뺀다. GitHub은 이것을 건너뛰고 읽으므로 블록을 읽기 전에 뺀다.
+pub(super) fn trim_bom(s: &str) -> &str {
+    s.strip_prefix('\u{feff}').unwrap_or(s)
+}
+
 /// 사람 눈에 보이지 않는 글을 지운다. `strip_hidden`이 지우는 것에 더해 화면에 나오지 않는 링크 정의, 링크 제목,
 /// 태그 속성 같은 글을 지운다(`unseen`).
 /// 일감 화면에서 안 보이는 글이 에이전트에게만 읽히는 일을 막는다.
 ///
 /// 코드 블록과 인라인 코드 안의 `<!--`는 화면에 나오므로 주석으로 보지 않는다(`markdown_comments`).
 /// 화면에서 코드 블록 안이던 줄은 지운 뒤에도 코드 블록 밖의 글로 읽히지 않는다(`keep_in_code`).
+/// HTML 블록인지 문단인지 갈릴 수 있는 글은 두 방식으로 읽어 찾은 것을 모두 지운다(`line_readings`).
 /// 주석, 링크 정의, 나머지 숨은 글은 모두 원래 글에서 찾아 함께 지운다. 하나를 먼저 지우면 겹친 자리에서 나머지의 모양이 깨져 숨은 글이 남는다.
 pub fn sanitize(s: &str) -> String {
+    let s = trim_bom(s);
     let text = normalize_newlines(s);
-    let lines = read_lines(&text);
-    let comments: Vec<Range<usize>> = markdown_comments(&text, &lines)
-        .into_iter()
+    let readings = line_readings(&text);
+    let comments: Vec<Range<usize>> = readings
+        .iter()
+        .flat_map(|lines| markdown_comments(&text, lines))
         .map(|c| c.span)
         .collect();
     let defs = definitions(&text, &comments);
     let defined = defs.iter().map(|d| fold_label(&d.label)).collect();
-    let found = scan_markup(&text, &lines, &defs, &defined);
-    let mut spans = found.hidden;
-    spans.extend(comments);
+    let mut spans = comments;
+    for lines in &readings {
+        spans.extend(scan_markup(&text, lines, &defs, &defined).hidden);
+    }
     spans.extend(hidden_definitions(&text, defs, &spans));
     let clean = strip_spans(s, spans.clone());
     keep_in_code(s, &spans, clean)
