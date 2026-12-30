@@ -9,7 +9,7 @@ use regex::Regex;
 
 use super::hidden::{closes_fence, normalize_newlines, FENCE_LINE};
 use super::re;
-use super::spec::grants;
+use super::spec::{deletion_line, grants};
 
 /// GitHub 화면에서 그 줄이 코드 블록과 어떤 사이인지다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -349,7 +349,7 @@ impl BlockReader {
     }
 
     /// 방금 읽은 줄이 각주 안인지다. 각주를 여는 줄도 안이다.
-    fn in_note(&self) -> bool {
+    pub(super) fn in_note(&self) -> bool {
         self.nest.iter().any(|n| matches!(n, Nest::Note))
     }
 
@@ -432,7 +432,7 @@ pub(super) fn prose_lines(body: &str) -> impl Iterator<Item = &str> {
 /// `BlockReader::github`의 두 값이다. 권한과 범위는 두 방식 모두로 읽는다.
 pub(super) const BLOCK_WAYS: [bool; 2] = [false, true];
 
-fn reader_as(github: bool) -> BlockReader {
+pub(super) fn reader_as(github: bool) -> BlockReader {
     BlockReader {
         github,
         ..BlockReader::default()
@@ -463,10 +463,13 @@ struct Origin {
     opens: bool,
     raw: bool,
     note: bool,
+    /// 어느 방식으로든 코드 블록이나 각주 안이던 줄에서 온 글자가 있다
+    denied: bool,
 }
 
 /// 숨은 글을 지우기 전에 코드 블록이나 각주 안이던 줄이 지운 뒤 밖으로 나왔으면 앞에 `CODE_MARK`를 붙인다.
 /// 지운 글이 울타리나 각주 머리를 삼키거나 울타리 앞의 글이 지워지면 화면의 코드 블록이 지운 글에서는 다른 자리에서 닫힌다.
+/// 권한을 주는 줄은 더 좁게 본다. 원래 글을 읽는 어느 방식에서든 코드 블록이나 각주 안이던 줄은 지운 뒤에 권한이 되지 않는다.
 /// 읽는 데 상관없는 줄은 그대로 둔다. `spans`는 `raw`에서 지운 구간, `clean`은 지운 뒤의 글이다.
 pub(super) fn keep_in_code(raw: &str, spans: &[Range<usize>], clean: String) -> String {
     if raw == clean {
@@ -477,7 +480,8 @@ pub(super) fn keep_in_code(raw: &str, spans: &[Range<usize>], clean: String) -> 
         removed[span.clone()].fill(true);
     }
     let text = normalize_newlines(raw);
-    let shown = read_lines(&text);
+    let readings = line_readings(&text);
+    let shown = &readings[0];
     let (mut from, mut last, mut line) = (Vec::new(), Origin::default(), 0);
     for (i, c) in raw.char_indices() {
         if removed[i] {
@@ -488,6 +492,9 @@ pub(super) fn keep_in_code(raw: &str, spans: &[Range<usize>], clean: String) -> 
             last.opens |= shown[line].kind == LineKind::Opens;
             last.raw |= shown[line].raw;
             last.note |= shown[line].note;
+            last.denied |= readings
+                .iter()
+                .any(|lines| lines[line].kind != LineKind::Prose || lines[line].note);
         }
         if text.as_bytes()[i] == b'\n' {
             line += 1;
@@ -506,7 +513,12 @@ pub(super) fn keep_in_code(raw: &str, spans: &[Range<usize>], clean: String) -> 
         let escapes = match kind {
             LineKind::Closes => from.code,
             LineKind::Opens => !from.opens,
-            LineKind::Prose => pre && !from.raw || from.code && (pre || read) || from.note && read,
+            LineKind::Prose => {
+                pre && !from.raw
+                    || from.code && (pre || read)
+                    || from.note && read
+                    || from.denied && !reader.in_note() && deletion_line(line)
+            }
             LineKind::Code => false,
         };
         if !escapes {

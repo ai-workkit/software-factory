@@ -182,21 +182,29 @@ const allowTestDeletion = "테스트 삭제 허용"
 
 // AllowsTestDeletion은 일감 본문에 「테스트 삭제 허용」으로 시작하는 줄이 있는지다. 목록 항목이어도 되고 어느 절에 있어도 된다.
 // 문장 가운데나 백틱 안에 나온 것은 세지 않는다. 그 말을 설명하는 글이 허용으로 읽히지 않게 한다.
-// 블록을 읽는 두 방식 모두에서 있어야 허용한다.
+// 같은 줄이 블록을 읽는 두 방식 모두에서 코드 블록과 각주 밖이어야 허용한다.
+// 숨은 글을 지우기 전에 어느 방식으로든 코드 블록이나 각주 안이던 줄은 Sanitize가 지운 글에서 허용으로 읽히지 않게 한다(keepInCode).
 func AllowsTestDeletion(body string) bool {
-	return !slices.ContainsFunc(blockWays, func(github bool) bool { return !deletionLine(proseLinesAs(body, github)) })
-}
-
-func deletionLine(lines iter.Seq[string]) bool {
-	for line := range lines {
-		if m := listItem.FindStringSubmatch(line); m != nil {
-			line = m[1]
+	readers := []blockReader{{}, {github: true}}
+	for line := range strings.SplitSeq(body, "\n") {
+		every := true
+		for i := range readers {
+			kind := readers[i].next(line)
+			every = every && kind == lineProse && !readers[i].inNote()
 		}
-		if strings.HasPrefix(strings.TrimSpace(line), allowTestDeletion) {
+		if every && deletionLine(line) {
 			return true
 		}
 	}
 	return false
+}
+
+// deletionLine은 코드 블록 밖에 있으면 테스트 삭제를 허용하는 줄인지다.
+func deletionLine(line string) bool {
+	if m := listItem.FindStringSubmatch(line); m != nil {
+		line = m[1]
+	}
+	return strings.HasPrefix(strings.TrimSpace(line), allowTestDeletion)
 }
 
 // fence는 바깥에서 온 글을 태그로 감싼다. 태그 이름에 내용의 해시가 들어가서, 글 안에서 닫는 태그를 미리 적어 빠져나올 수 없다.

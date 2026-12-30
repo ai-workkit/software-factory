@@ -5743,14 +5743,27 @@
     ],
     "allowed_paths": [],
     "allows_test_deletion": false,
-    "sanitized": "\n- 테스트 삭제 허용\n\n## 완료 조건\n\n- a\n",
-    "title": "<!q\n```\nx>\n- 테스트 삭제 허용\n\n## 완료 조건\n\n- a\n",
-    "seen": {
-      "criteria": [
-        "a"
-      ],
-      "allowed_paths": [],
-      "allows_test_deletion": true
-    }
+    "sanitized": "\n| - 테스트 삭제 허용\n\n## 완료 조건\n\n- a\n",
+    "title": "<!q\n```\nx>\n- 테스트 삭제 허용\n\n## 완료 조건\n\n- a\n"
+  },
+  {
+    "name": "두 방식: 원문의 코드 줄은 지운 뒤에도 허용이 아님",
+    "body": "<!q\n```\nx>\n- 테스트 삭제 허용\n```\n\n## 완료 조건\n\n- a\n",
+    "problem": "설명에 `## 완료 조건` 절이 없습니다.",
+    "criteria": [],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "\n| - 테스트 삭제 허용\n```\n\n## 완료 조건\n\n- a\n",
+    "title": "<!q\n```\nx>\n- 테스트 삭제 허용\n```\n\n## 완료 조건\n\n- a\n"
+  },
+  {
+    "name": "두 방식: 방식마다 다른 줄이 밖에 있으면 허용이 아님",
+    "body": "<!q\n```\nx>\n- 테스트 삭제 허용\n```\n- 테스트 삭제 허용\n\n## 완료 조건\n\n- a\n",
+    "problem": "설명에 `## 완료 조건` 절이 없습니다.",
+    "criteria": [],
+    "allowed_paths": [],
+    "allows_test_deletion": false,
+    "sanitized": "\n| - 테스트 삭제 허용\n```\n- 테스트 삭제 허용\n\n## 완료 조건\n\n- a\n",
+    "title": "<!q\n```\nx>\n- 테스트 삭제 허용\n```\n- 테스트 삭제 허용\n\n## 완료 조건\n\n- a\n"
   }
 ]

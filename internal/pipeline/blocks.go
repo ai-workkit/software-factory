@@ -307,15 +307,18 @@ const codeMark = "| "
 // keepInCode는 숨은 글을 지우기 전에 코드 블록이나 각주 안이던 줄이 지운 뒤 밖으로 나왔으면 앞에 codeMark를 붙인다.
 // 지운 글이 울타리나 각주 머리를 삼키거나 울타리 앞의 글이 지워지면 화면의 코드 블록이 지운 글에서는 다른 자리에서 닫힌다.
 // 읽는 데 상관없는 줄은 그대로 둔다.
+// 권한을 주는 줄은 더 좁게 본다. 원래 글을 읽는 어느 방식에서든 코드 블록이나 각주 안이던 줄은 지운 뒤에 권한이 되지 않는다.
 // raw는 원래 글, removed는 지운 바이트, clean은 지운 뒤의 글이다.
 func keepInCode(raw string, removed []bool, clean string) string {
 	if raw == clean {
 		return clean
 	}
 	text := normalizeNewlines(raw)
-	shown := readLines(text)
+	readings := lineReadings(text)
+	shown := readings[0]
 	// 지운 뒤의 줄마다 원래 글의 코드 블록 안, 여는 줄, HTML 블록, 각주에서 온 글자가 있는지
-	type origin struct{ code, opens, raw, note bool }
+	// denied는 어느 방식으로든 코드 블록이나 각주 안이던 줄에서 온 글자가 있는지다
+	type origin struct{ code, opens, raw, note, denied bool }
 	from, line := []origin{{}}, 0
 	for i, r := range raw {
 		last := &from[len(from)-1]
@@ -328,6 +331,9 @@ func keepInCode(raw string, removed []bool, clean string) string {
 			last.opens = last.opens || shown[line].kind == lineOpens
 			last.raw = last.raw || shown[line].raw
 			last.note = last.note || shown[line].note
+			for _, lines := range readings {
+				last.denied = last.denied || lines[line].kind != lineProse || lines[line].note
+			}
 		}
 		if text[i] == '\n' {
 			line++
@@ -342,7 +348,7 @@ func keepInCode(raw string, removed []bool, clean string) string {
 		pre := reader.raw && !reader.join && reader.html != nil && reader.pre // 이 줄이 <pre>를 열었다
 		read := kind == lineProse && !reader.inNote() && grants(line)         // 권한으로 읽히는 줄이다
 		code := from[i].code && (kind == lineCloses || pre || read)
-		if code || from[i].note && read || kind == lineOpens && !from[i].opens || pre && !from[i].raw {
+		if code || (from[i].note && read) || (from[i].denied && kind == lineProse && deletionLine(line)) || kind == lineOpens && !from[i].opens || pre && !from[i].raw {
 			reader, lines[i] = before, codeMark+line
 			reader.next(lines[i])
 		}

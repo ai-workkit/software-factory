@@ -6,7 +6,7 @@ use gocompat::gofmt::to_lower;
 use redact::hidden::strip_hidden;
 use regex::Regex;
 
-use super::blocks::{prose_lines, prose_lines_as, BLOCK_WAYS};
+use super::blocks::{prose_lines, reader_as, LineKind, BLOCK_WAYS};
 use super::comments::{keep_scope, LOST_SCOPE_ITEM, LOST_SCOPE_SECTION};
 use super::hidden::{sanitize, trim_bom};
 use super::notes::{mark_notes, note_defined, NOTE_PROBLEM};
@@ -231,15 +231,25 @@ fn pattern_problem(value: &str) -> Option<String> {
 /// 일감 본문에 「테스트 삭제 허용」으로 시작하는 줄이 있는지다. 목록 항목이어도 되고 어느 절에 있어도 된다.
 /// 문장 가운데나 백틱 안에 나온 것은 세지 않는다. 그 말을 설명하는 글이 허용으로 읽히지 않게 한다.
 pub fn allows_test_deletion(body: &str) -> bool {
-    // 블록을 읽는 두 방식 모두에서 있어야 허용한다
-    BLOCK_WAYS.iter().all(|&github| {
-        prose_lines_as(body, github).any(|line| {
-            list_item(line)
-                .unwrap_or(line)
-                .trim()
-                .starts_with(ALLOW_TEST_DELETION)
-        })
+    // 같은 줄이 블록을 읽는 두 방식 모두에서 코드 블록과 각주 밖이어야 허용한다.
+    // 숨은 글을 지우기 전에 어느 방식으로든 코드 블록이나 각주 안이던 줄은 `sanitize`가 지운 글에서 허용으로 읽히지 않게 한다.
+    let mut readers = BLOCK_WAYS.map(reader_as);
+    body.split('\n').any(|line| {
+        let mut every = true;
+        for reader in &mut readers {
+            let kind = reader.next(line);
+            every &= kind == LineKind::Prose && !reader.in_note();
+        }
+        every && deletion_line(line)
     })
+}
+
+/// 코드 블록 밖에 있으면 테스트 삭제를 허용하는 줄인지다.
+pub(super) fn deletion_line(line: &str) -> bool {
+    list_item(line)
+        .unwrap_or(line)
+        .trim()
+        .starts_with(ALLOW_TEST_DELETION)
 }
 
 /// 일감에서 사람 눈에 안 보이는 글을 지운다. 관문과 지시가 사람이 본 것과 같은 글을 보게 한다.

@@ -1599,7 +1599,7 @@ fn a_restart_with_an_unread_scope_calls_no_agent() {
 /// 지우는 글이 각주를 삼키는 것도 같다. 명세 검사를 켜도 검사 세션을 부르지 않는다.
 #[test]
 fn a_note_definition_stops_before_the_agent() {
-    let why = "각주의 글을 본문에 풀어 적어 주세요";
+    let why = "각주의 글은 본문에 풀어 적고";
     let scope = "## 범위\n\n- 고쳐도 되는 경로: `hello.txt`\n";
     let note = "\n[^x]:\n    ## 범위\n\n    - 고쳐도 되는 경로: `hello.txt`\n";
     let lab = Lab::plain();
