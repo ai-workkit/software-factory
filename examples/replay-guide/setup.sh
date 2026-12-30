@@ -13,7 +13,7 @@ export GIT_AUTHOR_NAME=example GIT_AUTHOR_EMAIL=example@example.com GIT_AUTHOR_D
 export GIT_COMMITTER_NAME=example GIT_COMMITTER_EMAIL=example@example.com GIT_COMMITTER_DATE='2026-01-02T03:04:05Z'
 cp -R "$from/repo" "$dir/target"
 git -C "$dir/target" init -q -b main
-git -C "$dir/target" add -A
+git -C "$dir/target" add -A -f   # 이 컴퓨터의 무시 규칙에 걸리지 않게 함
 git -C "$dir/target" commit -q -m init
 sha=$(git -C "$dir/target" rev-parse HEAD)
 cp -R "$from/cases" "$dir/cases"
