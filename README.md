@@ -52,6 +52,7 @@ verify_rerun: true             # 선택. 검증이 실패하면 같은 시도에
 max_changed_files: 20          # 선택. 에이전트가 이보다 많은 파일을 바꾸면 멈춘다
 require_tests_for: [internal/] # 선택. 이 경로의 파일을 바꾸면 테스트 파일도 함께 바꿔야 한다
 threat_model: docs/위협.md       # 선택. 사람이 쓴 위협 모델. 두 번째 리뷰 지시에 넣는다
+mutants: {tools: [gremlins], minutes: 10} # 선택. 바뀐 줄을 망가뜨려도 테스트가 통과하는지 본다 (Rust factory만)
 ```
 
 - `verify_baseline: true`
@@ -89,6 +90,14 @@ threat_model: docs/위협.md       # 선택. 사람이 쓴 위협 모델. 두 �
   - 더하거나 고친 테스트 파일이 하나라도 있으면 통과임(지운 테스트 파일은 세지 않음)
   - 그 테스트가 무엇을 확인하는지는 보지 않음
   - 적지 않으면 검사하지 않음
+
+- `mutants`
+  - 검증을 통과한 변경에서, 바뀐 줄을 도구로 하나씩 망가뜨리고 테스트가 잡는지 봄(저널 `mutants` 단계). Rust `factory`만 됨. Go `factory`는 설정 오류로 멈춤
+  - `tools`에 `cargo-mutants`(Rust), `gremlins`(Go)를 적음. 도구는 대상 레포의 실행 환경에 깔려 있어야 함. `images/agent`에는 들어 있지 않음
+  - 살아남은 변이는 다음 시도의 지시에 넣음. 시도를 다 쓰면 `escalated`(원인 `verify_exhausted`)
+  - 도구가 없거나 `minutes`(안 적으면 10)를 넘기면 막지 않고 검토 요청 본문에 「확인 못 함」과 까닭을 적음
+  - 테스트를 변이마다 다시 돌리므로 느림. 뜻이 같은 변이는 어떤 테스트로도 잡지 못해 실행이 멈출 수 있음. 그런 자리는 사람이 도구 설정으로 미리 뺌
+  - 적지 않으면 돌리지 않음
 
 - `threat_model`
   - 저장소 주인이 쓴 위협 모델 파일 경로. 팩토리는 이 파일을 만들지 않음

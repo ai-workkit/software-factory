@@ -26,8 +26,10 @@ use crate::judge::answer::{
 };
 use crate::judge::bump::{self, Bump};
 use crate::judge::diff::{
-    code_spans, count_test_changes, dependency_note, leaked_secrets, size, test_files, TestChange,
+    code_spans, count_test_changes, dependency_note, files_adding, leaked_secrets, size,
+    test_files, TestChange,
 };
+use crate::judge::mutants::Tool;
 use crate::judge::outgoing::{context_note, Masked};
 use crate::judge::paths::{inside, outside, Rules, CONFIG_PATH};
 use crate::judge::plan::{judge_shadow, ShadowInput, ShadowVerdict};
@@ -497,6 +499,8 @@ struct Verified {
     test_note: String,
     /// 바뀐 테스트를 고치기 전 코드에 얹어 본 결과. 보지 않았으면 빈 글
     base_note: &'static str,
+    /// 바뀐 줄의 변이 시험을 한 줄로 적은 것. 돌리지 않았으면 빈 글
+    mutants: String,
 }
 
 /// 구현 한 번. 어느 결과로 끝나든 여기 모인 것을 실행 기록과 시간 초과 뒤의 검증이 읽는다.
@@ -861,10 +865,18 @@ impl<'a> Making<'a> {
         if let Some(retry) = self.refresh(&mut got)? {
             return Ok(Tried::Again(retry));
         }
-        let verified = match self.verify_change(&got)? {
+        let mut verified = match self.verify_change(&got)? {
             Ok(verified) => verified,
             Err(retry) => return Ok(Tried::Again(retry)),
         };
+        match self.mutants(&got)? {
+            Ok(None) => {}
+            Ok(Some(note)) => {
+                verified.test_note += &format!("\n{note}");
+                verified.mutants = note;
+            }
+            Err(retry) => return Ok(Tried::Again(retry)),
+        }
         let reviewed = match self.review(&got, &verified)? {
             Ok(reviewed) => reviewed,
             Err(retry) => return Ok(Tried::Again(retry)),
@@ -1144,6 +1156,49 @@ impl<'a> Making<'a> {
             tests,
             test_note,
             base_note,
+            mutants: String::new(),
+        }))
+    }
+
+    /// 바뀐 줄을 변이 도구로 망가뜨려 테스트가 잡는지 본다. 대상 레포가 켰고 도구가 보는 파일이 바뀌었을 때만 돈다.
+    /// 살아남은 변이는 다시 시킨다. 도구가 없거나 상한을 넘긴 것은 막지 않고 「확인 못 함」으로 남긴다.
+    fn mutants(&self, got: &Collected) -> Result<Result<Option<String>, Retry>, Exit> {
+        let ws = self.ws();
+        let config = &ws.config.mutants;
+        let touched = |t: &&Tool| got.files.iter().any(|f| t.covers(f));
+        let tools: Vec<Tool> = config.tools.iter().filter(touched).copied().collect();
+        if tools.is_empty() {
+            return Ok(Ok(None));
+        }
+        let started = (self.d.now)();
+        let mut silenced = Vec::new();
+        for tool in &tools {
+            silenced.extend(files_adding(&got.diff, tool.mark(), |f| tool.covers(f)));
+        }
+        if !silenced.is_empty() {
+            self.step(step::MUTANTS, &started, false, &silenced.join(", "));
+            return Ok(Err(Retry {
+                cause: Cause::VerifyExhausted,
+                reason: format!(
+                    "변이 시험을 끄는 표시를 더했습니다: {}",
+                    code_spans(&silenced)
+                ),
+                feedback: prompt::feedback_mutants_silenced(&silenced),
+            }));
+        }
+        let report = ws.run_mutants(self.cx, config.limit(), &tools, &got.diff)?;
+        let note = report.summary();
+        self.step(step::MUTANTS, &started, report.clean(), &note);
+        if report.found.survived.is_empty() {
+            return Ok(Ok(Some(note)));
+        }
+        let survivors = report.survivors();
+        Ok(Err(Retry {
+            cause: Cause::VerifyExhausted,
+            reason: format!(
+                "바뀐 줄을 망가뜨려도 테스트가 통과합니다. {note}\n```\n{survivors}\n```"
+            ),
+            feedback: prompt::feedback_mutants(&survivors),
         }))
     }
 
@@ -1343,6 +1398,9 @@ impl<'a> Making<'a> {
         body += &context_note(&context.used, &context.dropped);
         if !verified.base_note.is_empty() {
             body += &format!("\n\n{}", verified.base_note);
+        }
+        if !verified.mutants.is_empty() {
+            body += &format!("\n\n{}", verified.mutants);
         }
         if !verified.flaky.is_empty() {
             let flaky = &verified.flaky;

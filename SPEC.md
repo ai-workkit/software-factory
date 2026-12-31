@@ -128,6 +128,7 @@ Discord 웹훅의 알림 나누기
       - 결함 일감은 로컬 md의 `kind: bug`, GitHub의 `bug` 레이블, Jira의 이슈 유형 Bug임.
       - 테스트 파일은 경로로 고름(`tests/`, `_test.go`, `.test.ts`, `Test.java` 등).
       - 컴파일 실패도 실패로 세므로 테스트가 일감의 증상을 확인하는지는 리뷰어와 사람이 봄.
+      - 대상 레포 설정의 `mutants`가 있으면 그다음에 바뀐 줄의 변이 시험(§4 「바뀐 줄의 변이 시험」, 단계 `mutants`. Rust만).
    8. 리뷰어가 설정돼 있으면 리뷰 (§6).
       - 판정을 읽지 못하면 `failed` (통과로 보지 않음).
       - 수정 요청이면 지적을 다음 시도의 지시에 넣고 다음 시도로.
@@ -763,7 +764,7 @@ Rust `factory`에만 있는 명령임. 리뷰 지적의 지문(§3 표 `findings
 | `protected_path` | `escalated` | 보호 경로 |
 | `out_of_scope` | `escalated` | 일감이 정한 범위 밖 |
 | `too_large` | `escalated` | 바꾼 파일 수가 `max_changed_files`를 넘음 |
-| `verify_exhausted` | `escalated` | 시도 소진, 마지막 시도가 검증에서 짐 |
+| `verify_exhausted` | `escalated` | 시도 소진, 마지막 시도가 검증에서 짐. Rust는 바뀐 줄의 변이 시험에서 진 것도 여기에 적음 |
 | `review_exhausted` | `escalated` | 시도 소진, 마지막 시도가 리뷰에서 짐 |
 | `repro_exhausted` | `escalated` | 시도 소진, 마지막 시도가 결함 재현 확인에서 짐 |
 | `tests_missing` | `escalated` | 시도 소진, 마지막 시도가 `require_tests_for`에 맞는 파일을 바꾸고 테스트를 바꾸지 않음 |
@@ -778,7 +779,7 @@ Rust `factory`에만 있는 명령임. 리뷰 지적의 지문(§3 표 `findings
 | `usage_limit` | `interrupted` | 사용량 한도 |
 | `error` | `failed` | 그 밖의 오류 (git, 작업 폴더, push, 상태 바꾸기) |
 
-단계 이름: `accept`, `spec_check`, `setup`, `baseline`, `agent`, `require_tests`, `verify`, `verify_rerun`, `review`, `review2`, `keys`, `repro`, `timeout_verify`, `push`, `open_cr`, `comment`, `set_review`.
+단계 이름: `accept`, `spec_check`, `setup`, `baseline`, `agent`, `require_tests`, `verify`, `verify_rerun`, `review`, `review2`, `keys`, `repro`, `timeout_verify`, `push`, `open_cr`, `comment`, `set_review`. Rust에는 `mutants`가 더 있음.
 
 - `timeout_verify`는 `stats`의 검증 통과율에 넣지 않고 `시간 초과 뒤 검증 통과: x/y`로 따로 보임. 단계가 없으면 줄이 없음.
 
@@ -945,6 +946,9 @@ required_sections: [검증, 범위]  # 선택. 일감 본문에 있어야 하는
 checks: []             # 선택. 주기 점검 (§2-2)
 checks_full_every: 7   # 선택. 전체 점검의 주기(날수, §2-2)
 threat_model: docs/위협.md      # 선택. 저장소 주인이 쓴 위협 모델. 두 번째 리뷰 지시에 넣고 보호 경로가 됨 (§2의 5)
+mutants:               # 선택. 바뀐 줄의 변이 시험. Rust만 읽고 Go는 설정 오류로 멈춘다
+  tools: [cargo-mutants, gremlins]
+  minutes: 10          # 도구를 모두 합친 상한. 1에서 240, 안 적으면 10
 ```
 
 - `threat_model`은 base 커밋에서 읽음. 변경이 자기 리뷰 기준을 바꾸지 못하게 head에서 읽지 않음.
@@ -1100,6 +1104,28 @@ Docker Runner는 명령마다 새 컨테이너를 씀.
   - 그래서 에이전트가 `.gitignore`에 걸리는 파일이나 홈 폴더의 도구 설정(`~/.npmrc`, `~/.gradle/init.d` 등)을 바꿔도 검증에는 들어오지 않음.
   - 사본은 되는 파일 시스템(APFS, btrfs, xfs)에서는 내용을 복사하지 않고 복제함.
 
+### 바뀐 줄의 변이 시험
+
+- `.factory.yaml`에 `mutants`가 있을 때만 함. 검증과 재현 확인을 통과한 시도에서, 리뷰 전에 돌림(단계 `mutants`). Rust에만 있음.
+- 바뀐 줄을 도구가 하나씩 망가뜨리고 테스트를 돌림. 망가뜨렸는데 통과하면 그 변이는 살아남은 것임.
+- 도구는 만들지 않고 있는 것을 부름. 대상 레포의 실행 환경(컨테이너 이미지)에 있어야 하고 `doctor`가 있는지 봄.
+  - Rust: `cargo-mutants`의 `--in-diff`
+  - Go: `gremlins`의 `--diff`. 저장소 맨 위에 `go.mod`가 있어야 함
+- 그 언어의 테스트가 아닌 파일이 바뀌지 않았으면 도구를 부르지 않고 단계도 적지 않음.
+- 새 검증 폴더에서 돌림. 네트워크는 검증 단계와 같음.
+  - 도구가 바뀐 줄을 git에 물으므로 그 폴더에 버릴 저장소를 만듦. `HEAD`는 작업 브랜치가 base에서 갈라진 커밋, 파일은 올릴 내용임.
+  - 도구의 설정(`.cargo/mutants.toml`, `.gremlins.yaml`)은 갈라진 커밋의 것을 넘김. 변경에 든 설정은 이번 실행에 쓰지 않음.
+- 결과
+
+| 결과 | 하는 일 |
+|---|---|
+| 살아남은 변이가 있음 | 파일, 줄, 바꾼 것을 다음 시도의 지시에 넣고 다음 시도로. 시도를 다 쓰면 `escalated`(원인 `verify_exhausted`) |
+| 더한 줄에 변이를 끄는 표시(`mutants::skip`, `//nomutant`)가 있음 | 도구를 돌리지 않고 위와 같음 |
+| 변이를 모두 잡음, 바뀐 줄에 만들 변이가 없음 | 이어 감 |
+| 도구가 없음, 상한을 넘김, 변이 전 테스트 실패, 보고서를 읽지 못함, 도구가 보지 않은 파일이 있음, 시간 초과로 가르지 못한 변이가 있음 | 막지 않음. 단계는 실패로 적고 「확인 못 함」과 까닭을 남김 |
+
+- 결과 한 줄을 리뷰 지시와 검토 요청 본문에 적음. 살아남은 변이는 20개까지 적고 나머지는 수만 적음.
+
 ### Docker 정리와 허용 호스트
 
 - Docker Runner는 만드는 컨테이너와 네트워크에 상태 폴더마다 다른 표(`factory.owner`)를 붙임.
@@ -1112,6 +1138,7 @@ Docker Runner는 명령마다 새 컨테이너를 씀.
 
 ### Rust 구현의 알려진 차이
 
+- 대상 레포 설정의 `mutants`는 Rust만 읽음. Go는 모르는 열쇠라 `config_invalid`로 멈춤. 말없이 넘기면 검사한 줄 알게 되므로 그대로 둠
 - 저널: 없는 실행 번호에 단계, 결과, 커밋 같은 것을 적으려 하면 Rust `CoreJournal`은 오류를 내고 아무것도 적지 않음. Go는 `context_pages`에서만 오류를 냄
 - 비밀값
   - `GITHUB_TOKEN`처럼 비밀값으로 치는 환경변수가 UTF-8이 아니면 시작하지 않고 종료 코드 1로 끝남. 바꿔 읽은 값으로는 원래 값을 가리지 못함. `version`만 예외임

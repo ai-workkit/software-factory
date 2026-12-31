@@ -13,12 +13,16 @@ use regex::Regex;
 
 use crate::judge::address::credentials;
 use crate::judge::answer::{DEFAULT_LIMIT_PATTERNS, DEFAULT_TRANSIENT_PATTERNS};
+use crate::judge::mutants::Tool;
 use crate::judge::paths::{check_rule, CONFIG_PATH};
 use crate::judge::prompt::InstructionOptions;
 
 /// `checks_full_every`를 적지 않았을 때의 날수다.
 const DEFAULT_FULL_EVERY: i64 = 7;
 const MAX_CHECK_DAYS: i64 = 365;
+/// `mutants.minutes`를 적지 않았을 때의 상한이다.
+const DEFAULT_MUTANTS_MINUTES: i64 = 10;
+const MAX_MUTANTS_MINUTES: i64 = 240;
 
 /// 설정이 없거나 잘못됐다. 다시 시도해도 소용없다.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +72,63 @@ pub struct RepoConfig {
     pub require_tests_for: Vec<String>,
     /// 저장소 주인이 쓴 위협 모델 파일의 상대 경로. 자동으로 보호 경로가 된다. 적지 않았으면 빈 값
     pub threat_model: String,
+    /// 바뀐 줄의 변이 시험. Go 구현에는 없는 설정이다
+    pub mutants: Mutants,
+}
+
+/// 검증을 통과한 변경의 바뀐 줄을 도구로 망가뜨려 보는 설정이다. `tools`가 비면 돌리지 않는다.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mutants {
+    pub tools: Vec<Tool>,
+    /// 도구를 모두 합친 상한. 0이면 `DEFAULT_MUTANTS_MINUTES`다
+    pub minutes: i64,
+}
+
+impl Mutants {
+    pub fn limit(&self) -> Duration {
+        let minutes = match self.minutes {
+            0 => DEFAULT_MUTANTS_MINUTES,
+            minutes => minutes,
+        };
+        Duration::from_secs(minutes.unsigned_abs() * 60)
+    }
+
+    fn decode(d: &mut Decoder, n: &Node) -> (Vec<String>, i64) {
+        let (mut tools, mut minutes) = (Vec::new(), 0);
+        let fields = ["tools", "minutes"];
+        d.structure(n, "workspace.Mutants", &fields, |d, key, v| match key {
+            "tools" => tools = d.strings(v).unwrap_or_default(),
+            _ => minutes = d.int(v).unwrap_or_default(),
+        });
+        (tools, minutes)
+    }
+
+    /// 켜 놓고 아무 도구도 돌지 않는 설정은 받지 않는다.
+    fn read(tools: &[String], minutes: i64) -> Result<Mutants, String> {
+        let known = Tool::ALL.iter().map(|t| t.name());
+        let known = known.collect::<Vec<_>>().join(", ");
+        if tools.is_empty() {
+            return Err(format!("mutants에는 tools가 있어야 합니다 ({known})"));
+        }
+        if !(0..=MAX_MUTANTS_MINUTES).contains(&minutes) {
+            return Err(format!(
+                "mutants.minutes는 1에서 {MAX_MUTANTS_MINUTES} 사이여야 합니다 (0이면 {DEFAULT_MUTANTS_MINUTES})"
+            ));
+        }
+        let mut found = Vec::new();
+        for name in tools {
+            let tool = Tool::ALL.iter().find(|t| t.name() == name);
+            let tool = tool
+                .ok_or_else(|| format!("mutants.tools의 {}를 모릅니다 ({known})", quote(name)))?;
+            if !found.contains(tool) {
+                found.push(*tool);
+            }
+        }
+        Ok(Mutants {
+            tools: found,
+            minutes,
+        })
+    }
 }
 
 /// 레포가 주기적으로 돌려 보라고 정한 점검이다. 실패하면 일감이 된다.
@@ -95,14 +156,19 @@ impl RepoConfig {
             Doc::Empty => return Err(wrong("EOF".into())),
         };
         let mut d = Decoder::default();
-        let config = RepoConfig::decode(&mut d, &root);
-        match d.finish() {
-            Some(why) => Err(wrong(why)),
-            None => config.checked(),
+        let (mut config, mutants) = RepoConfig::decode(&mut d, &root);
+        if let Some(why) = d.finish() {
+            return Err(wrong(why));
         }
+        if let Some((tools, minutes)) = mutants {
+            config.mutants = Mutants::read(&tools, minutes)
+                .map_err(|why| ConfigError::repo(format!("{CONFIG_PATH}의 {why}")))?;
+        }
+        config.checked()
     }
 
-    fn decode(d: &mut Decoder, root: &Node) -> RepoConfig {
+    /// `mutants`는 적힌 그대로 돌려준다. 값의 검사는 모양이 맞은 뒤에 한다.
+    fn decode(d: &mut Decoder, root: &Node) -> (RepoConfig, Option<(Vec<String>, i64)>) {
         let mut c = RepoConfig::default();
         let fields = [
             "setup",
@@ -117,7 +183,9 @@ impl RepoConfig {
             "max_changed_files",
             "require_tests_for",
             "threat_model",
+            "mutants",
         ];
+        let mut mutants = None;
         d.structure(root, "workspace.repoConfig", &fields, |d, key, v| {
             let list = match key {
                 "setup" => &mut c.setup,
@@ -147,14 +215,18 @@ impl RepoConfig {
                     c.verify_rerun = d.boolean(v).unwrap_or_default();
                     return;
                 }
-                _ => {
+                "threat_model" => {
                     c.threat_model = d.string(v).unwrap_or_default();
+                    return;
+                }
+                _ => {
+                    mutants = Some(Mutants::decode(d, v));
                     return;
                 }
             };
             *list = d.strings(v).unwrap_or_default();
         });
-        c
+        (c, mutants)
     }
 
     fn checked(self) -> Result<RepoConfig, ConfigError> {

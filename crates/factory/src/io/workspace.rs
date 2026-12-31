@@ -19,8 +19,9 @@ use std::fs::{self, DirEntry, OpenOptions, Permissions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
-use gocompat::gofmt::{path_error, quote};
+use gocompat::gofmt::{duration, path_error, quote};
 use rustix::fs::OFlags;
 use rustix::io::Errno;
 
@@ -28,6 +29,7 @@ use super::git;
 use super::proc::CallError;
 use super::runner::{home_dir, unique};
 use crate::config::{Check, ConfigError, RepoConfig, WorkspaceCommit};
+use crate::judge::mutants::{self, Tool};
 use crate::judge::outgoing::Masked;
 use crate::judge::paths::{inside, Rules, CONFIG_PATH, DEFAULT_PROTECTED};
 use crate::roles::{Cancel, Phase, Ran, Runner, RunnerError, Stop};
@@ -879,14 +881,19 @@ impl<'a> Workspace<'a> {
 
     /// base 커밋의 파일을 `dir`에 꺼낸다. 인덱스를 따로 써서 `clean`에 스테이징된 내용은 건드리지 않는다.
     fn export_base(&self, cx: &Cancel, dir: &Path) -> Result<()> {
+        self.export(cx, &self.origin_base(), dir)
+    }
+
+    /// `commit`의 파일을 `dir`에 꺼낸다.
+    fn export(&self, cx: &Cancel, commit: &str, dir: &Path) -> Result<()> {
         let index = self.clean.with_extension("index");
         let run = |args: &[&OsStr]| {
             let ended = git::run_index(cx, &self.clean, &index, &[&no_hooks(), args].concat());
             ended.map_err(|e| git_error(cx, e))
         };
-        let exported = run(&["read-tree".as_ref(), self.origin_base().as_ref()])
+        let exported = run(&["read-tree".as_ref(), commit.as_ref()])
             .and_then(|_| run(&["checkout-index".as_ref(), "--all".as_ref(), &prefix(dir)]))
-            // base에 파일이 하나도 없을 때
+            // 꺼낼 파일이 하나도 없을 때
             .and_then(|_| make_dir(dir));
         after_cleanup(exported, remove_all(&index))
     }
@@ -1045,6 +1052,107 @@ impl<'a> Workspace<'a> {
         self.git(cx, &args).map(drop)
     }
 
+    /// 올릴 내용의 바뀐 줄을 변이 도구로 망가뜨려 보고 도구마다의 결과를 돌려준다. `diff`는 `collect`가 준 것이다.
+    ///
+    /// 도구가 바뀐 줄을 git에 물으므로 새 검증 폴더에 버릴 저장소를 만든다. `HEAD`는 갈림점, 인덱스와 파일은 올릴 내용이다.
+    /// 저장소는 준비 명령이 만든 것이 들어오기 전에 만들고 그 뒤로 이 프로그램은 여기서 git을 돌리지 않는다. `limit`은 도구를 모두 합친 상한이고, 넘기면 남은 도구는 확인 못 한 것이다.
+    pub fn run_mutants(
+        &self,
+        cx: &Cancel,
+        limit: Duration,
+        tools: &[Tool],
+        diff: &str,
+    ) -> Result<mutants::Report> {
+        let dir = self.fresh_verify_dir()?;
+        self.export(cx, &self.fork_point, &dir)?;
+        let run = |args: &[&str]| {
+            let args = args.iter().map(OsStr::new).collect::<Vec<_>>();
+            git(cx, &dir, &[&no_hooks(), &args[..]].concat())
+        };
+        run(&["init", "--quiet", "--template=", "-b", "factory"])?;
+        run(&["add", "-A", "-f"])?;
+        run(&[
+            "-c",
+            "user.name=factory",
+            "-c",
+            "user.email=factory@localhost",
+            "-c",
+            "commit.gpgSign=false",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "base",
+        ])?;
+        let mut inputs = vec![(
+            format!("factory/{}", mutants::DIFF_FILE),
+            diff.as_bytes().to_vec(),
+        )];
+        for tool in tools {
+            let settings = match read_plain(&dir, tool.settings()) {
+                Ok(Plain::File(content, _)) => content,
+                Ok(Plain::Absent) => Vec::new(),
+                _ => {
+                    let name = tool.settings();
+                    let why = format!("{name}을 읽지 못했습니다");
+                    return Ok(mutants::Report::unknown(why));
+                }
+            };
+            inputs.push((format!("factory/{}", tool.settings_copy()), settings));
+        }
+        for entry in entries(&dir)? {
+            if entry.file_name() != ".git" {
+                remove_all(&entry.path())?;
+            }
+        }
+        let into = prefix(&dir);
+        let args: [&OsStr; 3] = ["checkout-index".as_ref(), "--all".as_ref(), &into];
+        self.git(cx, &args)?;
+        run(&["add", "-A", "-f"])?;
+        for (name, body) in inputs {
+            let path = dir.join(".git").join(name);
+            make_dir(path.parent().expect("폴더 안의 파일이다"))?;
+            fs::write(&path, body).map_err(failed("open", &path))?;
+        }
+        copy_tree(&self.setup_dir, &dir, &self.made_by_setup())?;
+        copy_home(&self.setup_dir, &dir)?;
+
+        let mut report = mutants::Report::default();
+        let mine = cx.within(limit);
+        for tool in tools {
+            let command = tool.command();
+            let ran = match run_command(self.runner, &mine, &dir, Phase::Verify, &command) {
+                Ok(ran) => ran,
+                // 실행 전체의 상한이나 신호가 아니라 이 단계의 상한으로 멈춘 것이다
+                Err(RunnerError::Stopped {
+                    why: Stop::Deadline,
+                    ..
+                }) if cx.reason().is_none() => {
+                    let limit = duration(limit.as_nanos() as i64);
+                    let why = format!("{}가 상한 {limit} 안에 끝나지 않았습니다", tool.name());
+                    report.unknown.push(why);
+                    break;
+                }
+                Err(error) => {
+                    return Err(WorkspaceError::Command {
+                        command: tool.name().into(),
+                        error,
+                    })
+                }
+            };
+            let text = match read_plain(&dir, &tool.report()) {
+                Ok(Plain::File(content, _)) => Some(String::from_utf8_lossy(&content).into_owned()),
+                _ => None,
+            };
+            report.add(tool.read(ran.code, text.as_deref()));
+        }
+        Ok(report)
+    }
+
     /// 마지막으로 검사한 트리와 부모로 커밋을 만들어 원격의 작업 브랜치에 올리고 그 SHA를 돌려준다.
     /// 스테이징된 내용이나 `HEAD`가 그때와 다르면 올리지 않는다. `git commit`은 `MERGE_HEAD` 같은 clone의 상태를 따라
     /// 부모를 더하고 훅을 돌리므로 쓰지 않는다.
@@ -1159,12 +1267,13 @@ impl Peek {
         read_config(cx, &self.dir, "HEAD")
     }
 
-    /// 대상 레포 설정이 실행 환경에서 돌리는 셸 명령 글이다(준비, 검증, 점검 순).
+    /// 대상 레포 설정이 실행 환경에서 돌리는 셸 명령 글이다(준비, 검증, 점검, 변이 도구 순).
     pub fn commands(&self, cx: &Cancel) -> Result<Vec<String>> {
         let config = self.config(cx)?;
         let checks = config.checks.into_iter().map(|c| c.run);
+        let tools = config.mutants.tools.iter().map(|t| t.name().to_string());
         let commands = config.setup.into_iter().chain(config.verify);
-        Ok(commands.chain(checks).collect())
+        Ok(commands.chain(checks).chain(tools).collect())
     }
 
     /// 레포 맨 위 폴더에 있는 이름들이다.

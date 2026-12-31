@@ -61,6 +61,8 @@ pub mod step {
     pub const KEYS: &str = "keys";
     pub const REPRO: &str = "repro";
     pub const REQUIRE_TESTS: &str = "require_tests";
+    /// 바뀐 줄의 변이 시험. Go 구현에는 없는 단계다
+    pub const MUTANTS: &str = "mutants";
     pub const PUSH: &str = "push";
     pub const OPEN_CR: &str = "open_cr";
     pub const COMMENT: &str = "comment";
