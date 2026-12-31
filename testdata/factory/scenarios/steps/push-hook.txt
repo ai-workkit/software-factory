@@ -1,0 +1,26 @@
+# 전역 설정에 둔 pre-push 설정 훅(git 2.54의 hook.<이름>.*)은 팩토리의 push에서도 돈다. 막으면 올라가지 않고, 훅의 글이 출력, 저널, 알림, 일감, 실행 기록에 남는다. 훅이 받아 주면 올라간다
+git 2.54
+env GIT_CONFIG_GLOBAL=<폴더>/gitconfig
+# 사유에 올리려던 커밋의 SHA가 들어 있어 커밋 시각을 정해 둔다
+env GIT_AUTHOR_DATE=2026-01-04T03:04:05Z
+env GIT_COMMITTER_DATE=2026-01-04T03:04:05Z
+# 훅의 글은 표준 출력과 표준 오류 어느 쪽으로 나와도 남는다
+sh printf '#!/bin/sh\necho "$1" >> "%s/hook.log"\n[ -f "%s/allowed" ] && exit 0\necho "올리면 안 되는 계정"\necho "계정 설정을 볼 것" >&2\nexit 1\n' "$PWD" "$PWD" > check.sh && chmod 755 check.sh && git config -f gitconfig hook.check.event pre-push && git config -f gitconfig hook.check.command "$PWD/check.sh"
+sh sh task.sh a T-1 "훅이 막는 push" high
+factory 1 -c p/a/factory.yaml run T-1
+sees 올리면 안 되는 계정
+sees 계정 설정을 볼 것
+sql SELECT count(*) = 1 FROM runs WHERE outcome = 'failed' AND cause = 'error' AND detail LIKE '% push %올리면 안 되는 계정%'
+sh grep -q '올리면 안 되는 계정' p/a/.factory/notify.log
+sh grep -q '올리면 안 되는 계정' p/a/tasks/T-1.md
+sh grep -rq '올리면 안 되는 계정' p/a/memory/runs
+sh ! git -C p/a/remote.git rev-parse -q --verify refs/heads/factory/T-1
+sh test "$(cat hook.log)" = origin
+# 다음 poll은 막힌 일감을 스스로 다시 하지 않는다. 사람이 훅이 보는 것을 고치고 ready로 되돌리면 훅을 다시 지나 올라간다
+factory 0 -c p/a/factory.yaml poll
+sh test "$(cat hook.log)" = origin
+sh touch allowed && sh task.sh a T-1 "훅이 막는 push" high
+factory 0 -c p/a/factory.yaml run T-1
+sees T-1: published
+sh git -C p/a/remote.git rev-parse -q --verify refs/heads/factory/T-1
+sh test "$(grep -c origin hook.log)" = 2

@@ -259,10 +259,18 @@ enum Step {
     Hides(String),
     /// 셸 명령. 실패하면 차례가 실패한다
     Shell(String),
+    /// `git 2.54`. 컴퓨터의 git이 이 판보다 낮으면 차례의 나머지를 건너뛴다
+    Git([u32; 2]),
     /// `이름=값`. 그 뒤의 `factory`가 받을 환경변수다. 값의 `<폴더>`는 차례를 돌리는 폴더, `<PATH>`는 이 프로세스의 `PATH`다
     Env(String, String),
     /// `p/a`의 저널에 돌리는 SQL. SELECT면 참을 답해야 한다
     Sql(String),
+}
+
+/// `2.54.0 (Apple Git-157)` 같은 글의 앞 두 수다.
+fn version(text: &str) -> [u32; 2] {
+    let mut parts = text.split('.').map(|n| n.parse().unwrap());
+    [parts.next().unwrap(), parts.next().unwrap()]
 }
 
 fn steps(path: &Path) -> Vec<Step> {
@@ -282,6 +290,7 @@ fn steps(path: &Path) -> Vec<Step> {
             "sees" => Step::Sees(rest.into()),
             "hides" => Step::Hides(rest.into()),
             "sh" => Step::Shell(rest.into()),
+            "git" => Step::Git(version(rest)),
             "env" => {
                 let (name, value) = rest.split_once('=').unwrap();
                 Step::Env(name.into(), value.into())
@@ -349,6 +358,13 @@ fn play(bin: &OsStr, name: &str, steps: &[Step], dir: &Path) -> Vec<[String; 4]>
             Step::Hides(secret) => hidden.push(secret),
             Step::Shell(script) => {
                 sh(dir, &[OsStr::new("-c"), OsStr::new(script)]);
+            }
+            Step::Git(least) => {
+                let ours = git(dir, &["version"]).unwrap();
+                if version(ours.strip_prefix("git version ").unwrap()) < *least {
+                    println!("{name}: {ours}이라 나머지를 건너뜀");
+                    break;
+                }
             }
             Step::Env(name, value) => {
                 let value = value.replace("<폴더>", dir.to_str().unwrap());

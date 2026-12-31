@@ -914,6 +914,8 @@ threat_model: docs/위협.md      # 선택. 저장소 주인이 쓴 위협 모�
     - 에이전트가 바꿔 올릴 내용에 이미 있던 파일은 준비 명령이 다시 써도 예외가 아님.
   - 올리기 직전에 스테이징된 트리와 clone의 `HEAD`를 검사한 때의 것과 견줌. 다르면 올리지 않고 `failed`로 닫음.
     - 올리는 커밋은 검사한 트리와 부모로 `git commit-tree`를 써서 만듦. clone의 훅과 `refs/replace`는 끔. `commit.gpgsign` 설정은 적용되지 않음.
+    - clone에서 부르는 git에는 `core.hooksPath=/dev/null`을 줌. `host`의 검증 명령이 clone의 `.git/hooks`에 심은 훅을 돌리지 않으려는 것임. 컴퓨터의 전역 `core.hooksPath`에 둔 훅도 함께 꺼짐.
+    - git 2.54의 설정 훅(`hook.<이름>.command`, `hook.<이름>.event`)은 이 값으로 꺼지지 않음. 끄지 않고 그대로 둠. `pre-push` 설정 훅이 막으면 올리지 않고 실행을 `failed`(원인 `error`)로 닫으며 훅의 출력을 사유에 남김.
   - 선언 파일이 심볼릭 링크로 올라오면 실행을 `failed`로 닫음.
     - 선언 파일 이름은 `git --literal-pathspecs`로 넘김. `:!`, `:(…)`로 시작하는 이름도 글자 그대로 읽음.
     - 지워지지 않았는데 `git ls-files` 결과에 없는 선언 파일이 있으면 `failed`로 닫음.
