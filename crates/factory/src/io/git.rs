@@ -1,6 +1,6 @@
 //! `git` 부르기. Go `internal/gitx`.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
 use super::proc::{self, CallError, EnvPlan, Program, Streams};
@@ -19,8 +19,18 @@ pub fn run_index<S: AsRef<OsStr>>(
     index: &Path,
     args: &[S],
 ) -> Result<String, CallError> {
+    run_env(cx, dir, vec![("GIT_INDEX_FILE".into(), index.into())], args)
+}
+
+/// `run`과 같되 이 프로세스의 환경변수에 `set`을 더하거나 덮어쓴다. `set`의 값은 오류에 들어가지 않는다.
+pub fn run_env<S: AsRef<OsStr>>(
+    cx: &Cancel,
+    dir: &Path,
+    set: Vec<(String, OsString)>,
+    args: &[S],
+) -> Result<String, CallError> {
     let env = EnvPlan {
-        set: vec![("GIT_INDEX_FILE".into(), index.into())],
+        set,
         ..EnvPlan::default()
     };
     call(cx, dir, env, args)

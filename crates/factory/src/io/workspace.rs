@@ -27,7 +27,7 @@ use rustix::io::Errno;
 use super::git;
 use super::proc::CallError;
 use super::runner::{home_dir, unique};
-use crate::config::{Check, ConfigError, RepoConfig};
+use crate::config::{Check, ConfigError, RepoConfig, WorkspaceCommit};
 use crate::judge::outgoing::Masked;
 use crate::judge::paths::{inside, Rules, CONFIG_PATH, DEFAULT_PROTECTED};
 use crate::roles::{Cancel, Phase, Ran, Runner, RunnerError, Stop};
@@ -176,10 +176,48 @@ pub fn branch_for(task: &str) -> String {
 }
 
 /// 대상 레포의 주소와 기준 브랜치.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RepoRef {
     pub url: String,
     pub base: String,
+    /// 레포를 받아 만든 작업 사본의 첫 커밋에 적는 계정
+    pub commit: WorkspaceCommit,
+}
+
+/// 비운 칸에 쓰는 이름과 메일이다.
+const DEFAULT_IDENTITY: [&str; 2] = ["factory", "factory@localhost"];
+
+/// `who`로 커밋하게 하는 환경변수와 git 인자다. 하나라도 적었으면 이 프로세스의 `GIT_AUTHOR_*`, `GIT_COMMITTER_*`와
+/// git 설정의 `author.*`, `committer.*`보다 앞선다. 훅이 `git config`로 읽는 `user.*`도 같은 값이 된다.
+/// 실패한 git의 인자는 일감 코멘트로 나가므로 값은 인자에 적지 않는다.
+fn commit_as(who: &WorkspaceCommit) -> (Vec<(String, OsString)>, Vec<String>) {
+    let [name, email] = DEFAULT_IDENTITY;
+    if *who == WorkspaceCommit::default() {
+        let args = [
+            "-c",
+            &format!("user.name={name}"),
+            "-c",
+            &format!("user.email={email}"),
+        ];
+        return (Vec::new(), args.map(String::from).to_vec());
+    }
+    let or =
+        |value: &str, default: &str| OsString::from(if value.is_empty() { default } else { value });
+    let (name, email) = (or(&who.name, name), or(&who.email, email));
+    let env = [
+        ("GIT_AUTHOR_NAME", &name),
+        ("GIT_COMMITTER_NAME", &name),
+        ("GIT_AUTHOR_EMAIL", &email),
+        ("GIT_COMMITTER_EMAIL", &email),
+    ];
+    let args = [
+        "--config-env=user.name=GIT_AUTHOR_NAME",
+        "--config-env=user.email=GIT_AUTHOR_EMAIL",
+    ];
+    (
+        env.map(|(k, v)| (k.to_string(), v.clone())).to_vec(),
+        args.map(String::from).to_vec(),
+    )
 }
 
 /// 명령을 차례로 돌린 결과. 첫 실패에서 멈춘다.
@@ -389,13 +427,12 @@ impl<'a> Workspace<'a> {
         // 에이전트가 자기 변경을 git으로 볼 수 있게 사본에 새 저장소를 만든다. 이 뒤로 이 프로그램은 사본에서 git을 돌리지 않는다
         git(cx, &w.tree, &["init", "--quiet", "-b", &w.branch])?;
         git(cx, &w.tree, &["add", "-A"])?;
-        let who = "user.name=factory";
-        let mail = "user.email=factory@localhost";
+        let (env, who) = commit_as(&repo.commit);
         // 커밋이 뒤에서 띄우는 gc가 목록을 바꾸면 컨테이너와의 대조가 어긋난다
         let mut commit = vec!["-c", "gc.auto=0", "-c", "maintenance.auto=false"];
-        commit.extend(["-c", who, "-c", mail, "commit", "--quiet"]);
-        commit.extend(["--allow-empty", "-m", "base"]);
-        git(cx, &w.tree, &commit)?;
+        commit.extend(who.iter().map(String::as_str));
+        commit.extend(["commit", "--quiet", "--allow-empty", "-m", "base"]);
+        git::run_env(cx, &w.tree, env, &commit).map_err(|e| git_error(cx, e))?;
         Ok(w)
     }
 
@@ -1402,6 +1439,7 @@ mod tests {
         let repo = RepoRef {
             url: source.to_string_lossy().into_owned(),
             base: "main".into(),
+            commit: WorkspaceCommit::default(),
         };
         let host = Host::default();
         let mut w = Workspace::prepare(&cx, &host, &repo, &dir.join("work"), "s", false).unwrap();

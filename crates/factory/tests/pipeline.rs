@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
-use factory::config::{Env, ProjectConfig};
+use factory::config::{Env, ProjectConfig, WorkspaceCommit};
 use factory::core::{Feedback, Outcome, Status, Task};
 use factory::io::host;
 use factory::io::runner::Host;
@@ -398,6 +398,7 @@ impl Lab {
             repo: RepoRef {
                 url: self.remote.clone(),
                 base: "main".into(),
+                commit: WorkspaceCommit::default(),
             },
             work_root: state.join("work"),
             allowed_authors: Vec::new(),
@@ -2792,7 +2793,7 @@ fn built(text: &str, env: &Env) -> Result<Json, String> {
     let boxed = c.sandbox.kind == "docker";
     // 적지 않으면 있어야 할 기본 정규식이 비어 있지 않아야 한다
     assert!(!checked.limit_patterns.is_empty() && !checked.transient_patterns.is_empty());
-    Ok(json!({
+    let mut built = json!({
         "state_dir": state,
         "secrets": secrets,
         "max_attempts": checked.max_attempts,
@@ -2808,7 +2809,14 @@ fn built(text: &str, env: &Env) -> Result<Json, String> {
         "cpus": if boxed { c.sandbox.cpu_limit() } else { "" },
         "claude": c.commands_named("claude"),
         "codex": c.commands_named("codex"),
-    }))
+    });
+    let who = &c.workspace_commit;
+    for (key, value) in [("commit_name", &who.name), ("commit_email", &who.email)] {
+        if !value.is_empty() {
+            built[key] = json!(value);
+        }
+    }
+    Ok(built)
 }
 
 // --- 명령줄 ---

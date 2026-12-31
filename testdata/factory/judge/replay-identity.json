@@ -72,6 +72,12 @@
     "error": ""
   },
   {
+    "name": "커밋 계정은 재생에 닿지 않음",
+    "config": "agent: {command: [claude, -p]}\nworkspace_commit: {email: bot@example.com}\n",
+    "sha": "4752dcac544a2b441b61388cccf54893cb908c3a3451752fcec92461fccbf8b7",
+    "error": ""
+  },
+  {
     "name": "빈 묶음과 null",
     "config": "agent: {command: [claude, -p]}\nlimits: {}\nmemory:\nreviewer: ~\nsandbox: {}\n",
     "sha": "94dbb18aa42d30c75ef0c946b59e22d91a0d0848f8e1ad1bb6d6cef8c96c044e",

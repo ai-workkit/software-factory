@@ -679,7 +679,7 @@ fn map_yaml(map: &AnyMap) -> yaml_out::Value {
 }
 
 /// 재생 결과에 닿지 않아 정체에서 빼는 설정 키다. 점으로 단계를 나눈다.
-const DROP_KEYS: [&str; 17] = [
+const DROP_KEYS: [&str; 18] = [
     "repo",
     "tracker",
     "publisher",
@@ -697,6 +697,7 @@ const DROP_KEYS: [&str; 17] = [
     "limits.scout_merged_days",
     "limits.min_free_mb",
     "shadow_merge",
+    "workspace_commit",
 ];
 
 /// 재생 한 벌의 정체(SHA-256)다. 설정과 에이전트가 보는 지시가 같으면 같다. 정체의 원문은 어디에도 쓰지 않는다.

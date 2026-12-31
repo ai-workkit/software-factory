@@ -14,6 +14,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use factory::config::WorkspaceCommit;
 use factory::io::listing::{guarded, SAME_LISTING};
 use factory::io::runner::{home_dir, Docker, Host};
 use factory::io::workspace::{Ran3, Refreshed, RepoRef, Workspace, WorkspaceError};
@@ -97,6 +98,7 @@ fn remote(dir: &Dir, files: &[(&str, &str)]) -> RepoRef {
     RepoRef {
         url: dir.join("remote.git").to_string_lossy().into_owned(),
         base: "main".into(),
+        commit: WorkspaceCommit::default(),
     }
 }
 
@@ -438,4 +440,96 @@ fn preparing_starts_no_gc_in_the_tree() {
     let packs = w.tree.join(".git/objects/pack");
     let packed = fs::read_dir(packs).map_or(0, |d| d.count());
     assert_eq!(packed, 0, "사본에서 gc가 돌았음");
+}
+
+// --- 작업 사본의 커밋 계정 ---
+
+fn wrote_as(w: &Workspace) -> String {
+    let mut log = Command::new("git");
+    log.args(["log", "-1", "--format=%an <%ae> %cn <%ce>"]);
+    let out = log.current_dir(&w.tree).output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().into()
+}
+
+fn identity(name: &str, email: &str) -> WorkspaceCommit {
+    WorkspaceCommit {
+        name: name.into(),
+        email: email.into(),
+    }
+}
+
+/// 비운 칸은 `factory`, `factory@localhost`다. 하나라도 적으면 환경변수와 git 설정이 정한 계정보다 앞선다.
+/// Go `TestPrepare_CommitIdentity`.
+#[test]
+fn the_first_commit_carries_the_configured_identity() {
+    let _one = alone();
+    let dir = Dir::new();
+    let mut repo = remote(&dir, &[(".factory.yaml", "verify:\n  - \"true\"\n")]);
+    let config = dir.join("gitconfig");
+    let user = "[user]\n\tname = u\n\temail = u@example.com\n[author]\n\temail = a@example.com\n";
+    write(&config, user);
+    let (host, cx) = (Host::default(), Cancel::new());
+    let mut prepared = |who| {
+        repo.commit = who;
+        let w = Workspace::prepare(&cx, &host, &repo, &dir.join("work"), "i", false);
+        wrote_as(&w.unwrap())
+    };
+    // 셸의 GIT_AUTHOR_*, GIT_COMMITTER_*와 git 설정이 다른 계정일 때
+    std::env::set_var("GIT_CONFIG_GLOBAL", &config);
+    let bot = "작업 봇 <bot@example.com> 작업 봇 <bot@example.com>";
+    assert_eq!(prepared(identity("작업 봇", "bot@example.com")), bot);
+    let mail = "factory <bot@example.com> factory <bot@example.com>";
+    assert_eq!(prepared(identity("", "bot@example.com")), mail);
+    let name = "bot <factory@localhost> bot <factory@localhost>";
+    assert_eq!(prepared(identity("bot", "")), name);
+    // 아무것도 정하지 않은 셸
+    std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+    for (name, _) in std::env::vars_os() {
+        let name = name.to_string_lossy();
+        if name.starts_with("GIT_AUTHOR_") || name.starts_with("GIT_COMMITTER_") {
+            std::env::remove_var(&*name);
+        }
+    }
+    let default = "factory <factory@localhost> factory <factory@localhost>";
+    assert_eq!(prepared(identity("", "")), default);
+    assert_eq!(prepared(identity("작업 봇", "bot@example.com")), bot);
+}
+
+/// 커밋 메일을 검사하는 전역 훅이 있어도 허락한 계정이면 준비를 지난다. 막히면 훅의 글이 오류에 남고 적은 계정은 남지 않는다.
+/// Go `TestPrepare_CommitIdentityUnderHook`.
+#[test]
+fn a_hook_that_checks_the_mail_lets_the_configured_identity_pass() {
+    let _one = alone();
+    let dir = Dir::new();
+    let mut repo = remote(&dir, &[(".factory.yaml", "verify:\n  - \"true\"\n")]);
+    let (hooks, config) = (dir.join("hooks"), dir.join("gitconfig"));
+    let hook = hooks.join("pre-commit");
+    let script = r#"#!/bin/sh
+for who in "$(git var GIT_AUTHOR_IDENT)" "$(git var GIT_COMMITTER_IDENT)" "<$(git config user.email)> "; do
+  case "$who" in *"<bot@example.com> "*) ;; *) echo "허락하지 않은 커밋 메일" >&2; exit 1 ;; esac
+done
+"#;
+    write(&hook, script);
+    fs::set_permissions(&hook, Permissions::from_mode(0o755)).unwrap();
+    write(
+        &config,
+        &format!("[core]\n\thooksPath = {}\n", hooks.display()),
+    );
+    std::env::set_var("GIT_CONFIG_GLOBAL", &config);
+    let (host, cx, work) = (Host::default(), Cancel::new(), dir.join("work"));
+
+    repo.commit = identity("", "bot@example.com");
+    Workspace::prepare(&cx, &host, &repo, &work, "h", false).unwrap();
+    Workspace::prepare_scout(&cx, &host, &repo, &work).unwrap();
+    for mail in ["", "blocked@example.com"] {
+        repo.commit = identity("", mail);
+        match Workspace::prepare(&cx, &host, &repo, &work, "h", false) {
+            Err(WorkspaceError::Failed(why)) => {
+                assert!(why.contains("허락하지 않은 커밋 메일"), "{why}");
+                assert!(!why.contains("blocked@example.com"), "{why}");
+            }
+            Err(e) => panic!("{e}"),
+            Ok(_) => panic!("{mail:?}가 훅을 지남"),
+        }
+    }
 }

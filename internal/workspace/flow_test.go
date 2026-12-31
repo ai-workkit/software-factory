@@ -87,7 +87,7 @@ func TestPrepareCollectVerifyAndPush(t *testing.T) {
 	ctx := context.Background()
 	remote, root := flowRemote(t), t.TempDir()
 
-	w, err := Prepare(ctx, runner.Host{}, remote, "main", root, "task/1 x", false)
+	w, err := Prepare(ctx, runner.Host{}, remote, "main", root, "task/1 x", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestPrepareCollectVerifyAndPush(t *testing.T) {
 		t.Errorf("올린 뒤 다시 모으면 바뀐 것이 없어야 함: changed=%v err=%v", changed, err)
 	}
 
-	again, err := Prepare(ctx, runner.Host{}, remote, "main", root, "task/1 x", true)
+	again, err := Prepare(ctx, runner.Host{}, remote, "main", root, "task/1 x", true, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,17 +205,17 @@ func TestPrepare_Refuses(t *testing.T) {
 	isolateGit(t)
 	ctx := context.Background()
 	remote, root := flowRemote(t), t.TempDir()
-	if _, err := Prepare(ctx, runner.Host{}, remote, "main", root, "///", false); err == nil || !strings.Contains(err.Error(), "작업 폴더 이름") {
+	if _, err := Prepare(ctx, runner.Host{}, remote, "main", root, "///", false, Identity{}); err == nil || !strings.Contains(err.Error(), "작업 폴더 이름") {
 		t.Errorf("이름을 만들 수 없는 ID: %v", err)
 	}
-	if _, err := Prepare(ctx, runner.Host{}, remote, "main", root, "nobranch", true); err == nil || !strings.Contains(err.Error(), "factory/nobranch") {
+	if _, err := Prepare(ctx, runner.Host{}, remote, "main", root, "nobranch", true, Identity{}); err == nil || !strings.Contains(err.Error(), "factory/nobranch") {
 		t.Errorf("재작업인데 작업 브랜치가 없음: %v", err)
 	}
-	if _, err := Prepare(ctx, runner.Host{}, filepath.Join(root, "없는-원격.git"), "main", root, "t", false); err == nil {
+	if _, err := Prepare(ctx, runner.Host{}, filepath.Join(root, "없는-원격.git"), "main", root, "t", false, Identity{}); err == nil {
 		t.Error("없는 원격인데 오류가 없음")
 	}
 	noConfig := remoteRepo(t, map[string]string{"a.txt": "a\n"})
-	if _, err := Prepare(ctx, runner.Host{}, noConfig, "main", root, "t", false); !errors.Is(err, ErrConfig) {
+	if _, err := Prepare(ctx, runner.Host{}, noConfig, "main", root, "t", false, Identity{}); !errors.Is(err, ErrConfig) {
 		t.Errorf("설정 없는 레포: %v", err)
 	}
 }
@@ -236,7 +236,7 @@ refresh_setup_on: [deps.txt, "*.lock"]
 		"deps.txt":   "v1\n",
 		"deps.lock":  "v1\n",
 	})
-	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "r", false)
+	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "r", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestRefreshSetup_Failure(t *testing.T) {
 		ConfigPath: "setup:\n  - grep -qx v1 deps.txt || { echo 깨짐; exit 1; }\nverify:\n  - \"true\"\nrefresh_setup_on: [deps.txt]\n",
 		"deps.txt": "v1\n",
 	})
-	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "f", false)
+	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "f", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestChangedSince(t *testing.T) {
 	isolateGit(t)
 	ctx := context.Background()
 	remote := remoteRepo(t, map[string]string{ConfigPath: "verify:\n  - \"true\"\n", "a.txt": "a\n"})
-	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "scout", false)
+	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "scout", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +437,7 @@ func TestChangedSince(t *testing.T) {
 	gitIn(t, push, "mv", "a.txt", "b.txt")
 	gitIn(t, push, "commit", "--quiet", "-m", "rename")
 	gitIn(t, push, "push", "--quiet")
-	w, err = Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "scout", false)
+	w, err = Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "scout", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +469,7 @@ func TestPrepare_IgnoresTagNamedLikeBase(t *testing.T) {
 	gitIn(t, src, "tag", "origin/main")
 	gitIn(t, src, "checkout", "--quiet", "main")
 	for _, continued := range []bool{true, false} {
-		w, err := Prepare(context.Background(), runner.Host{}, src, "main", t.TempDir(), "t", continued)
+		w, err := Prepare(context.Background(), runner.Host{}, src, "main", t.TempDir(), "t", continued, Identity{})
 		if err != nil {
 			t.Fatal(err)
 		}

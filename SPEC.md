@@ -460,7 +460,7 @@ Rust `factory`에만 있는 명령임. 리뷰 지적의 지문(§3 표 `findings
 
 정체와 칸
 - 재생의 정체는 `{v, config, instructions, memory}`를 `encoding/json`으로 적은 바이트의 SHA-256임.
-  - `config`: 설정 파일을 맵으로 읽고 재생에 닿지 않는 키를 지운 것. 지우는 키는 `repo`, `tracker`, `publisher`, `notifier`, `heartbeat`, `work_dir`, `record`, `shadow_merge`, `memory.dir`, `limits`의 `max_runs_per_day`·`max_in_review`·`review_reminder_days`·`max_tasks_per_poll`·`max_ci_reworks`·`revert_watch_days`·`scout_merged_days`·`min_free_mb`임.
+  - `config`: 설정 파일을 맵으로 읽고 재생에 닿지 않는 키를 지운 것. 지우는 키는 `repo`, `tracker`, `publisher`, `notifier`, `heartbeat`, `work_dir`, `record`, `shadow_merge`, `workspace_commit`, `memory.dir`, `limits`의 `max_runs_per_day`·`max_in_review`·`review_reminder_days`·`max_tasks_per_poll`·`max_ci_reworks`·`revert_watch_days`·`scout_merged_days`·`min_free_mb`임.
   - `instructions`: 에이전트가 볼 수 있는 지시의 틀을 고정된 견본 일감으로 채운 것. 명세 검사 지시(켰을 때), 구현 지시, 다음 시도의 사유 글, 리뷰 지시, 지문 지시임. 지우지 않은 삭제 표시를 알리는 글은 들어가지 않음.
   - `memory`: `memory.dir` 바로 아래 `.md`의 이름과 SHA-256. 대조 지시면 비움.
   - Rust에서 `reviewer.rejected_keys`를 켰고 기각한 지문이 있으면 `instructions` 끝에 `rejected_keys`라는 이름으로 그 절(지문과 사유)이 들어감. 껐으면 Go와 같은 정체임.
@@ -834,6 +834,12 @@ Rust `factory`에만 있는 명령임. 리뷰 지적의 지문(§3 표 `findings
 
 - **Clean**: 대상 레포의 clone. 파이프라인만 만짐. git 명령은 여기서만 실행됨.
 - **Tree**: `.git`을 뺀 사본에 새 저장소를 만든 것. 에이전트는 이것만 봄.
+  - 새 저장소의 첫 커밋은 `factory.yaml`의 `workspace_commit`에 적은 `name`과 `email`로 만듦. 비운 칸은 `factory`, `factory@localhost`.
+    - 하나라도 적으면 환경변수 `GIT_AUTHOR_*`·`GIT_COMMITTER_*`와 git 설정의 `author.*`·`committer.*`보다 앞섬. 둘 다 비면 그것들이 앞섬.
+    - 제어 문자, `<`, `>`가 있거나 앞뒤에 빈칸 `,` `:` `;` `"` `'` `\`가 있으면 설정 오류. 줄바꿈과 나머지 글자는 git이 지워 적은 것과 다른 계정이 됨.
+    - 대상 레포의 `.factory.yaml`에는 적을 수 없음.
+  - 이 커밋은 컴퓨터의 전역 훅을 건너뛰지 않음. 훅이 막으면 실행을 `failed`(원인 `error`)로 닫고 훅의 출력을 사유에 남김. 사유에 `workspace_commit`의 값은 적지 않음.
+  - 올리는 커밋(`git commit-tree`)의 계정은 이 설정과 상관없이 컴퓨터의 git 설정을 따름.
 - **준비 폴더**: base 커밋의 파일만 꺼낸 것. 준비 명령은 여기서 실행됨. 에이전트는 보지 못함.
 
 ### 준비 명령이 만든 것 옮기기

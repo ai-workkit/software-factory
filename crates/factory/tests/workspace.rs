@@ -12,7 +12,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, Once};
 
-use factory::config::{Check, RepoConfig};
+use factory::config::{Check, RepoConfig, WorkspaceCommit};
 use factory::io::runner::{home_dir, Host};
 use factory::io::workspace::{
     branch_for, remove_all, required_sections, slug, Collected, Peek, Ran3, Refreshed, RepoRef,
@@ -129,7 +129,11 @@ impl Lab {
         let base = "main".to_string();
         Lab {
             root: dir.join("work"),
-            repo: RepoRef { url, base },
+            repo: RepoRef {
+                url,
+                base,
+                commit: WorkspaceCommit::default(),
+            },
             dir,
         }
     }
@@ -317,7 +321,7 @@ fn prepare_refuses_what_it_cannot_start() {
     assert_eq!(e, "원격에 작업 브랜치 factory/nobranch가 없습니다");
     let missing = RepoRef {
         url: lab.dir.join("없는-원격.git").to_string_lossy().into_owned(),
-        base: "main".into(),
+        ..lab.repo.clone()
     };
     let e = Workspace::prepare(&cx(), &HOST, &missing, &lab.root, "t", false);
     assert!(matches!(refused(e), WorkspaceError::Failed(_)));

@@ -37,6 +37,7 @@ import (
 	"software-factory/internal/pipeline"
 	"software-factory/internal/runner"
 	"software-factory/internal/state"
+	"software-factory/internal/workspace"
 )
 
 // config는 프로젝트 설정 파일(factory.yaml)이다. 비밀값은 여기 적지 않고 환경변수로 준다.
@@ -148,6 +149,11 @@ type config struct {
 		PromptMaxBytes int `yaml:"prompt_max_bytes"`
 	} `yaml:"record"`
 	WorkDir string `yaml:"work_dir"`
+	// 작업 사본의 첫 커밋에 적는 계정. 비운 칸은 factory, factory@localhost다. 올리는 커밋의 계정은 이 컴퓨터의 git 설정이다
+	WorkspaceCommit struct {
+		Name  string `yaml:"name"`
+		Email string `yaml:"email"`
+	} `yaml:"workspace_commit"`
 
 	// mode는 설정 파일에서 읽지 않는다(내보내지 않은 필드).
 	mode openMode
@@ -415,6 +421,10 @@ func build(cfg config, root string, j *journal.Journal, logPrefix string) (pipel
 		return d, errors.New("limits.max_minutes는 0보다 커야 합니다")
 	case cfg.Limits.MaxMinutes == 0:
 		d.MaxDuration = defaultMaxDuration
+	}
+	d.CommitAs = workspace.Identity(cfg.WorkspaceCommit)
+	if err := d.CommitAs.Check(); err != nil {
+		return d, fmt.Errorf("workspace_commit.%w", err)
 	}
 
 	switch cfg.Agent.Auth {
