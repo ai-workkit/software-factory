@@ -2,6 +2,7 @@
 //! Go `cmd/factory/doctor.go`의 `commandNames`, `parseShell`, `shellNote`를 옮겼다.
 //! 파일, 프로세스, 환경변수를 모른다. 글을 받아 이름과 글의 갈래를 돌려줄 뿐이다.
 
+mod depth;
 mod walk;
 mod wrapper;
 
@@ -58,7 +59,11 @@ fn read_as(script: &str, dialect: Dialect) -> Option<Vec<Event>> {
 }
 
 /// 글을 POSIX 셸로 먼저 읽고, 안 되면 bash로 읽는다. 명령은 `sh -c`로 돌고 리눅스와 Docker 이미지의 sh는 dash다.
+/// 너무 깊게 겹친 글은 파서를 부르지 않고 읽지 못한 글로 친다.
 fn read(script: &str) -> (Dialect, Vec<Event>) {
+    if depth::script_too_deep(script) {
+        return (Dialect::Unreadable, Vec::new());
+    }
     if let Some(events) = read_as(script, Dialect::Posix) {
         return (Dialect::Posix, events);
     }
