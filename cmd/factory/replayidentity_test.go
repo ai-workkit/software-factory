@@ -5,13 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"software-factory/internal/pipeline"
 )
 
 func identityOf(t *testing.T, path string, control bool) string {
 	t.Helper()
-	sha, err := replayIdentityOf(path, control)
+	sha, err := replayIdentityOf(path, control, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +42,49 @@ func TestReplayIdentity_ChangesWithInstruction(t *testing.T) {
 	sb, errB := b.sum()
 	if errA != nil || errB != nil || sa == sb {
 		t.Errorf("지시 글 한 자 차이: %s %s %v %v", sa, sb, errA, errB)
+	}
+}
+
+// 관찰 기한이 지나면 설정 파일은 그대로여도 두 번째 리뷰어가 받는 지시와 보안 지적의 처리가 달라진다.
+func TestReplayIdentity_ChangesWhenObservationEnds(t *testing.T) {
+	const reviewers = "agent: {command: [a]}\nreviewer: {command: [r]}\n"
+	day := func(d int) time.Time { return time.Date(2027, 1, d, 0, 0, 0, 0, time.Local) }
+	for _, c := range []struct {
+		name, config string
+		same         bool
+	}{
+		{"관찰 기한이 있음", reviewers + "second_reviewer: {command: [s], observe_until: \"2027-01-05\"}\n", false},
+		{"관찰 기한이 없음", reviewers + "second_reviewer: {command: [s]}\n", true},
+	} {
+		cfg := writeFile(t, filepath.Join(t.TempDir(), "f.yaml"), c.config)
+		var got []string
+		for _, now := range []time.Time{day(4), day(5).Add(-time.Second), day(5), day(6)} {
+			sha, err := replayIdentityOf(cfg, false, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, sha)
+		}
+		if got[0] != got[1] || got[2] != got[3] || (got[1] == got[2]) != c.same {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
+// 명령도 지금 시각으로 정체를 센다. 지난 날을 적은 설정의 줄은 기한이 지난 정체로 남는다.
+func TestReplayRun_UsesTodayForObservation(t *testing.T) {
+	// 파일을 바꾸지 않아 리뷰까지 가지 않는다
+	f := newReplayFixture(t, "true", "reviewer: {command: [\"true\"]}\nsecond_reviewer: {command: [\"true\"], observe_until: \"2020-01-01\"}\n")
+	f.addCase("a", "", replayBody)
+	if out, err := f.run("-n", "1"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	before, err := replayIdentityOf(f.cfg, false, time.Date(2019, 1, 1, 0, 0, 0, 0, time.Local))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.results(); strings.Contains(got, before) || !strings.Contains(got, identityOf(t, f.cfg, false)) {
+		t.Errorf("관찰 중의 정체 %s\n%s", before, got)
 	}
 }
 

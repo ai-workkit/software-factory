@@ -618,9 +618,9 @@ func build(cfg config, root string, j *journal.Journal, logPrefix string) (pipel
 		if len(cfg.SecondReviewer.Command) == 0 {
 			return d, errors.New("second_reviewer.observe_until을 쓰려면 second_reviewer.command가 필요합니다")
 		}
-		t, err := time.ParseInLocation("2006-01-02", until, time.Local)
+		t, err := observeUntil(until)
 		if err != nil {
-			return d, fmt.Errorf("second_reviewer.observe_until %q는 YYYY-MM-DD 꼴이어야 합니다", until)
+			return d, err
 		}
 		d.SecondObserveUntil = t
 	}
@@ -635,6 +635,15 @@ func build(cfg config, root string, j *journal.Journal, logPrefix string) (pipel
 		d.Memory = localmd.Memory{Dir: abs(cfg.Memory.Dir, ""), MaxBytes: cfg.Memory.MaxBytes, Project: filepath.Base(root)}
 	}
 	return d, nil
+}
+
+// observeUntil은 second_reviewer.observe_until이 가리키는 날의 0시다. 이때부터 보안 지적을 막는다.
+func observeUntil(day string) (time.Time, error) {
+	t, err := time.ParseInLocation("2006-01-02", day, time.Local)
+	if err != nil {
+		return t, fmt.Errorf("second_reviewer.observe_until %q는 YYYY-MM-DD 꼴이어야 합니다", day)
+	}
+	return t, nil
 }
 
 // codexTrustCheck는 리뷰어나 명세 검사에 적은 codex exec 명령에 --skip-git-repo-check가 있는지 본다. key는 오류에 적을 설정 키다.

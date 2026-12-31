@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"software-factory/internal/pipeline"
 )
@@ -35,8 +36,8 @@ var replayDropKeys = []string{
 	"shadow_merge", "workspace_commit",
 }
 
-// replayIdentityOf는 설정 파일 cfgPath로 돌리는 재생의 정체(SHA-256)다. 정체의 원문은 어디에도 쓰지 않는다.
-func replayIdentityOf(cfgPath string, control bool) (sha string, err error) {
+// replayIdentityOf는 설정 파일 cfgPath로 now에 돌리는 재생의 정체(SHA-256)다. 정체의 원문은 어디에도 쓰지 않는다.
+func replayIdentityOf(cfgPath string, control bool, now time.Time) (sha string, err error) {
 	cfg, root, err := loadConfig(cfgPath) // 모르는 키나 읽지 못하는 값은 여기서 오류다
 	if err != nil {
 		return "", err
@@ -56,6 +57,14 @@ func replayIdentityOf(cfgPath string, control bool) (sha string, err error) {
 			}
 		}
 	}
+	observed := false
+	if until := cfg.SecondReviewer.ObserveUntil; until != "" {
+		end, err := observeUntil(until)
+		if err != nil {
+			return "", err
+		}
+		observed = !now.Before(end)
+	}
 	id := replayIdentity{V: 1, Config: raw, Memory: []replayPage{}, Instructions: pipeline.Instructions(pipeline.InstructionOptions{
 		Control:        control,
 		SpecCheck:      len(cfg.SpecCheck.Command) > 0,
@@ -63,6 +72,7 @@ func replayIdentityOf(cfgPath string, control bool) (sha string, err error) {
 		Review:         len(cfg.Reviewer.Command) > 0,
 		ReviewCriteria: cfg.Reviewer.Criteria,
 		SecondReview:   len(cfg.SecondReviewer.Command) > 0,
+		SecondObserved: observed,
 	})}
 	// 대조 지시는 문맥을 읽지 않는다.
 	if cfg.Memory.Dir != "" && !control {

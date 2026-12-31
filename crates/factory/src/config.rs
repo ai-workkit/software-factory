@@ -14,6 +14,7 @@ use regex::Regex;
 use crate::judge::address::credentials;
 use crate::judge::answer::{DEFAULT_LIMIT_PATTERNS, DEFAULT_TRANSIENT_PATTERNS};
 use crate::judge::paths::{check_rule, CONFIG_PATH};
+use crate::judge::prompt::InstructionOptions;
 
 /// `checks_full_every`를 적지 않았을 때의 날수다.
 const DEFAULT_FULL_EVERY: i64 = 7;
@@ -994,23 +995,42 @@ impl ProjectConfig {
             return wrong("second_reviewer를 쓰려면 reviewer.command가 필요합니다 (첫 리뷰어가 승인한 뒤에 돕니다)");
         }
         codex_trust_check("second_reviewer.command", &second.command)?;
-        let mut observe_until = None;
-        if !second.observe_until.is_empty() {
-            if second.command.is_empty() {
-                return wrong(
-                    "second_reviewer.observe_until을 쓰려면 second_reviewer.command가 필요합니다",
-                );
-            }
-            observe_until = day(&second.observe_until);
-            if observe_until.is_none() {
-                let until = quote(&second.observe_until);
-                return wrong(format!(
-                    "second_reviewer.observe_until {until}는 YYYY-MM-DD 꼴이어야 합니다"
-                ));
-            }
+        if second.command.is_empty() && !second.observe_until.is_empty() {
+            return wrong(
+                "second_reviewer.observe_until을 쓰려면 second_reviewer.command가 필요합니다",
+            );
         }
+        let observe_until = self.observe_until()?;
         codex_trust_check("spec_check.command", &self.spec_check.command)?;
         Ok(observe_until)
+    }
+
+    fn observe_until(&self) -> Result<Option<Date>, ConfigError> {
+        let until = self.second_reviewer.observe_until.as_str();
+        match day(until) {
+            None if !until.is_empty() => wrong(format!(
+                "second_reviewer.observe_until {}는 YYYY-MM-DD 꼴이어야 합니다",
+                quote(until)
+            )),
+            day => Ok(day),
+        }
+    }
+
+    /// 이 설정으로 `today`에 돌리는 재생에서 어떤 지시가 에이전트에게 가는지다.
+    pub fn instruction_options(
+        &self,
+        control: bool,
+        today: Date,
+    ) -> Result<InstructionOptions, ConfigError> {
+        Ok(InstructionOptions {
+            spec_check: !self.spec_check.command.is_empty(),
+            control,
+            ask_questions: self.agent.ask_questions,
+            review: !self.reviewer.command.is_empty(),
+            review_criteria: self.reviewer.criteria,
+            second_review: !self.second_reviewer.command.is_empty(),
+            second_observed: self.observe_until()?.is_some_and(|until| today >= until),
+        })
     }
 }
 

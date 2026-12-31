@@ -15,8 +15,10 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::LazyLock;
 
+use factory::config::ProjectConfig;
 use factory::core::Cause;
 use factory::io::replay as files;
+use factory::judge::replay::identity;
 use parity::journal::{built_from, compare, Dump, Side};
 use parity::pair::{compare_text, read_allowed, settle, Difference};
 use regex::Regex;
@@ -750,6 +752,31 @@ fn finished_cells_are_not_run_again() {
     f.run(&["-n", "1", "-only", "a"]);
     assert_eq!(f.calls(), 6);
     assert!(f.results().contains(",published,dev,2,"));
+}
+
+/// 명령도 오늘로 정체를 센다. 지난 날을 적은 설정의 줄은 관찰 기한이 지난 정체로 남는다.
+#[test]
+fn today_decides_whether_observation_has_ended() {
+    let reviewers = concat!(
+        "reviewer: {command: [\"true\"]}\n",
+        "second_reviewer: {command: [\"true\"], observe_until: \"2020-01-01\"}\n"
+    );
+    // 파일을 바꾸지 않아 리뷰까지 가지 않는다
+    let f = Fixture::new("true", reviewers);
+    f.case("a", "", BODY);
+    f.run(&["-n", "1"]);
+    let raw = read(f.dir.0.join("factory.yaml"));
+    let config = ProjectConfig::parse("factory.yaml", &raw).unwrap();
+    let on = |day: &str| {
+        let options = config.instruction_options(false, day.parse().unwrap());
+        identity(&raw, options.unwrap(), &[], &[]).unwrap()
+    };
+    let (observing, ended) = (on("2019-12-31"), on("2020-01-01"));
+    let results = f.results();
+    assert!(
+        results.contains(&ended) && !results.contains(&observing),
+        "관찰 중 {observing}, 끝남 {ended}\n{results}"
+    );
 }
 
 #[test]

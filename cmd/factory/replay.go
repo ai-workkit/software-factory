@@ -127,7 +127,7 @@ func replayRun(ctx context.Context, cfgPath string, args []string, out io.Writer
 	if err != nil {
 		return err
 	}
-	identity, err := replayIdentityOf(o.config, o.control)
+	identity, err := replayIdentityOf(o.config, o.control, time.Now())
 	if err != nil {
 		return err
 	}
