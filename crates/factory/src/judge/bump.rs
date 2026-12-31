@@ -19,6 +19,7 @@ const MANIFEST: &str = "go.mod";
 const LOCK: &str = "go.sum";
 /// osv-scanner가 `go.mod`의 `go` 줄을 적는 이름이다.
 const STDLIB: &str = "stdlib";
+const INCOMPATIBLE: &str = "+incompatible";
 
 const MODULE_CHARS: &str = r"[A-Za-z0-9][A-Za-z0-9._~/-]*";
 static MODULE: LazyLock<Regex> = LazyLock::new(|| re(&format!("^{MODULE_CHARS}$")));
@@ -94,18 +95,21 @@ struct Vulnerability {
 
 #[derive(Deserialize)]
 struct Affected {
-    package: Name,
+    /// 커밋으로만 적은 항목에는 없을 수 있다
+    package: Option<Name>,
     #[serde(default)]
     ranges: Vec<Range>,
 }
 
 #[derive(Deserialize)]
 struct Range {
+    #[serde(default, rename = "type")]
+    kind: String,
     #[serde(default)]
     events: Vec<Event>,
 }
 
-/// 하나에 하나만 적혀 있다. 커밋으로 적은 범위(`GIT`)의 값은 버전으로 읽히지 않는다.
+/// 하나에 하나만 적혀 있다.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Event {
@@ -176,12 +180,17 @@ fn read_package(path: &str, p: &Package) -> Result<Option<Found>, String> {
         }
     }
     let written = |v: &str| format!("v{}", v.trim_start_matches('v'));
+    let (from, mut to) = (written(&p.package.version), written(to));
+    // `/vN` 없이 메이저 2를 넘은 모듈이다. 고친 버전에는 적혀 있지 않지만 `go.mod`는 붙은 것만 받는다
+    if from.ends_with(INCOMPATIBLE) && !to.ends_with(INCOMPATIBLE) {
+        to += INCOMPATIBLE;
+    }
     Ok(Some(Found::Raise {
         bump: Bump {
             manifest: path.to_string(),
             module: name.clone(),
-            from: written(&p.package.version),
-            to: written(to),
+            from,
+            to,
         },
         advisories,
     }))
@@ -189,9 +198,12 @@ fn read_package(path: &str, p: &Package) -> Result<Option<Found>, String> {
 
 /// `now`보다 높은 고친 버전 가운데 적힌 취약점 어느 것에도 걸리지 않는 가장 낮은 것이다.
 fn fixed_version<'a>(name: &str, now: &Version, found: &'a [Vulnerability]) -> Option<&'a str> {
+    let names = |a: &&Affected| a.package.as_ref().is_some_and(|p| p.name == name);
     let ranges = |v: &'a Vulnerability| {
-        let mine = v.affected.iter().filter(|a| a.package.name == name);
-        mine.flat_map(|a| &a.ranges)
+        let mine = v.affected.iter().filter(names);
+        let ranges = mine.flat_map(|a| &a.ranges);
+        // 커밋으로 적은 범위다. 처음을 뜻하는 `0`이 버전으로 읽히면 모든 버전이 취약해진다
+        ranges.filter(|r| r.kind != "GIT")
     };
     let all: Vec<&Range> = found.iter().flat_map(ranges).collect();
     let fixes = all.iter().flat_map(|r| &r.events);

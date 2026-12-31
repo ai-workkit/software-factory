@@ -142,6 +142,58 @@ fn versions_follow_the_ranges() {
     }
 }
 
+/// 메이저 2 이상인데 경로에 `/vN`이 없는 모듈은 Go가 `+incompatible`이 붙은 버전만 받는다. OSV는 이것을 적지 않는다.
+#[test]
+fn an_incompatible_version_stays_incompatible() {
+    for fixed in ["24.0.9", "24.0.9+incompatible"] {
+        let events = [json!([{"introduced": "0"}, {"fixed": fixed}])];
+        let text = report("go.mod", "example.com/x", "24.0.7+incompatible", &events);
+        let found = read_report(&text, "").unwrap();
+        let [Found::Raise { bump, advisories }] = &found[..] else {
+            panic!("{found:?}");
+        };
+        assert_eq!(bump.from, "v24.0.7+incompatible");
+        assert_eq!(bump.to, "v24.0.9+incompatible");
+        let body = bump.body("main", advisories);
+        assert_eq!(read_task(&bump.title(), &body), Ok(Some(bump.clone())));
+        let raised = bump.apply("require example.com/x v24.0.7+incompatible\n");
+        assert_eq!(
+            raised.unwrap(),
+            "require example.com/x v24.0.9+incompatible\n"
+        );
+    }
+}
+
+/// 커밋 범위(`GIT`)의 `0`은 버전이 아니고, `package`는 없을 수 있다. 둘은 판정에 쓰지 않는다.
+#[test]
+fn commit_ranges_and_nameless_entries_do_not_decide() {
+    let semver = json!({"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.1.0"}]});
+    let git = json!({"type": "GIT", "repo": "https://example.com/x", "events": [{"introduced": "0"}, {"fixed": "0a1b2c3d"}]});
+    let named = |ranges: &[&Value]| json!({"package": {"name": "example.com/x", "ecosystem": "Go"}, "ranges": ranges});
+    let nameless = |ranges: &[&Value]| json!({"ranges": ranges});
+    let known = json!({"id": "X-0", "affected": [named(&[&semver])]});
+    for (affected, raises) in [
+        (vec![named(&[&semver, &git])], true),
+        (vec![named(&[&semver]), nameless(&[&git])], true),
+        // 남는 범위가 없는 취약점은 무엇이 벗어나는지 모른다
+        (vec![named(&[&git])], false),
+        (vec![nameless(&[&git])], false),
+        (vec![nameless(&[&semver])], false),
+    ] {
+        let found = json!([known, {"id": "X-1", "affected": affected}]);
+        let package = json!({"package": {"name": "example.com/x", "version": "1.0.0", "ecosystem": "Go"}, "vulnerabilities": found});
+        let text = json!({"results": [{"source": {"path": "go.mod"}, "packages": [package]}]});
+        let found = read_report(&text.to_string(), "").unwrap();
+        match &found[..] {
+            [Found::Raise { bump, .. }] if raises => assert_eq!(bump.to, "v1.1.0"),
+            [Found::Skipped { why, .. }] if !raises => {
+                assert!(why.contains("고친 버전이 없습니다"), "{why}");
+            }
+            other => panic!("{affected:?}: {other:?}"),
+        }
+    }
+}
+
 /// 점검 결과의 글은 일감 본문과 경로가 되므로 다루지 않는 글자가 있으면 쓰지 않는다.
 #[test]
 fn names_from_the_report_are_checked() {
