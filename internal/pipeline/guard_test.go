@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"software-factory/internal/core"
@@ -155,25 +156,33 @@ func TestRun_ReviewerSeesOnlyPromptInEmptyDir(t *testing.T) {
 	}
 }
 
+// 가짜 시계로 돌아(timeoutverify_test.go) 준비가 느려도 상한은 에이전트가 도는 중에 온다.
 func TestRun_TimeLimitEscalates(t *testing.T) {
 	t.Parallel()
-	d, f := setup(t, ready("T-1"))
-	d.MaxDuration = 50 * time.Millisecond
-	d.Agent = core.AgentFunc(func(ctx context.Context, _, _ string) (string, error) {
-		<-ctx.Done()
-		return "", ctx.Err()
-	})
+	synctest.Test(t, func(t *testing.T) {
+		d, f := setup(t, ready("T-1"))
+		d.MaxDuration = testTimeout
+		reached := false
+		d.Agent = core.AgentFunc(func(ctx context.Context, _, _ string) (string, error) {
+			reached = true
+			<-ctx.Done()
+			return "", ctx.Err()
+		})
 
-	res, err := Run(context.Background(), d, "T-1")
-	if err != nil || res.Outcome != core.OutcomeEscalated || !strings.Contains(res.Detail, "시간 상한") {
-		t.Fatalf("결과 = %+v, 오류 = %v", res, err)
-	}
-	if c := f.tracker.comments["T-1"]; len(c) != 1 {
-		t.Errorf("시간 상한 뒤 코멘트 = %v", c)
-	}
-	if runs, _ := d.Journal.Unfinished(); len(runs) != 0 {
-		t.Errorf("닫히지 않은 실행이 남음: %+v", runs)
-	}
+		res, err := Run(context.Background(), d, "T-1")
+		if err != nil || res.Outcome != core.OutcomeEscalated || !strings.Contains(res.Detail, "시간 상한") {
+			t.Fatalf("결과 = %+v, 오류 = %v", res, err)
+		}
+		if c := f.tracker.comments["T-1"]; len(c) != 1 {
+			t.Errorf("시간 상한 뒤 코멘트 = %v", c)
+		}
+		if !reached {
+			t.Error("에이전트에 닿기 전에 상한이 와서 도는 에이전트를 멈추는지 보지 못함")
+		}
+		if runs, _ := d.Journal.Unfinished(); len(runs) != 0 {
+			t.Errorf("닫히지 않은 실행이 남음: %+v", runs)
+		}
+	})
 }
 
 func TestResume_ContinuesAfterPushWithoutRedoingWork(t *testing.T) {

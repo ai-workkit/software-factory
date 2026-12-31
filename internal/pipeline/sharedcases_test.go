@@ -699,6 +699,7 @@ func TestCheckFingerprint_SharedCases(t *testing.T) {
 
 // poll이 준비된 일감을 보는 차례다. 완료 조건이 없는 일감이라 접수하지 않고 알림만 남는다.
 func TestReadyOrder_SharedCases(t *testing.T) {
+	t.Parallel()
 	type orderCase struct {
 		Tasks []struct {
 			ID       string `json:"id"`
@@ -739,6 +740,7 @@ func (p *askedPublisher) ChangesRequested(_ context.Context, task, _ string, _ t
 }
 
 func TestReworkCandidates_SharedCases(t *testing.T) {
+	t.Parallel()
 	type candidateCase struct {
 		Review     []string `json:"in_review"`
 		Unfinished []string `json:"unfinished"`
@@ -770,6 +772,7 @@ func TestReworkCandidates_SharedCases(t *testing.T) {
 }
 
 func TestCIRework_SharedCases(t *testing.T) {
+	t.Parallel()
 	type ciCase struct {
 		Name    string   `json:"name"`
 		Max     int      `json:"max"`
@@ -810,6 +813,7 @@ func TestCIRework_SharedCases(t *testing.T) {
 var waitedDays = regexp.MustCompile(`검토 요청이 (-?\d+)일째`)
 
 func TestReminder_SharedCases(t *testing.T) {
+	t.Parallel()
 	type reminderCase struct {
 		Name      string     `json:"name"`
 		Published time.Time  `json:"published"`

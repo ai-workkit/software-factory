@@ -112,6 +112,7 @@ func TestInstructions_NamesFollowOptions(t *testing.T) {
 
 // 대조 지시는 문맥을 읽지 않는다. 재작업에는 쓰지 않는다.
 func TestInstructions_ControlArmInPipeline(t *testing.T) {
+	t.Parallel()
 	d, f := setup(t, ready("T-1"))
 	d.ControlArm = true
 	f.dropped = []string{"뺀페이지"} // 문맥을 읽으면 검토 요청 본문에 남는 이름이다
