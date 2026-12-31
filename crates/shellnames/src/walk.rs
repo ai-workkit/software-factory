@@ -1,6 +1,7 @@
 //! 파서가 만든 구문 트리를 깊이 먼저로 훑어 명령 호출과 함수 정의를 순서대로 모은다.
 //! brush-parser는 낱말 안의 `$(...)`, 백틱, 산술식을 글로 남겨 두므로 여기서 다시 읽는다.
 
+use crate::depth::arithmetic_too_deep;
 use crate::wrapper::Arg;
 use brush_parser::ast::{
     AndOr, AndOrList, AssignmentValue, Command, CommandPrefixOrSuffixItem, CompoundCommand,
@@ -302,7 +303,7 @@ impl Walker {
             rest = &body[end + 1..];
         }
         flat.push_str(rest);
-        arithmetic::parse(&flat).is_ok()
+        !arithmetic_too_deep(&flat) && arithmetic::parse(&flat).is_ok()
     }
 
     /// `${x:-$(cmd)}`처럼 매개변수 확장 안에 든 글을 읽는다. POSIX에 없는 꼴은 POSIX로 읽지 않는다.
