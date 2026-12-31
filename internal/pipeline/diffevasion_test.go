@@ -197,7 +197,7 @@ func TestRun_DiffNotationDoesNotHideChanges(t *testing.T) {
 	}
 }
 
-// 팩토리를 돌리는 사람의 git 설정이 diff의 표기를 바꿔도 판정은 같다. 환경변수를 바꾸므로 나란히 돌리지 않는다.
+// 팩토리를 돌리는 사람의 git 설정이 diff의 표기를 바꿔도 판정은 같다. 환경변수를 바꾸므로 다른 테스트와는 나란히 돌리지 않는다.
 func TestRun_GitConfigDoesNotChangeTheVerdict(t *testing.T) {
 	settings := [][2]string{
 		{"diff.renames", "false"}, {"diff.noprefix", "true"}, {"diff.external", "false"}, {"color.ui", "always"},
@@ -210,7 +210,11 @@ func TestRun_GitConfigDoesNotChangeTheVerdict(t *testing.T) {
 		t.Setenv("GIT_CONFIG_VALUE_"+n, s[1])
 	}
 	for _, name := range []string{"테스트를 테스트가 아닌 경로로 옮김", "테스트를 다른 테스트 경로로 옮김", "이진 파일에 비밀값", "다른 글로 바꿔 보이는 속성이 붙은 파일에 비밀값"} {
-		t.Run(name, func(t *testing.T) { evasions[name].run(t) })
+		// t.Setenv의 값은 병렬 하위 테스트까지 끝난 뒤 되돌려지고, 그동안 다른 테스트는 돌지 않는다
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			evasions[name].run(t)
+		})
 	}
 }
 
