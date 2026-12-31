@@ -1441,6 +1441,10 @@ mod tests {
     /// 준비 폴더에 직접 놓고 본다. Go `TestSetupWith_StopsAtLinkedFolderBeforeSetup`.
     #[test]
     fn a_linked_folder_before_setup_stops_the_read() {
+        // 이 컴퓨터의 git 설정(서명, 훅 등)을 읽지 않는다. 이 바이너리에서 git을 부르는 테스트는 이것뿐이다
+        for name in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
+            std::env::set_var(name, "/dev/null");
+        }
         let dir = std::env::temp_dir().join(format!("factory-setup-link-{}", unique()));
         let (source, outside) = (dir.join("source"), dir.join("outside"));
         for made in [&source, &outside] {
