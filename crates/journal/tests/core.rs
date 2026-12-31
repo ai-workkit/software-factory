@@ -7,6 +7,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::Once;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1125,6 +1126,23 @@ fn write_config(project: &Path, repo: &str, agent: &str) -> String {
     path.to_str().unwrap().to_string()
 }
 
+/// 이 테스트와 Go `factory`가 돌리는 git이 사용자 설정(서명, 훅 등)을 읽지 않고 커밋할 수 있게 한다.
+fn isolate_git() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        for (name, value) in [
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_SYSTEM", "/dev/null"),
+            ("GIT_AUTHOR_NAME", "t"),
+            ("GIT_AUTHOR_EMAIL", "t@example.com"),
+            ("GIT_COMMITTER_NAME", "t"),
+            ("GIT_COMMITTER_EMAIL", "t@example.com"),
+        ] {
+            std::env::set_var(name, value);
+        }
+    });
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .args(args)
@@ -1136,6 +1154,7 @@ fn git(dir: &Path, args: &[&str]) {
 
 /// 가짜 에이전트로 도는 프로젝트를 만들고 설정 파일의 경로를 돌려준다.
 fn go_project(project: &Path, tasks: &[&str]) -> String {
+    isolate_git();
     let target = project.join("target");
     fs::create_dir_all(&target).unwrap();
     fs::create_dir_all(project.join("tasks")).unwrap();

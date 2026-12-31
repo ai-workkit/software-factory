@@ -126,6 +126,31 @@ fn read_head<'a>(block: &[&'a str]) -> Head<'a> {
     }
 }
 
+/// `file`에서 지운 줄과 더한 줄이다. 줄 말고 다른 것(만들기, 지우기, 이름, 모드)이 바뀌었거나 읽지 못하면 `None`이다.
+pub(super) fn line_edits<'a>(diff: &'a str, file: &str) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
+    let heads = heads(diff);
+    let at = heads.iter().position(|h| h.from == file)?;
+    let head = &heads[at];
+    if head.renamed || head.created || head.deleted || head.to != file {
+        return None;
+    }
+    let (mut removed, mut added) = (Vec::new(), Vec::new());
+    let mut files = 0;
+    for (kind, line) in lines(diff) {
+        files += usize::from(kind == Kind::File);
+        if files != at + 1 {
+            continue;
+        }
+        match kind {
+            Kind::Removed => removed.push(&line[1..]),
+            Kind::Added => added.push(&line[1..]),
+            Kind::Other if line.starts_with("old mode ") => return None,
+            _ => {}
+        }
+    }
+    Some((removed, added))
+}
+
 /// git이 머리 줄에 적는 꼴이다. 앞에 붙는 글자는 따옴표 안에 들어간다.
 fn prefixed(prefix: &str, name: &str) -> String {
     match name.strip_prefix('"') {

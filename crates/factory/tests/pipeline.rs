@@ -23,6 +23,7 @@ use factory::io::runner::Host;
 use factory::io::state::{PromptDir, StateFile};
 use factory::io::workspace::{branch_for, RepoRef};
 use factory::judge::answer::Ending;
+use factory::judge::bump::Bump;
 use factory::judge::outgoing::{Masked, Masker, Secrets};
 use factory::judge::paths::DEFAULT_PROTECTED;
 use factory::judge::prompt::SECURITY_MARK;
@@ -1652,6 +1653,113 @@ fn a_rework_with_a_note_definition_calls_no_agent() {
         assert_eq!(r.outcome, Some(Outcome::Blocked), "{asked:?}: {r:?}");
         assert!(r.detail.as_str().contains("각주 정의"), "{r:?}");
     }
+}
+
+const GO_MOD: &str = "module example.com/app\n\ngo 1.24\n\nrequire (\n\texample.com/a v1.0.0\n\texample.com/b v1.0.0\n)\n";
+
+/// `example.com/a`를 `v1.0.1`로 올리는 일감이 있는 레포다. `setup`은 준비 명령이고 `go.mod`를 바꾸면 다시 돈다.
+fn bump_lab(setup: &str) -> Lab {
+    let config = format!(
+        "setup:\n  - {setup}\nverify:\n  - grep -q 'a v1.0.1' go.mod\nrefresh_setup_on: [go.mod, go.sum, app.txt]\n"
+    );
+    let lab = Lab::new(&[
+        (".factory.yaml", &config),
+        ("go.mod", GO_MOD),
+        ("go.sum", "a v1.0.0\n"),
+        ("app.txt", "처음\n"),
+    ]);
+    let bump = Bump {
+        manifest: "go.mod".into(),
+        module: "example.com/a".into(),
+        from: "v1.0.0".into(),
+        to: "v1.0.1".into(),
+    };
+    lab.edit(|t| {
+        t.title = bump.title();
+        t.body = bump.body("main", &["X-1".into()]);
+    });
+    lab
+}
+
+/// 부르면 안 되는 에이전트다. 구현, 리뷰, 명세 검사 모두에 둔다.
+fn no_agent() -> Arc<Bot> {
+    Bot::new(|_, _, _, _| panic!("에이전트를 부름"))
+}
+
+/// 준비 명령이 버전 말고 다른 것을 고치면 올리지 않는다. 일감의 범위가 넓어도 같다.
+#[test]
+fn a_bump_refuses_anything_but_the_version() {
+    let tidy = "if grep -q 'a v1.0.1' go.mod; then";
+    for (setup, stray) in [
+        ("echo a v1.0.1 > go.sum; fi", ""),
+        (
+            "sed -i.bak 's/b v1.0.0/b v1.2.0/' go.mod && rm go.mod.bak; fi",
+            "go.mod",
+        ),
+        ("echo '// 글' >> go.mod; fi", "go.mod"),
+        ("echo 고침 > app.txt; fi", "app.txt"),
+    ] {
+        let lab = bump_lab(&format!("\"{tidy} {setup}\""));
+        lab.edit(|t| t.body = t.body.replace("`go.mod`, `go.sum`", "`*`"));
+        let mut d = lab.deps(&no_agent(), &[]);
+        d.spec_checker = Some(no_agent());
+        if stray.is_empty() {
+            assert_eq!(ended(&d, Outcome::Published), "");
+            let opened = lab.world.opened.lock().unwrap();
+            assert!(opened[0].body.as_str().contains("에이전트를 부르지 않고"));
+            continue;
+        }
+        let detail = ended(&d, Outcome::Escalated);
+        let want = format!("버전 말고 다른 것이 바뀌어 멈췄습니다: `{stray}`");
+        assert!(detail.contains(&want), "{setup}: {detail}");
+        assert_eq!(lab.end(), ["escalated|out_of_scope|1"]);
+        assert!(!lab.pushed(), "{setup}");
+    }
+}
+
+/// 고칠 수 없는 버전 올리기는 에이전트에게 넘기지 않고 멈춘다.
+#[test]
+fn a_bump_that_cannot_be_applied_calls_no_agent() {
+    type Edit = fn(&mut Task);
+    let stale: Edit = |t| t.body = t.body.replace("`v1.0.0` →", "`v0.9.0` →");
+    let gone: Edit = |t| t.body = t.body.replace("`go.mod`", "`web/go.mod`");
+    let unread: Edit = |t| t.body = BODY.into();
+    for (change, why) in [
+        (stale, "점검을 다시 돌려 주세요"),
+        (gone, "파일이 없습니다"),
+        (unread, "목록 항목 하나가"),
+    ] {
+        let lab = bump_lab("\"true\"");
+        lab.edit(change);
+        let detail = ended(&lab.deps(&no_agent(), &[]), Outcome::Blocked);
+        assert!(detail.contains(why), "{detail}");
+        assert!(!lab.pushed());
+    }
+}
+
+/// 검증에 실패한 버전 올리기는 다시 해도 같으므로 한 번만 하고 사람에게 넘긴다.
+#[test]
+fn a_bump_that_fails_verification_is_not_tried_again() {
+    let lab = bump_lab("\"true\"");
+    lab.edit(|t| t.body = t.body.replace("v1.0.1", "v1.0.2"));
+    let detail = ended(&lab.deps(&no_agent(), &[]), Outcome::Escalated);
+    assert!(detail.contains("1번 구현했지만"), "{detail}");
+    assert_eq!(lab.end(), ["escalated|verify_exhausted|1"]);
+    assert!(!lab.pushed());
+}
+
+/// 올린 버전 올리기에 사람이 수정을 요청하면 에이전트를 부르지 않고 사람에게 넘긴다.
+#[test]
+fn a_rework_of_a_bump_calls_no_agent() {
+    let lab = bump_lab("\"true\"");
+    let d = lab.deps(&no_agent(), &[]);
+    ended(&d, Outcome::Published);
+    let head = lab.head();
+    lab.ask("다른 버전으로 올려 주세요");
+    let r = polled(&d).remove("T-1").unwrap();
+    assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
+    assert!(r.detail.as_str().contains("사람이 고치거나"), "{r:?}");
+    assert_eq!(lab.head(), head);
 }
 
 /// 결함 일감은 바뀐 테스트가 고치기 전 코드에서 실패해야 올린다.
