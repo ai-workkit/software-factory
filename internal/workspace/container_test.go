@@ -22,7 +22,7 @@ func TestVerifyAndSetup_UseNewFolders(t *testing.T) {
 		ConfigPath: "setup:\n  - pwd >> " + ran + "\nverify:\n  - pwd >> " + ran + "\nrefresh_setup_on: [deps.txt]\n",
 		"deps.txt": "v1\n",
 	})
-	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "n", false)
+	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "n", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func wantMismatch(t *testing.T, w *Workspace) {
 func preparedContainer(t *testing.T, box runner.Docker) *Workspace {
 	t.Helper()
 	ctx := context.Background()
-	w, err := Prepare(ctx, box, containerRepo(t), "main", t.TempDir(), "c", false)
+	w, err := Prepare(ctx, box, containerRepo(t), "main", t.TempDir(), "c", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestPrepare_NoGCInTree(t *testing.T) {
 	}
 	remote := remoteRepo(t, files)
 	t.Setenv("GIT_CONFIG_GLOBAL", config)
-	w, err := Prepare(context.Background(), runner.Host{}, remote, "main", t.TempDir(), "g", false)
+	w, err := Prepare(context.Background(), runner.Host{}, remote, "main", t.TempDir(), "g", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}

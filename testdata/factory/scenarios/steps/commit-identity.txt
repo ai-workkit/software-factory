@@ -1,0 +1,27 @@
+# 커밋 메일을 검사하는 전역 훅이 있으면 작업 사본의 첫 커밋이 막히고, 그 까닭이 출력, 저널, 알림, 일감, 실행 기록에 남는다. workspace_commit에 적은 계정이면 지난다
+env GIT_CONFIG_GLOBAL=<폴더>/gitconfig
+sh mkdir hooks && printf '#!/bin/sh\nfor who in "$(git var GIT_AUTHOR_IDENT)" "$(git var GIT_COMMITTER_IDENT)" "<$(git config user.email)> "; do\n  case "$who" in *"<bot@example.com> "*) ;; *) echo "허락하지 않은 커밋 메일" >&2; exit 1 ;; esac\ndone\n' > hooks/pre-commit && chmod 755 hooks/pre-commit && git config -f gitconfig core.hooksPath "$PWD/hooks"
+sh sh task.sh a T-1 "훅이 막는 계정" high
+factory 1 -c p/a/factory.yaml run T-1
+sees 허락하지 않은 커밋 메일
+sql SELECT count(*) = 1 FROM runs WHERE outcome = 'failed' AND cause = 'error' AND detail LIKE '%허락하지 않은 커밋 메일%'
+sh grep -q '허락하지 않은 커밋 메일' p/a/.factory/notify.log
+sh grep -q '허락하지 않은 커밋 메일' p/a/tasks/T-1.md
+sh grep -rq '허락하지 않은 커밋 메일' p/a/memory/runs
+# 막힌 커밋의 오류 글에는 설정한 계정이 없다. 그 글은 일감 코멘트로도 나간다
+hides blocked@example.com
+sh cp p/a/factory.yaml plain.yaml && echo 'workspace_commit: {email: blocked@example.com}' >> p/a/factory.yaml
+sh sh task.sh a T-2 "훅이 막는 설정" high
+factory 1 -c p/a/factory.yaml run T-2
+sees 허락하지 않은 커밋 메일
+sh ! grep -rq blocked@example.com p/a/tasks p/a/memory p/a/.factory/notify.log
+# 셸의 GIT_AUTHOR_*와 GIT_COMMITTER_*가 있어도 적은 계정이 앞선다. 올리는 커밋의 계정은 그대로다
+sh cp plain.yaml p/a/factory.yaml && echo 'workspace_commit: {name: 작업 봇, email: bot@example.com}' >> p/a/factory.yaml
+sh sh task.sh a T-3 "허락한 계정" high
+factory 0 -c p/a/factory.yaml run T-3
+sees T-3: published
+sh test "$(git -C p/a/.factory/work/T-3/tree log -1 --format='%an <%ae> %cn <%ce>')" = '작업 봇 <bot@example.com> 작업 봇 <bot@example.com>'
+sh test "$(git -C p/a/remote.git log -1 --format='%an <%ae> %cn <%ce>' factory/T-3)" = 't <t@example.com> t <t@example.com>'
+# 점검의 작업 사본도 같은 계정이다
+factory 0 -c p/a/factory.yaml scout
+sh test "$(git -C p/a/.factory/work/.scout/tree log -1 --format=%ae)" = bot@example.com

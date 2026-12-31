@@ -17,7 +17,7 @@ func refreshAfter(t *testing.T, files map[string]string, edit func(tree string))
 	t.Helper()
 	isolateGit(t)
 	ctx := context.Background()
-	w, err := Prepare(ctx, runner.Host{}, remoteRepo(t, files), "main", t.TempDir(), "l", false)
+	w, err := Prepare(ctx, runner.Host{}, remoteRepo(t, files), "main", t.TempDir(), "l", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestRefreshSetup_KeepsBaseLinkAndDeletion(t *testing.T) {
 	}
 	gitIn(t, src, "add", "-A")
 	gitIn(t, src, "commit", "--quiet", "-m", "link")
-	w, err := Prepare(ctx, runner.Host{}, src, "main", t.TempDir(), "k", false)
+	w, err := Prepare(ctx, runner.Host{}, src, "main", t.TempDir(), "k", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestSetupWith_StopsAtLinkedFolderBeforeSetup(t *testing.T) {
 	isolateGit(t)
 	ctx := context.Background()
 	remote := remoteRepo(t, map[string]string{ConfigPath: "verify:\n  - \"true\"\nrefresh_setup_on: [package.json]\n"})
-	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "s", false)
+	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "s", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestSetupStale_UnlistedDeclarationStops(t *testing.T) {
 	isolateGit(t)
 	ctx := context.Background()
 	remote := remoteRepo(t, map[string]string{ConfigPath: "verify:\n  - \"true\"\nrefresh_setup_on: [\"*.lock\"]\n"})
-	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "u", false)
+	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "u", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}

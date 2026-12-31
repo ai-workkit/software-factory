@@ -160,6 +160,8 @@ limits: {max_attempts: 3, max_minutes: 30, max_tasks_per_poll: 2, max_in_review:
 record: {prompt_max_bytes: 65536}
 # work_dir: 저널, 잠금, 일감 폴더를 두는 상태 폴더. 안 적으면 설정 파일 옆의 .factory. 상대 경로는 설정 파일이 있는 폴더 기준
 # record.prompt_max_bytes: 에이전트 단계마다 지시 글을 <상태 폴더>/prompts/<실행>-<시도>-<단계>.txt에 이 바이트까지 남긴다(넘으면 앞부분만, 끝에 …(잘림)). 비밀값은 가린다. 지우는 것은 사람 몫이다. 안 적거나 0이면 남기지 않음(지시 글의 해시는 늘 저널에 적는다)
+# workspace_commit: {name: 작업 봇, email: bot@example.com}  # 선택. 작업 사본의 첫 커밋에 적는 계정. 비운 칸은 factory, factory@localhost
+# workspace_commit: 커밋 메일을 검사하는 전역 git 훅이 있는 컴퓨터에서 그 훅이 받는 계정을 적는다 (docs/운영.md 「커밋을 막는 훅」). 올리는 커밋의 계정은 이 설정이 아니라 이 컴퓨터의 git 설정이다. 제어 문자, <, >, 앞뒤의 빈칸과 , : ; " ' \는 설정 오류
 ```
 
 - `reviewer.criteria: true`

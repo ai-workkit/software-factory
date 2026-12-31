@@ -18,7 +18,7 @@ func TestCollect_ReworkIgnoresBaseMovedSince(t *testing.T) {
 	ctx := context.Background()
 	remote, root := flowRemote(t), t.TempDir()
 
-	w, err := Prepare(ctx, runner.Host{}, remote, "main", root, "T-1", false)
+	w, err := Prepare(ctx, runner.Host{}, remote, "main", root, "T-1", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestCollect_ReworkIgnoresBaseMovedSince(t *testing.T) {
 	gitIn(t, other, "commit", "--quiet", "-m", "다른 변경")
 	gitIn(t, other, "push", "--quiet", "origin", "main")
 
-	again, err := Prepare(ctx, runner.Host{}, remote, "main", root, "T-1", false)
+	again, err := Prepare(ctx, runner.Host{}, remote, "main", root, "T-1", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestRefreshSetup_ReworkTakesOnlyRewritten(t *testing.T) {
 		".gitignore": "deps/\n", "app.txt": "a\n", "deps.txt": "v1\n", "extra.lock": "old\n",
 	})
 	root := t.TempDir()
-	w, err := Prepare(ctx, runner.Host{}, remote, "main", root, "T-1", false)
+	w, err := Prepare(ctx, runner.Host{}, remote, "main", root, "T-1", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestRefreshSetup_ReworkTakesOnlyRewritten(t *testing.T) {
 	gitIn(t, other, "commit", "--quiet", "-m", "다른 변경")
 	gitIn(t, other, "push", "--quiet", "origin", "main")
 
-	again, err := Prepare(ctx, runner.Host{}, remote, "main", root, "T-1", true)
+	again, err := Prepare(ctx, runner.Host{}, remote, "main", root, "T-1", true, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func pushToBase(t *testing.T, remote string, files map[string]string) {
 // firstAttemptPushed는 T-1의 첫 시도가 app.txt를 고쳐 작업 브랜치를 올린 상태를 만든다.
 func firstAttemptPushed(t *testing.T, remote, root string) {
 	t.Helper()
-	w, err := Prepare(context.Background(), runner.Host{}, remote, "main", root, "T-1", false)
+	w, err := Prepare(context.Background(), runner.Host{}, remote, "main", root, "T-1", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestRunSetup_ReworkAfterBaseChangedSetup(t *testing.T) {
 		ConfigPath:        "setup:\n  - sh scripts/boot.sh\nverify:\n  - test -f app.txt\n",
 		"scripts/boot.sh": "mkdir -p deps && echo ok > deps/x\n",
 	})
-	again, err := Prepare(context.Background(), runner.Host{}, remote, "main", root, "T-1", true)
+	again, err := Prepare(context.Background(), runner.Host{}, remote, "main", root, "T-1", true, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestRunVerifyOnBase_UsesBaseTipWhenBranchExists(t *testing.T) {
 	remote, root := remoteRepo(t, map[string]string{ConfigPath: "verify:\n  - test -f ok.flag\nverify_baseline: true\n", "app.txt": "a\n"}), t.TempDir()
 	firstAttemptPushed(t, remote, root)
 	pushToBase(t, remote, map[string]string{"ok.flag": "x\n"})
-	again, err := Prepare(context.Background(), runner.Host{}, remote, "main", root, "T-1", false)
+	again, err := Prepare(context.Background(), runner.Host{}, remote, "main", root, "T-1", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestRefreshSetup_UpdatesAgentTree(t *testing.T) {
 		ConfigPath:   "setup:\n  - mkdir -p deps && cp deps.txt deps/lib.txt\nverify:\n  - test -f deps/lib.txt\nrefresh_setup_on: [deps.txt]\n",
 		".gitignore": "deps/\n", "deps.txt": "v1\n",
 	})
-	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "T-1", false)
+	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "T-1", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestRefreshSetup_DoesNotFollowAgentSymlink(t *testing.T) {
 		ConfigPath:   "setup:\n  - mkdir -p deps && cp deps.txt deps/lib.txt\nverify:\n  - true\nrefresh_setup_on: [deps.txt]\n",
 		".gitignore": "deps\n", "deps.txt": "v1\n",
 	})
-	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "T-1", false)
+	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "T-1", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}

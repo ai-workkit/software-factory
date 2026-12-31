@@ -20,7 +20,7 @@ func TestPrepare_ThreatModelFromBase(t *testing.T) {
 		ConfigPath: "verify:\n  - true\nthreat_model: 위협.md\n",
 		"위협.md":    "# 위협\n받아들인 위험: 로컬 사용자\n",
 	})
-	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "t", false)
+	w, err := Prepare(ctx, runner.Host{}, remote, "main", t.TempDir(), "t", false, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,11 +49,11 @@ func TestPrepare_ThreatModelRefuses(t *testing.T) {
 		"별표":      {ConfigPath: "verify:\n  - true\nthreat_model: \"t*.md\"\n", "t*.md": "x\n"},
 		"끝의 /":    {ConfigPath: "verify:\n  - true\nthreat_model: t.md/\n", "t.md": "x\n"},
 	} {
-		if _, err := Prepare(ctx, runner.Host{}, remoteRepo(t, files), "main", t.TempDir(), "t", false); !errors.Is(err, ErrConfig) {
+		if _, err := Prepare(ctx, runner.Host{}, remoteRepo(t, files), "main", t.TempDir(), "t", false, Identity{}); !errors.Is(err, ErrConfig) {
 			t.Errorf("%s: 오류 = %v, 설정 오류여야 함", name, err)
 		}
 	}
-	w, err := Prepare(ctx, runner.Host{}, remoteRepo(t, map[string]string{ConfigPath: "verify:\n  - true\n"}), "main", t.TempDir(), "t", false)
+	w, err := Prepare(ctx, runner.Host{}, remoteRepo(t, map[string]string{ConfigPath: "verify:\n  - true\n"}), "main", t.TempDir(), "t", false, Identity{})
 	if err != nil || w.ThreatModel != "" {
 		t.Errorf("적지 않은 레포: ThreatModel = %q, 오류 = %v", w.ThreatModel, err)
 	}
@@ -70,7 +70,7 @@ func TestPrepare_ThreatModelNotRegularFile(t *testing.T) {
 		}
 		gitIn(t, src, "add", "-A")
 		gitIn(t, src, "commit", "--quiet", "-m", "files")
-		if _, err := Prepare(context.Background(), runner.Host{}, src, "main", t.TempDir(), "t", false); !errors.Is(err, ErrConfig) {
+		if _, err := Prepare(context.Background(), runner.Host{}, src, "main", t.TempDir(), "t", false, Identity{}); !errors.Is(err, ErrConfig) {
 			t.Errorf("%s: 오류 = %v, 설정 오류여야 함", path, err)
 		}
 	}
@@ -84,7 +84,7 @@ func TestPrepare_ThreatModelIgnoresWorkBranch(t *testing.T) {
 	writeFile(t, filepath.Join(src, "t.md"), "작업 브랜치의 글\n")
 	gitIn(t, src, "commit", "--quiet", "-a", "-m", "head")
 	gitIn(t, src, "checkout", "--quiet", "main")
-	w, err := Prepare(context.Background(), runner.Host{}, src, "main", t.TempDir(), "t", true)
+	w, err := Prepare(context.Background(), runner.Host{}, src, "main", t.TempDir(), "t", true, Identity{})
 	if err != nil {
 		t.Fatal(err)
 	}

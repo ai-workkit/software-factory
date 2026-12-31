@@ -19,6 +19,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use factory::config::WorkspaceCommit;
 use factory::io::agent::AgentCommand;
 use factory::io::runner::Host;
 use factory::io::state::StateFile;
@@ -625,6 +626,7 @@ fn github_deps(at: &Path, base: &str, log: Arc<Mutex<Vec<String>>>) -> Deps {
         repo: RepoRef {
             url: at.join("remote.git").to_str().unwrap().into(),
             base: "main".into(),
+            commit: WorkspaceCommit::default(),
         },
         work_root: state.join("work"),
         allowed_authors: Vec::new(),

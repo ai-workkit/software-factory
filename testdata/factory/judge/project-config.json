@@ -961,5 +961,134 @@
       "claude": [],
       "codex": []
     }
+  },
+  {
+    "name": "커밋 계정",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {name: 작업 봇, email: bot@example.com}\n",
+    "error": "",
+    "built": {
+      "state_dir": "<폴더>/.factory",
+      "secrets": [],
+      "max_attempts": 3,
+      "max_duration": "1h0m0s",
+      "max_cost_micros": 0,
+      "limit_patterns": [],
+      "transient_patterns": [],
+      "retries": 0,
+      "retry_delay": "1m0s",
+      "reviewers": [],
+      "observe_until": "",
+      "memory": "",
+      "cpus": "",
+      "claude": [],
+      "codex": [],
+      "commit_name": "작업 봇",
+      "commit_email": "bot@example.com"
+    }
+  },
+  {
+    "name": "이름만 적은 커밋 계정",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {name: \"Kim Jr.\"}\n",
+    "error": "",
+    "built": {
+      "state_dir": "<폴더>/.factory",
+      "secrets": [],
+      "max_attempts": 3,
+      "max_duration": "1h0m0s",
+      "max_cost_micros": 0,
+      "limit_patterns": [],
+      "transient_patterns": [],
+      "retries": 0,
+      "retry_delay": "1m0s",
+      "reviewers": [],
+      "observe_until": "",
+      "memory": "",
+      "cpus": "",
+      "claude": [],
+      "codex": [],
+      "commit_name": "Kim Jr."
+    }
+  },
+  {
+    "name": "null 커밋 계정",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: ~\n",
+    "error": "",
+    "built": {
+      "state_dir": "<폴더>/.factory",
+      "secrets": [],
+      "max_attempts": 3,
+      "max_duration": "1h0m0s",
+      "max_cost_micros": 0,
+      "limit_patterns": [],
+      "transient_patterns": [],
+      "retries": 0,
+      "retry_delay": "1m0s",
+      "reviewers": [],
+      "observe_until": "",
+      "memory": "",
+      "cpus": "",
+      "claude": [],
+      "codex": []
+    }
+  },
+  {
+    "name": "줄바꿈이 든 커밋 이름",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {name: \"a\\nb\"}\n",
+    "error": "workspace_commit.name \"a\\nb\"에 줄바꿈 같은 제어 문자나 <, >를 쓸 수 없습니다"
+  },
+  {
+    "name": "줄바꿈으로 설정을 더하려는 커밋 메일",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {email: \"a@example.com\\n[core]\\n\\thooksPath=x\"}\n",
+    "error": "workspace_commit.email \"a@example.com\\n[core]\\n\\thooksPath=x\"에 줄바꿈 같은 제어 문자나 <, >를 쓸 수 없습니다"
+  },
+  {
+    "name": "NUL이 든 커밋 메일",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {email: \"a@example.com\\0\"}\n",
+    "error": "workspace_commit.email \"a@example.com\\x00\"에 줄바꿈 같은 제어 문자나 <, >를 쓸 수 없습니다"
+  },
+  {
+    "name": "DEL이 든 커밋 이름",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {name: \"a\\x7fb\"}\n",
+    "error": "workspace_commit.name \"a\\x7fb\"에 줄바꿈 같은 제어 문자나 <, >를 쓸 수 없습니다"
+  },
+  {
+    "name": "꺾쇠가 든 커밋 이름",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {name: \"a <x@example.com>\"}\n",
+    "error": "workspace_commit.name \"a <x@example.com>\"에 줄바꿈 같은 제어 문자나 <, >를 쓸 수 없습니다"
+  },
+  {
+    "name": "꺾쇠가 든 커밋 메일",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {email: \"<a@example.com>\"}\n",
+    "error": "workspace_commit.email \"<a@example.com>\"에 줄바꿈 같은 제어 문자나 <, >를 쓸 수 없습니다"
+  },
+  {
+    "name": "앞에 빈칸이 있는 커밋 이름",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {name: \" a\"}\n",
+    "error": "workspace_commit.name \" a\"의 앞뒤에 빈칸이나 , : ; \" ' \\를 쓸 수 없습니다 (git이 지웁니다)"
+  },
+  {
+    "name": "빈칸뿐인 커밋 이름",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {name: \" \"}\n",
+    "error": "workspace_commit.name \" \"의 앞뒤에 빈칸이나 , : ; \" ' \\를 쓸 수 없습니다 (git이 지웁니다)"
+  },
+  {
+    "name": "쉼표로 끝나는 커밋 메일",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {email: \"a@example.com,\"}\n",
+    "error": "workspace_commit.email \"a@example.com,\"의 앞뒤에 빈칸이나 , : ; \" ' \\를 쓸 수 없습니다 (git이 지웁니다)"
+  },
+  {
+    "name": "작은따옴표로 싼 커밋 이름",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {name: \"'a'\"}\n",
+    "error": "workspace_commit.name \"'a'\"의 앞뒤에 빈칸이나 , : ; \" ' \\를 쓸 수 없습니다 (git이 지웁니다)"
+  },
+  {
+    "name": "역슬래시로 끝나는 커밋 이름",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {name: \"a\\\\\"}\n",
+    "error": "workspace_commit.name \"a\\\\\"의 앞뒤에 빈칸이나 , : ; \" ' \\를 쓸 수 없습니다 (git이 지웁니다)"
+  },
+  {
+    "name": "커밋 계정의 모르는 열쇠",
+    "text": "repo: {url: https://example.com/repo.git, base: main}\ntracker: {kind: localmd}\npublisher: {kind: local}\nnotifier: {kind: log}\nsandbox: {kind: host}\nagent: {command: [\"true\"]}\nworkspace_commit: {mail: a@example.com}\n",
+    "error": "factory.yaml: yaml: unmarshal errors:\n  line 7: field mail not found in type struct { Name string \"yaml:\\\"name\\\"\"; Email string \"yaml:\\\"email\\\"\" }"
   }
 ]

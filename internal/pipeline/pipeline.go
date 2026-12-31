@@ -62,6 +62,7 @@ type Deps struct {
 	RepoURL        string
 	Base           string
 	WorkRoot       string
+	CommitAs       workspace.Identity // 작업 사본의 첫 커밋에 적는 계정
 	MaxAttempts    int
 	MaxInReview    int           // 검토를 기다리는 일감이 이만큼이면 새 일감을 시작하지 않는다. 0이면 없음
 	MaxRunsPerDay  int           // 오늘(Now의 시간대로 0시부터) 시작한 실행이 이만큼이면 poll이 새 일감과 재작업을 시작하지 않는다. 0이면 없음
@@ -345,7 +346,7 @@ func (d Deps) implement(ctx context.Context, task core.Task, run int64, human st
 			w.ws, w.written = prepared, written // 시간 초과 뒤 검증이 읽는다
 		}
 	}()
-	ws, err := workspace.Prepare(ctx, d.Runner, d.RepoURL, d.Base, d.WorkRoot, task.ID, human != "")
+	ws, err := workspace.Prepare(ctx, d.Runner, d.RepoURL, d.Base, d.WorkRoot, task.ID, human != "", d.CommitAs)
 	if errors.Is(err, workspace.ErrConfig) {
 		return halted(0, core.OutcomeEscalated, core.CauseConfig, headEscalate, err.Error()), nil
 	}
@@ -1454,7 +1455,7 @@ const checkGrace = 10 * time.Minute
 // 같은 점검의 일감이 이미 열려 있으면 또 만들지 않는다. 맡길지는 사람이 정한다.
 // 기준선이 있으면 간격과 바뀐 경로에 따라 건너뛰고, 지난번과 같은 실패는 다음 전체 점검까지 일감 창구에 묻지 않는다.
 func Scout(ctx context.Context, d Deps) ([]CheckResult, error) {
-	ws, err := workspace.PrepareScout(ctx, d.Runner, d.RepoURL, d.Base, d.WorkRoot)
+	ws, err := workspace.PrepareScout(ctx, d.Runner, d.RepoURL, d.Base, d.WorkRoot, d.CommitAs)
 	if err != nil {
 		return nil, err
 	}

@@ -52,6 +52,9 @@ type sharedProjectConfig struct {
 	CPUs              string   `json:"cpus"`
 	Claude            []string `json:"claude"`
 	Codex             []string `json:"codex"`
+	// 적지 않은 작업 사본의 커밋 계정은 넣지 않는다
+	CommitName  string `json:"commit_name,omitempty"`
+	CommitEmail string `json:"commit_email,omitempty"`
 }
 
 func (c projectConfigCase) judge(t *testing.T) projectConfigCase {
@@ -86,6 +89,7 @@ func (c projectConfigCase) judge(t *testing.T) projectConfigCase {
 		LimitPatterns: list(cfg.Agent.LimitPatterns), TransientPatterns: list(cfg.Agent.TransientPatterns),
 		Retries: command.Retries, RetryDelay: command.RetryDelay.String(),
 		Reviewers: []string{}, Claude: list(claudeCommands(cfg)), Codex: list(codexCommands(cfg)),
+		CommitName: d.CommitAs.Name, CommitEmail: d.CommitAs.Email,
 	}
 	if built.Secrets == nil {
 		built.Secrets = []string{}

@@ -14,6 +14,7 @@ package workspace
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -142,17 +143,51 @@ func BranchFor(taskID string) string {
 	return "factory/" + Slug(taskID)
 }
 
+// Identity는 작업 사본의 첫 커밋에 적는 계정이다. 비운 칸은 defaultIdentity의 것을 쓴다.
+type Identity struct {
+	Name  string
+	Email string
+}
+
+var defaultIdentity = Identity{Name: "factory", Email: "factory@localhost"}
+
+// Check는 제어 문자와 git이 커밋에 적으면서 지우는 글자가 있는지 본다. 지우는 글자가 든 값은 적은 것과 다른 계정으로 커밋된다.
+func (id Identity) Check() error {
+	for _, f := range []struct{ key, value string }{{"name", id.Name}, {"email", id.Email}} {
+		control := func(r rune) bool { return r < ' ' || r == 0x7f }
+		if strings.ContainsAny(f.value, "<>") || strings.ContainsFunc(f.value, control) {
+			return fmt.Errorf("%s %q에 줄바꿈 같은 제어 문자나 <, >를 쓸 수 없습니다", f.key, f.value)
+		}
+		if strings.Trim(f.value, " ,:;\"\\'") != f.value {
+			return fmt.Errorf("%s %q의 앞뒤에 빈칸이나 , : ; \" ' \\를 쓸 수 없습니다 (git이 지웁니다)", f.key, f.value)
+		}
+	}
+	return nil
+}
+
+// commit은 이 계정으로 커밋하게 하는 환경변수와 git 인자다. 하나라도 적었으면 이 프로세스의 GIT_AUTHOR_*, GIT_COMMITTER_*와
+// git 설정의 author.*, committer.*보다 앞선다. 훅이 git config로 읽는 user.*도 같은 값이 된다.
+// 실패한 git의 인자는 일감 코멘트로 나가므로 값은 인자에 적지 않는다.
+func (id Identity) commit() (env, args []string) {
+	if id == (Identity{}) {
+		return nil, []string{"-c", "user.name=" + defaultIdentity.Name, "-c", "user.email=" + defaultIdentity.Email}
+	}
+	name, email := cmp.Or(id.Name, defaultIdentity.Name), cmp.Or(id.Email, defaultIdentity.Email)
+	return []string{"GIT_AUTHOR_NAME=" + name, "GIT_COMMITTER_NAME=" + name, "GIT_AUTHOR_EMAIL=" + email, "GIT_COMMITTER_EMAIL=" + email},
+		[]string{"--config-env=user.name=GIT_AUTHOR_NAME", "--config-env=user.email=GIT_AUTHOR_EMAIL"}
+}
+
 // Prepare는 레포를 새로 받아 작업 브랜치를 만들고, 에이전트가 볼 사본을 만든다.
 // 작업 브랜치가 원격에 이미 있으면 그 위에서 이어 가고, 없으면 base에서 새로 시작한다.
-// continued는 재작업처럼 작업 브랜치가 꼭 있어야 하는 경우다.
+// continued는 재작업처럼 작업 브랜치가 꼭 있어야 하는 경우다. who는 사본의 첫 커밋에 적는 계정이다.
 // 준비·검증 명령과 보호 경로는 작업 폴더의 파일이 아니라 base 커밋에서 읽는다.
 // 그래서 에이전트가 설정 파일을 고쳐도 이번 실행의 판정 기준은 그대로다.
-func Prepare(ctx context.Context, r runner.Runner, repoURL, base, root, taskID string, continued bool) (*Workspace, error) {
+func Prepare(ctx context.Context, r runner.Runner, repoURL, base, root, taskID string, continued bool, who Identity) (*Workspace, error) {
 	slug := Slug(taskID)
 	if slug == "" {
 		return nil, fmt.Errorf("일감 ID %q로 작업 폴더 이름을 만들 수 없습니다", taskID)
 	}
-	return prepare(ctx, r, repoURL, base, filepath.Join(root, slug), BranchFor(taskID), func(clone string) (string, error) {
+	return prepare(ctx, r, repoURL, base, filepath.Join(root, slug), BranchFor(taskID), who, func(clone string) (string, error) {
 		pushed := "origin/" + BranchFor(taskID)
 		if _, err := gitx.Run(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/remotes/"+pushed); err == nil {
 			return pushed, nil
@@ -171,14 +206,14 @@ const (
 )
 
 // PrepareScout는 점검의 작업 폴더를 만든다. 원격에 어떤 작업 브랜치가 있든 늘 origin/<base>에서 시작한다.
-func PrepareScout(ctx context.Context, r runner.Runner, repoURL, base, root string) (*Workspace, error) {
-	return prepare(ctx, r, repoURL, base, filepath.Join(root, scoutFolder), scoutBranch, func(string) (string, error) {
+func PrepareScout(ctx context.Context, r runner.Runner, repoURL, base, root string, who Identity) (*Workspace, error) {
+	return prepare(ctx, r, repoURL, base, filepath.Join(root, scoutFolder), scoutBranch, who, func(string) (string, error) {
 		return "origin/" + base, nil
 	})
 }
 
 // prepare는 top 아래에 작업 폴더를 만든다. startAt은 받은 clone에서 작업 브랜치를 시작할 자리다.
-func prepare(ctx context.Context, r runner.Runner, repoURL, base, top, branch string, startAt func(clone string) (string, error)) (*Workspace, error) {
+func prepare(ctx context.Context, r runner.Runner, repoURL, base, top, branch string, who Identity, startAt func(clone string) (string, error)) (*Workspace, error) {
 	if err := RemoveAll(top); err != nil {
 		return nil, err
 	}
@@ -260,15 +295,16 @@ func prepare(ctx context.Context, r runner.Runner, repoURL, base, top, branch st
 		return nil, err
 	}
 	// 에이전트가 자기 변경을 git으로 볼 수 있게 사본에 새 저장소를 만든다. 이 뒤로 이 프로그램은 사본에서 git을 돌리지 않는다.
-	for _, args := range [][]string{
-		{"init", "--quiet", "-b", w.Branch},
-		{"add", "-A"},
-		// 커밋이 뒤에서 띄우는 gc가 목록을 바꾸면 컨테이너와의 대조가 어긋난다
-		{"-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "user.name=factory", "-c", "user.email=factory@localhost", "commit", "--quiet", "--allow-empty", "-m", "base"},
-	} {
+	for _, args := range [][]string{{"init", "--quiet", "-b", w.Branch}, {"add", "-A"}} {
 		if _, err := gitx.Run(ctx, w.Tree, args...); err != nil {
 			return nil, err
 		}
+	}
+	// 커밋이 뒤에서 띄우는 gc가 목록을 바꾸면 컨테이너와의 대조가 어긋난다
+	env, as := who.commit()
+	args := append([]string{"-c", "gc.auto=0", "-c", "maintenance.auto=false"}, as...)
+	if _, err := gitx.RunEnv(ctx, w.Tree, env, append(args, "commit", "--quiet", "--allow-empty", "-m", "base")...); err != nil {
+		return nil, err
 	}
 	return w, nil
 }

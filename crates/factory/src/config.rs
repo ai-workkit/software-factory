@@ -350,6 +350,7 @@ section! {
         record: Record = "Record",
         /// 상태 폴더. 비면 설정 파일 옆의 `.factory`다
         work_dir: String = "WorkDir",
+        workspace_commit: WorkspaceCommit = "WorkspaceCommit",
     }
 }
 
@@ -524,6 +525,16 @@ section! {
     }
 }
 
+section! {
+    /// 작업 사본의 첫 커밋에 적는 계정. 올리는 커밋의 계정은 이 컴퓨터의 git 설정이다.
+    WorkspaceCommit {
+        /// 비면 `factory`
+        name: String = "Name",
+        /// 비면 `factory@localhost`
+        email: String = "Email",
+    }
+}
+
 pub const TOKEN_ENV: &str = "GITHUB_TOKEN";
 pub const JIRA_EMAIL_ENV: &str = "JIRA_EMAIL";
 pub const JIRA_TOKEN_ENV: &str = "JIRA_API_TOKEN";
@@ -640,6 +651,22 @@ impl DigestConfig {
     }
 }
 
+impl WorkspaceCommit {
+    /// 제어 문자와 git이 커밋에 적으면서 지우는 글자가 있는지 본다. 지우는 글자가 든 값은 적은 것과 다른 계정으로 커밋된다.
+    fn checked(&self) -> Result<(), ConfigError> {
+        for (key, value) in [("name", &self.name), ("email", &self.email)] {
+            let shown = quote(value);
+            if value.contains(|c: char| c.is_ascii_control() || matches!(c, '<' | '>')) {
+                return wrong(format!("workspace_commit.{key} {shown}에 줄바꿈 같은 제어 문자나 <, >를 쓸 수 없습니다"));
+            }
+            if value.trim_matches([' ', ',', ':', ';', '"', '\\', '\'']) != value {
+                return wrong(format!("workspace_commit.{key} {shown}의 앞뒤에 빈칸이나 , : ; \" ' \\를 쓸 수 없습니다 (git이 지웁니다)"));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl ProjectConfig {
     /// `path`는 오류 글에 적을 파일 이름이다.
     pub fn parse(path: &str, text: &str) -> Result<ProjectConfig, ConfigError> {
@@ -718,6 +745,7 @@ impl ProjectConfig {
     /// 서로 맞물린 항목과 있어야 할 환경변수를 본다. 검사의 차례와 글은 Go `build`와 같다.
     pub fn checked(&self, env: &Env) -> Result<Checked, ConfigError> {
         let limits = self.checked_limits()?;
+        self.workspace_commit.checked()?;
         self.checked_auth()?;
         self.checked_sandbox()?;
         self.checked_tracker(env)?;

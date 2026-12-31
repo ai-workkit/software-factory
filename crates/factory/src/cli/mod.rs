@@ -1061,6 +1061,7 @@ impl Project {
             repo: RepoRef {
                 url: c.repo.url.clone(),
                 base: c.repo.base.clone(),
+                commit: c.workspace_commit.clone(),
             },
             work_root: state.join("work"),
             allowed_authors: c.tracker.allowed_authors.clone(),
