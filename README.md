@@ -972,6 +972,29 @@ kind: bug          # 선택. 결함을 고치는 일감
   - 결말은 GitHub PR일 때만 적혀서 로컬 기록 창구에서는 지우는 것이 없음
   - cron에 걸어도 됨(`factory -C . clean`)
 
+## 상시 데몬
+
+- `factoryd`는 사람의 Claude Code가 저널과 위키를 읽고, 상태 폴더를 잘못 고치지 않게 하는 데몬임. 켜지 않아도 `factory`는 그대로 돎
+
+| 경로 | 하는 일 |
+|---|---|
+| `/mcp` | 읽기 도구 넷: `ontology_query`(저널 질의), `journal_status`(멈춘 일감, 검토 대기, 도는 중인 일감과 데몬의 상태), `wiki_check`, `wiki_search` |
+| `/hooks` | Claude Code 훅. `.factory` 아래의 편집을 거절하고(`.factory/work/`는 뺌) 도구 호출을 저널에 적음 |
+| `/healthz` | 도는 중이면 `ok` |
+
+- 루프백 주소(기본 `127.0.0.1:7410`)에서만 듣고 `/healthz` 말고는 토큰(`FACTORYD_TOKEN`)이 있어야 답함
+
+```sh
+cargo build --locked --release -p factoryd      # target/release/factoryd
+factoryd check -c ~/factory-projects/factoryd.toml   # 설정, 토큰, 폴더 확인. 소켓을 열지 않는다
+factoryd serve -c ~/factory-projects/factoryd.toml   # 앞에서 돌린다. 서버에서는 systemd로 띄운다
+```
+
+- 예시 파일: 설정 `examples/personal/factoryd/factoryd.toml`, MCP 등록 `mcp.json`, 훅 `claude-settings.json`(같은 폴더), 서비스 `examples/personal/systemd/factoryd.service`
+- 훅을 켠 체크아웃에서는 데몬이 꺼져 있으면 편집이 막힘. 푸는 법은 운영 안내의 「편집이 막혔을 때」
+- 켜기, 끄기, 토큰 바꾸기는 [docs/운영.md](docs/운영.md) 「상시 데몬(`factoryd`)」, 설정 키와 오류 코드는 `SPEC.md` §9
+- 확인하지 못한 것: 서버에서 24시간 돌리기, 실제 Claude Code를 `/mcp`와 `/hooks`에 붙이기
+
 ## 확인한 것과 못 한 것
 
 확인함 (2026-12-08)
