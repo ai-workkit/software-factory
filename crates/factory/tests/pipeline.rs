@@ -12,7 +12,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
@@ -492,6 +492,40 @@ fn ended(d: &Deps, want: Outcome) -> String {
     let r = go(d).unwrap();
     assert_eq!(r.outcome, Some(want), "{r:?}");
     r.detail.as_str().to_string()
+}
+
+/// 시간 상한이 올 때까지 기다리는 에이전트의 자리다. 실행이 여기까지 왔는지 남긴다.
+#[derive(Clone, Default)]
+struct Stall(Arc<AtomicBool>);
+
+impl Stall {
+    fn wait(&self, cx: &Cancel) -> Answer {
+        self.0.store(true, Ordering::Relaxed);
+        let why = cx.sleep(Duration::from_secs(600)).unwrap_err();
+        let answer = AgentAnswer::default();
+        Err(AgentError::Stopped { why, answer })
+    }
+}
+
+/// 시간 상한이 `Stall`에서 기다리는 중에 온 실행의 사유다. `attempt`는 받은 상한으로 새 `Lab`에서 돌린다.
+/// 바쁜 컴퓨터에서는 상한이 준비 중에 올 수 있다. 그 시도만 버리고 상한을 두 배로 늘려 다시 한다.
+fn timed_out(attempt: impl Fn(Duration, &Stall) -> String) -> String {
+    let mut limit = Duration::from_secs(4);
+    loop {
+        let stall = Stall::default();
+        let why = attempt(limit, &stall);
+        let nanos = i64::try_from(limit.as_nanos()).unwrap();
+        let head = format!("시간 상한 {}을 넘겨 멈췄습니다.\n", duration(nanos));
+        let rest = why.strip_prefix(&head).unwrap_or_else(|| panic!("{why}"));
+        if stall.0.load(Ordering::Relaxed) {
+            return rest.to_string();
+        }
+        assert!(
+            limit < Duration::from_secs(256),
+            "에이전트에 닿지 못함: {why}"
+        );
+        limit *= 2;
+    }
 }
 
 const APPROVE: &str = r#"{"verdict":"approve","issues":[]}"#;
@@ -1344,33 +1378,35 @@ fn a_timed_out_run_judges_the_lock_file_by_content() {
     ] {
         let config = "setup:\n  - sh prepare.sh\nrefresh_setup_on: [deps.txt, deps.lock]\nverify:\n  - grep -q ok hello.txt\n";
         let script = "grep -q locked-b deps.lock || sed s/^/locked-/ deps.txt > deps.lock\n";
-        let lab = Lab::new(&[
-            (".factory.yaml", config),
-            ("prepare.sh", script),
-            ("deps.txt", "a\n"),
-            ("deps.lock", "locked-a\n"),
-        ]);
-        lab.edit(|t| {
-            t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n")
+        let why = timed_out(|limit, stall| {
+            let lab = Lab::new(&[
+                (".factory.yaml", config),
+                ("prepare.sh", script),
+                ("deps.txt", "a\n"),
+                ("deps.lock", "locked-a\n"),
+            ]);
+            lab.edit(|t| {
+                t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: `deps.txt`, `hello.txt`\n")
+            });
+            let stall = stall.clone();
+            let agent = Bot::new(move |cx, dir, _, n| {
+                if n == 1 {
+                    write(dir.join("deps.txt"), "a\nb\n");
+                    write(dir.join("hello.txt"), "no\n");
+                    return says("완료");
+                }
+                if let Some(lock) = lock {
+                    write(dir.join("deps.lock"), lock);
+                }
+                stall.wait(cx)
+            });
+            let mut d = lab.deps(&agent, &[]);
+            d.max_duration = limit;
+            let why = ended(&d, Outcome::Escalated);
+            assert!(!lab.pushed());
+            why
         });
-        let agent = Bot::new(move |cx, dir, _, n| {
-            if n == 1 {
-                write(dir.join("deps.txt"), "a\nb\n");
-                write(dir.join("hello.txt"), "no\n");
-                return says("완료");
-            }
-            if let Some(lock) = lock {
-                write(dir.join("deps.lock"), lock);
-            }
-            let why = cx.sleep(Duration::from_secs(600)).unwrap_err();
-            let answer = AgentAnswer::default();
-            Err(AgentError::Stopped { why, answer })
-        });
-        let mut d = lab.deps(&agent, &[]);
-        d.max_duration = Duration::from_secs(8);
-        let why = ended(&d, Outcome::Escalated);
-        assert!(why.ends_with(want), "{why}");
-        assert!(!lab.pushed());
+        assert_eq!(why, want);
     }
 }
 
@@ -2004,20 +2040,23 @@ fn a_timed_out_run_is_verified_but_not_published() {
             "시간 초과 뒤 검증: 실패 (비밀값이 들어 있음: KEY)",
         ),
     ] {
-        let lab = Lab::plain();
-        let agent = Bot::new(move |cx, dir, _, _| {
-            write(dir.join("hello.txt"), body);
-            let why = cx.sleep(Duration::from_secs(600)).unwrap_err();
-            let answer = AgentAnswer::default();
-            Err(AgentError::Stopped { why, answer })
+        let end = Mutex::default();
+        let why = timed_out(|limit, stall| {
+            let lab = Lab::plain();
+            let stall = stall.clone();
+            let agent = Bot::new(move |cx, dir, _, _| {
+                write(dir.join("hello.txt"), body);
+                stall.wait(cx)
+            });
+            let mut d = lab.deps(&agent, &[("KEY", "planted-secret")]);
+            d.max_duration = limit;
+            let why = ended(&d, Outcome::Escalated);
+            *end.lock().unwrap() = lab.end();
+            assert!(!lab.pushed());
+            why
         });
-        let mut d = lab.deps(&agent, &[("KEY", "planted-secret")]);
-        d.max_duration = Duration::from_secs(8);
-        let why = ended(&d, Outcome::Escalated);
-        let limit = duration(8_000_000_000);
-        assert_eq!(why, format!("시간 상한 {limit}을 넘겨 멈췄습니다.\n{want}"));
-        assert_eq!(lab.end(), ["escalated|timeout|1"]);
-        assert!(!lab.pushed());
+        assert_eq!(why, want);
+        assert_eq!(*end.lock().unwrap(), ["escalated|timeout|1"]);
     }
 }
 
@@ -2067,32 +2106,31 @@ fn a_timed_out_run_does_not_verify_a_refused_change() {
             "비밀값이 들어 있음: KEY",
         ),
     ] {
-        let lab = Lab::plain();
-        lab.edit(|t| {
-            t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: `hello.txt`, `.github/`\n")
-        });
         let verified = Arc::new(Mutex::new(Vec::new()));
-        let seen = Arc::clone(&verified);
-        let agent = Bot::new(move |cx, dir, _, _| {
-            // 에이전트 앞의 기준선 검증은 세지 않는다
-            seen.lock().unwrap().clear();
-            write(dir.join("hello.txt"), "ok\n");
-            write(dir.join(file), body);
-            let why = cx.sleep(Duration::from_secs(600)).unwrap_err();
-            let answer = AgentAnswer::default();
-            Err(AgentError::Stopped { why, answer })
+        let why = timed_out(|limit, stall| {
+            let lab = Lab::plain();
+            lab.edit(|t| {
+                t.body = format!("{BODY}\n## 범위\n\n- 고쳐도 되는 경로: `hello.txt`, `.github/`\n")
+            });
+            let (seen, stall) = (Arc::clone(&verified), stall.clone());
+            let agent = Bot::new(move |cx, dir, _, _| {
+                // 에이전트 앞의 기준선 검증은 세지 않는다
+                seen.lock().unwrap().clear();
+                write(dir.join("hello.txt"), "ok\n");
+                write(dir.join(file), body);
+                stall.wait(cx)
+            });
+            let mut d = lab.deps(&agent, &[("KEY", "planted-secret")]);
+            d.runner = Arc::new(Watched(Arc::clone(&verified)));
+            d.max_duration = limit;
+            ended(&d, Outcome::Escalated)
         });
-        let mut d = lab.deps(&agent, &[("KEY", "planted-secret")]);
-        d.runner = Arc::new(Watched(Arc::clone(&verified)));
-        d.max_duration = Duration::from_secs(8);
-        let why = ended(&d, Outcome::Escalated);
         let ran = verified.lock().unwrap().len();
         if refused.is_empty() {
-            assert!(why.ends_with("시간 초과 뒤 검증: 통과"), "{why}");
+            assert_eq!(why, "시간 초과 뒤 검증: 통과");
             assert_eq!(ran, 2, "{why}");
         } else {
-            let want = format!("시간 초과 뒤 검증: 실패 ({refused})");
-            assert!(why.ends_with(&want), "{why}");
+            assert_eq!(why, format!("시간 초과 뒤 검증: 실패 ({refused})"));
             assert_eq!(ran, 0, "{why}");
         }
     }
@@ -3666,25 +3704,22 @@ fn paths_only_in_code(text: &str) {
     assert!(!out.contains("#12") && !out.contains("@someone"), "{text}");
 }
 
-fn writes_ref_paths(cx: &Cancel, tree: &Path, stall: bool) -> Answer {
+fn writes_ref_paths(tree: &Path) {
     write(tree.join("hello.txt"), "ok\n");
     for path in [REF_PATH, TICK_PATH] {
         fs::create_dir_all(tree.join(path).parent().unwrap()).unwrap();
         write(tree.join(path), "all:\n");
     }
-    if !stall {
-        return says("완료");
-    }
-    let why = cx.sleep(Duration::from_secs(600)).unwrap_err();
-    let answer = AgentAnswer::default();
-    Err(AgentError::Stopped { why, answer })
 }
 
 /// Go `TestRun_HarnessPathsInBodyStayInCode`.
 #[test]
 fn harness_paths_in_the_body_stay_in_code() {
     let lab = Lab::plain();
-    let agent = Bot::new(|cx, tree, _, _| writes_ref_paths(cx, tree, false));
+    let agent = Bot::new(|_, tree, _, _| {
+        writes_ref_paths(tree);
+        says("완료")
+    });
     ended(&lab.deps(&agent, &[]), Outcome::Published);
     paths_only_in_code(lab.world.opened.lock().unwrap()[0].body.as_str());
 }
@@ -3707,17 +3742,32 @@ fn stop_reason_paths_stay_in_code() {
         (protected.as_str(), BODY, true, "보호 경로를 바꿈"),
         (VERIFY, scope.as_str(), true, "범위 밖을 바꿈"),
     ] {
-        let lab = Lab::new(&[(".factory.yaml", config)]);
-        lab.edit(|t| t.body = body.to_string());
-        let agent = Bot::new(move |cx, tree, _, _| writes_ref_paths(cx, tree, stall));
-        let mut d = lab.deps(&agent, &[]);
-        if stall {
-            d.max_duration = Duration::from_secs(8);
-        }
-        let why = ended(&d, Outcome::Escalated);
+        let comment = Mutex::new(None);
+        let run = |limit: Option<(Duration, &Stall)>| {
+            let lab = Lab::new(&[(".factory.yaml", config)]);
+            lab.edit(|t| t.body = body.to_string());
+            let stall = limit.map(|(_, stall)| stall.clone());
+            let agent = Bot::new(move |cx, tree, _, _| {
+                writes_ref_paths(tree);
+                match &stall {
+                    Some(stall) => stall.wait(cx),
+                    None => says("완료"),
+                }
+            });
+            let mut d = lab.deps(&agent, &[]);
+            if let Some((limit, _)) = limit {
+                d.max_duration = limit;
+            }
+            let why = ended(&d, Outcome::Escalated);
+            assert!(!lab.pushed(), "{head}");
+            *comment.lock().unwrap() = lab.world.comments.lock().unwrap().pop();
+            why
+        };
+        let why = match stall {
+            true => timed_out(|limit, stall| run(Some((limit, stall)))),
+            false => run(None),
+        };
         assert!(why.contains(head), "{why}");
-        let comments = lab.world.comments.lock().unwrap();
-        paths_only_in_code(comments.last().unwrap());
-        assert!(!lab.pushed(), "{head}");
+        paths_only_in_code(comment.lock().unwrap().as_ref().unwrap());
     }
 }
