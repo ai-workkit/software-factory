@@ -4,6 +4,7 @@
 #   sh poll.sh scout               scout (로그는 scout-cron.log)
 #   sh poll.sh digest -since 7d    한 주 요약 (로그는 digest-cron.log)
 #   sh poll.sh doctor              터미널에서 손으로 돌리면 로그 파일 대신 화면에 낸다
+#   FACTORY_BIN=factory-rs sh poll.sh    factory 대신 부를 실행 파일. 적지 않거나 비었으면 factory (넘기기는 docs/운영.md)
 # 토큰 값은 이 스크립트와 crontab, 타이머, plist에 적지 않는다. 저장소 밖의 권한 600 파일에 둔다.
 #   mkdir -p ~/.config/factory && (umask 077 && cat > ~/.config/factory/claude-oauth-token)   # 붙여 넣고 Ctrl-D
 #   (umask 077 && cat > ~/.config/factory/github-token)                                       # GitHub 개인 토큰
@@ -54,4 +55,4 @@ fi
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1   # 자동 업데이트와 텔레메트리를 끈다
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
 unset ANTHROPIC_API_KEY   # 있으면 claude -p가 구독을 두고 이 키로 과금한다
-exec factory -C . "$cmd" "$@"
+exec "${FACTORY_BIN:-factory}" -C . "$cmd" "$@"

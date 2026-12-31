@@ -30,6 +30,10 @@ go build -o bin/factory ./cmd/factory
 "$(go env GOROOT)/bin/gofmt" -l . && go vet ./... && golangci-lint run ./... && go test ./...
 ```
 
+- Rust `factory`는 `cargo build --locked --release -p factory`로 `target/release/factory`에 만듦(툴체인은 `rust-toolchain.toml`)
+  - Go `factory`와 한 컴퓨터에 둘 때는 `factory-rs`라는 이름으로 깖
+  - 기본은 Go이고 Rust는 넘긴 프로젝트만 돎. 깔기, 넘기기, 되돌리기는 [docs/운영.md](docs/운영.md) 「Rust factory로 넘기기」
+
 - CI는 `go run ./checks/retired scan`으로 은퇴한 모델·API 이름도 찾음([docs/운영.md](docs/운영.md) 「모델·API 은퇴」)
 
 ## 쓰는 법
@@ -368,6 +372,9 @@ factory -C projects -j 3 poll     # 프로젝트 셋을 함께. 결과는 모두
   - poll은 10분마다(앞 poll이 끝난 뒤부터 셈), scout는 월요일 07시, digest는 월요일 09시
   - `~/.config/systemd/user/`에 복사하고 `systemctl --user enable --now factory-poll.timer factory-scout.timer factory-digest.timer`
   - 로그인하지 않은 동안에도 돌리려면 `loginctl enable-linger $USER`
+
+- `poll.sh`가 부르는 실행 파일은 환경변수 `FACTORY_BIN`으로 바꿈. 없거나 비었으면 `factory`임
+  - `systemd/factory-rs-poll.timer`는 `FACTORY_BIN=factory-rs`로 불러 Rust `factory`에 넘긴 프로젝트만 돎. 넘긴 프로젝트가 있을 때만 `factory-poll.timer`와 함께 켬
 
 - cron이 아예 돌지 않거나(컴퓨터가 잠듦, 등록이 풀림) `poll`이 매번 오류로 끝나도 `poll.log`를 열기 전에는 모름
 - 대비 방법
@@ -1187,6 +1194,18 @@ kind: bug          # 선택. 결함을 고치는 일감
   - `example.com`, `github.com`: 프록시가 막음
   - 프록시 없이와 `--network none`: 어디에도 못 나감
 - 이미지 안의 `claude --version`: `2.1.332 (Claude Code)`
+
+확인함 (2026-12-31, Rust `factory`로 넘기기, macOS, 로컬 md 일감·가짜 에이전트)
+- 임시 폴더의 연습 프로젝트 둘(a, b)을 `poll.sh`로 돌림. `factory`는 Go, `factory-rs`는 Rust 바이너리이고 전역 git 설정은 비움(`GIT_CONFIG_GLOBAL=/dev/null`)
+  - 넘기기 전: Go가 둘 다 올리고 `FACTORY_BIN=factory-rs`는 둘 다 건너뜀
+  - a를 `journal adopt`로 넘긴 뒤: Go는 a를 건너뛰고 b만, Rust는 b를 건너뛰고 a만 올림. `scout`도 같게 갈림
+  - `journal release` 뒤: Rust는 둘 다 건너뛰고 Go가 a의 저널에 실행 3번을 이어 적음
+  - 저널이 없는 프로젝트를 Rust `poll`이 먼저 만나면 Rust의 것이 되어 Go가 건너뜀
+- 진짜 컨테이너(busybox, colima)로 재생 사례 둘을 Go와 Rust로 돌려 결과와 원인이 같음
+  - 파일을 더하는 일감은 `published`
+  - 준비와 검증이 같은 주소에 요청하는 일감은 준비가 통과하고 검증이 `bad address`로 져서 `verify_exhausted`
+- `factory-rs-poll.service`와 `.timer`는 `debian:bookworm-slim`의 systemd 252에서 `systemd-analyze --user verify`가 0으로 끝남. 타이머를 켜 보지는 않음
+- 실제 저장소, 실제 GitHub, 실제 Claude Code로는 넘겨 보지 않음
 
 못 함
 - 실제 Jira에 붙이는 것

@@ -1,0 +1,11 @@
+# 10분마다 factory-rs-poll.service를 부른다. factory-poll.timer와 같은 간격이고, 앞 poll이 아직 돌면 systemd가 겹쳐 띄우지 않는다.
+[Unit]
+Description=factory-rs poll every 10 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

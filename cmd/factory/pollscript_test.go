@@ -100,6 +100,33 @@ func TestExamples_PollScript(t *testing.T) {
 		}
 	})
 
+	// 넘긴 프로젝트를 맡는 타이머만 FACTORY_BIN으로 다른 실행 파일을 부른다. 빈 값은 적지 않은 것과 같다
+	for _, tt := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"적지 않음", nil, "factory"},
+		{"빈 값", []string{"FACTORY_BIN="}, "factory"},
+		{"PATH의 이름", []string{"FACTORY_BIN=factory-rs"}, "factory-rs"},
+	} {
+		t.Run("FACTORY_BIN "+tt.name, func(t *testing.T) {
+			home, seen, _ := setup(t, "from-gh")
+			bin := filepath.Join(home, "bin")
+			for _, name := range []string{"factory", "factory-rs"} {
+				writeExec(t, filepath.Join(bin, name), "#!/bin/sh\necho \""+name+" $* gh=$GITHUB_TOKEN\" >> \""+seen+"\"\n")
+			}
+			cmd := exec.Command("sh", filepath.Join(home, "factory-projects", "poll.sh"), "scout")
+			cmd.Env = append([]string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}, tt.env...)
+			if err := cmd.Run(); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := readSeen(t, seen), tt.want+" -C . scout gh=from-gh\n"; got != want {
+				t.Errorf("부른 것 %q, 기대 %q", got, want)
+			}
+		})
+	}
+
 	t.Run("토큰이 어디에도 없으면 로그를 남기고 멈춤", func(t *testing.T) {
 		home, seen, run := setup(t, "")
 		if err := run(); err == nil {
@@ -228,6 +255,30 @@ func TestExamples_SchedulersCallPollScript(t *testing.T) {
 			if !strings.Contains(string(raw), want) {
 				t.Errorf("%s에 %q가 없습니다", f, want)
 			}
+		}
+	}
+}
+
+// Go와 Rust의 poll 타이머를 함께 켜도 서로 다른 실행 파일을 부른다. 같으면 넘긴 프로젝트를 아무도 돌지 않는다.
+func TestExamples_RustTimerCallsFactoryRs(t *testing.T) {
+	dir := filepath.Join("..", "..", "examples", "personal", "systemd")
+	for name, want := range map[string]string{"factory-poll.service": "", "factory-rs-poll.service": "factory-rs"} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		for _, line := range strings.Split(string(raw), "\n") {
+			if v, ok := strings.CutPrefix(line, "Environment=FACTORY_BIN="); ok {
+				got = v
+			}
+		}
+		if got != want {
+			t.Errorf("%s의 FACTORY_BIN이 %q, 기대 %q", name, got, want)
+		}
+		// 유닛의 이름과 같은 타이머가 있어야 systemd가 그 유닛을 부른다
+		if _, err := os.Stat(filepath.Join(dir, strings.TrimSuffix(name, ".service")+".timer")); err != nil {
+			t.Error(err)
 		}
 	}
 }
