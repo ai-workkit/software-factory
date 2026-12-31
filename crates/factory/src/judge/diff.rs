@@ -16,7 +16,7 @@ use super::{prompt, re, spec};
 const MIN_PIECE_BYTES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     /// 문맥 줄, mode·index 줄 등
     Other,
     /// `diff --git` 줄. 파일 하나의 시작
@@ -32,7 +32,7 @@ enum Kind {
 /// diff의 줄마다 종류를 붙인다. 비밀값 검사, 크기, 테스트 변경이 같은 판정을 쓴다.
 /// 파일 머리는 `diff --git` 뒤 그 파일의 첫 `@@` 전에 나온 `---`, `+++` 줄뿐이다.
 /// hunk 안의 줄은 첫 글자 하나로 판정하므로 내용이 `++`나 `--`로 시작해도 추가·삭제 줄이다.
-fn lines(diff: &str) -> impl Iterator<Item = (Kind, &str)> {
+pub(super) fn lines(diff: &str) -> impl Iterator<Item = (Kind, &str)> {
     let mut in_hunk = false;
     diff.split('\n').map(move |line| {
         let kind = if line.starts_with("diff --git ") {
@@ -56,19 +56,19 @@ fn lines(diff: &str) -> impl Iterator<Item = (Kind, &str)> {
 
 /// diff에서 파일 하나의 머리(`diff --git`부터 첫 `@@` 전까지)를 읽은 것이다. 경로는 따옴표 표기를 푼 것이다.
 #[derive(Default)]
-struct Head<'a> {
+pub(super) struct Head<'a> {
     /// 바뀌기 전과 뒤의 경로. 이름을 바꾸거나 베낀 파일만 둘이 다르다
-    from: String,
+    pub(super) from: String,
     to: String,
     renamed: bool,
     created: bool,
     deleted: bool,
     /// 머리를 읽지 못했으면 `diff --git` 줄 그대로다. 그때 경로는 비어 있다
-    unreadable: Option<&'a str>,
+    pub(super) unreadable: Option<&'a str>,
 }
 
 /// diff의 파일 머리를 나온 순서대로 읽는다. `lines`의 `Kind::File` 줄과 하나씩 짝이 맞는다.
-fn heads(diff: &str) -> Vec<Head<'_>> {
+pub(super) fn heads(diff: &str) -> Vec<Head<'_>> {
     let mut blocks: Vec<Vec<&str>> = Vec::new();
     let mut in_head = false;
     for (kind, line) in lines(diff) {
@@ -691,7 +691,7 @@ static UNPRINTABLE: LazyLock<Regex> = LazyLock::new(|| re(r"[^\p{L}\p{M}\p{N}\p{
 /// 에이전트가 정한 경로를 마크다운 인라인 코드 하나로 적는다.
 /// 출력되지 않는 글자(줄바꿈 등)가 있으면 Go 따옴표 표기로 바꿔 한 줄로 두고, 경로 안의 가장 긴 백틱보다 하나 긴 백틱으로
 /// 감싸 경로가 코드 밖으로 나가 제목·링크로 보이지 않게 한다(CommonMark 코드 스팬).
-fn code_span(path: &str) -> String {
+pub(super) fn code_span(path: &str) -> String {
     let path = if UNPRINTABLE.is_match(path) {
         quote(path)
     } else {

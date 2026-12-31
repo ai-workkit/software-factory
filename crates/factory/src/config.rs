@@ -403,6 +403,8 @@ section! {
         reviewers: Vec<String> = "Reviewers",
         /// 참이면 `poll`이 검토 요청이 base와 충돌할 때 알린다
         notify_conflicts: bool = "NotifyConflicts",
+        /// 참이면 올리기 직전에, 열린 PR과 올라온 브랜치가 같은 줄을 바꾸는 중인지 보고 알린다
+        notify_overlaps: bool = "",
     }
 }
 

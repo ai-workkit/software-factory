@@ -651,6 +651,7 @@ fn github_deps(at: &Path, base: &str, log: Arc<Mutex<Vec<String>>>) -> Deps {
         timeout_verify: TIMEOUT_VERIFY,
         max_cost_micros: 0,
         shadow_merge: false,
+        notify_overlaps: false,
         ask_questions: false,
         review_criteria: false,
         rejected: Vec::new(),

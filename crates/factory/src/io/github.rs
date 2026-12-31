@@ -19,8 +19,8 @@ use super::re;
 use crate::core::{priority_rank, Feedback, Status, Task};
 use crate::judge::outgoing::{Masked, Masker};
 use crate::roles::{
-    self, Cancel, ChangeRequest, Created, FailedChecks, MergeCommit, ReviewEnd, ReviewedChange,
-    RoleError, Settled,
+    self, Cancel, ChangeRequest, Created, FailedChecks, MergeCommit, OpenRequest, OpenRequests,
+    RequestHead, ReviewEnd, ReviewedChange, RoleError, Settled,
 };
 
 const API: &str = "https://api.github.com";
@@ -469,6 +469,30 @@ struct CommitText {
     message: String,
 }
 
+/// 열린 PR 목록의 한 줄이다. 제목과 본문은 읽지 않는다.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Listed {
+    number: i64,
+    head: Side,
+    base: Side,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Side {
+    #[serde(rename = "ref")]
+    branch: String,
+    /// 지운 fork면 없다
+    repo: Option<RepoId>,
+}
+
+#[derive(Default, PartialEq, Deserialize)]
+#[serde(default)]
+struct RepoId {
+    id: i64,
+}
+
 /// 올라간 브랜치로 PR을 연다.
 pub struct Publisher {
     pub client: Client,
@@ -601,6 +625,9 @@ impl roles::Publisher for Publisher {
     fn reviews(&self) -> Option<&dyn roles::ReviewReader> {
         Some(self)
     }
+    fn requests(&self) -> Option<&dyn roles::RequestLister> {
+        Some(self)
+    }
 }
 
 impl roles::Settler for Publisher {
@@ -705,5 +732,31 @@ impl roles::ReviewReader for Publisher {
             url: pull.html_url,
             feedback,
         }))
+    }
+}
+
+impl roles::RequestLister for Publisher {
+    /// 최근에 바뀐 첫 쪽만 읽는다.
+    fn open_requests(&self, cx: &Cancel) -> Result<OpenRequests, RoleError> {
+        let all = [
+            ("state", "open"),
+            ("sort", "updated"),
+            ("direction", "desc"),
+            ("per_page", PER_PAGE_TEXT),
+        ];
+        let listed: Vec<Listed> = self.client.get(cx, &format!("/pulls?{}", query(&all)))?;
+        let more = listed.len() >= PER_PAGE;
+        let request = |pull: Listed| {
+            let number = pull.number;
+            // fork의 브랜치 이름은 이 레포의 브랜치 이름과 같을 수 있어 쓰지 않는다
+            let head = if pull.head.repo.is_some() && pull.head.repo == pull.base.repo {
+                RequestHead::Branch(pull.head.branch)
+            } else {
+                RequestHead::Ref(format!("refs/pull/{number}/head"))
+            };
+            OpenRequest { number, head }
+        };
+        let list = listed.into_iter().map(request).collect();
+        Ok(OpenRequests { list, more })
     }
 }
