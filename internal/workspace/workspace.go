@@ -1410,7 +1410,7 @@ func (w *Workspace) CommitAndPush(ctx context.Context, message string) (string, 
 	if err != nil {
 		return "", err
 	}
-	if _, err := w.git(ctx, "push", "--quiet", "origin", sha+":refs/heads/"+w.Branch); err != nil {
+	if _, err := w.git(ctx, "push", "--quiet", "--", "origin", sha+":refs/heads/"+w.Branch); err != nil {
 		return "", err
 	}
 	// clone의 브랜치도 올린 커밋으로 옮긴다. 다음 Collect는 여기서부터 바뀐 것을 본다
