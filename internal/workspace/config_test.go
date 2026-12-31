@@ -29,7 +29,8 @@ func configRepo(t *testing.T, files map[string]string) string {
 		writeFile(t, filepath.Join(dir, name), body)
 	}
 	gitIn(t, dir, "add", "-A")
-	gitIn(t, dir, "commit", "--quiet", "--allow-empty", "-m", "init")
+	// 커밋이 뒤에서 띄우는 정비가 객체를 묶는 사이에 이 저장소를 clone하면 clone이 실패한다
+	gitIn(t, dir, "-c", "maintenance.auto=false", "commit", "--quiet", "--allow-empty", "-m", "init")
 	return dir
 }
 

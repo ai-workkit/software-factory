@@ -89,7 +89,9 @@ fn remote(dir: &Dir, files: &[(&str, &str)]) -> RepoRef {
         write(source.join(name), body);
     }
     git(&source, &["add", "-A"]);
-    git(&source, &["commit", "--quiet", "-m", "init"]);
+    // 커밋이 뒤에서 띄우는 정비가 객체를 묶는 사이에 이 저장소를 clone하면 clone이 실패한다
+    let commit = ["-c", "maintenance.auto=false", "commit", "--quiet"];
+    git(&source, &[&commit[..], &["-m", "init"]].concat());
     let bare = ["clone", "--quiet", "--bare", "source", "remote.git"];
     git(&dir.0, &bare);
     RepoRef {
