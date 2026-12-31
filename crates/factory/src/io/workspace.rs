@@ -230,6 +230,22 @@ pub struct Ran3 {
     pub output: String,
 }
 
+/// 원격에 올라와 있는 브랜치 하나다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pushed {
+    pub name: String,
+    pub sha: String,
+    /// 마지막 커밋의 시각(유닉스 초)
+    pub at: i64,
+}
+
+/// 겹치는 줄을 볼 때 받은 커밋을 두는 자리다. 판정이 읽는 `refs/remotes/origin/`은 건드리지 않는다.
+const SEEN_BRANCHES: &str = "refs/factory/branches/";
+const SEEN_REFS: &str = "refs/factory/requests/";
+
+/// 문맥 줄 없이 바뀐 줄만 적은 diff.
+const LINES: &[&str] = &["--unified=0", "--inter-hunk-context=0"];
+
 /// 올릴 내용이다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Collected {
@@ -953,6 +969,80 @@ impl<'a> Workspace<'a> {
         copy_tree(&self.setup_dir, dir, &self.made_by_setup())?;
         copy_home(&self.setup_dir, dir)?;
         self.run_all(cx, dir, Phase::Verify, &self.config.verify)
+    }
+
+    /// `collect`가 스테이징한 변경에서 바뀐 줄이다.
+    pub fn own_edits(&self, cx: &Cancel) -> Result<String> {
+        self.staged(cx, &[DIFF, LINES].concat())
+    }
+
+    /// 갈림점에서 `to`까지 `files`에서 바뀐 줄이다.
+    pub fn edits_from_fork(&self, cx: &Cancel, to: &str, files: &[&str]) -> Result<String> {
+        self.edits(cx, &self.fork_point, to, files)
+    }
+
+    /// `from`에서 `to`까지 `files`에서 바뀐 줄이다. 이름을 바꾼 파일은 지운 것으로 나온다.
+    pub fn edits(&self, cx: &Cancel, from: &str, to: &str, files: &[&str]) -> Result<String> {
+        let args = ["--literal-pathspecs", "diff"];
+        let args = [&args, DIFF, LINES, &["--no-renames", from, to, "--"], files].concat();
+        self.git(cx, &args)
+    }
+
+    /// 두 커밋의 갈림점이다. 이어진 역사가 없으면 `None`이다.
+    pub fn merge_base(&self, cx: &Cancel, a: &str, b: &str) -> Result<Option<String>> {
+        let args = [&no_hooks()[..], &["merge-base", a, b].map(OsStr::new)].concat();
+        match git::run(cx, &self.clean, &args) {
+            Ok(sha) => Ok(Some(sha)),
+            // 이어지지 않으면 아무 말 없이 1로 끝난다
+            Err(CallError::Failed { output, .. })
+                if cx.reason().is_none() && output.trim().is_empty() =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(git_error(cx, e)),
+        }
+    }
+
+    /// 원격의 브랜치를 지금 모습으로 받는다.
+    pub fn fetch_branches(&self, cx: &Cancel) -> Result<Vec<Pushed>> {
+        self.fetch(cx, &[format!("+refs/heads/*:{SEEN_BRANCHES}*")])?;
+        let format = "--format=%(objectname) %(committerdate:unix) %(refname:lstrip=3)";
+        let listed = self.git(cx, &["for-each-ref", format, SEEN_BRANCHES])?;
+        let read = |line: &str| {
+            let mut words = line.splitn(3, ' ');
+            let (sha, at, name) = (words.next()?, words.next()?, words.next()?);
+            Some(Pushed {
+                name: name.into(),
+                sha: sha.into(),
+                at: at.parse().ok()?,
+            })
+        };
+        let unread = |line| WorkspaceError::Failed(format!("브랜치 목록을 읽지 못함: {line}"));
+        let lines = listed.lines();
+        lines
+            .map(|line| read(line).ok_or_else(|| unread(line)))
+            .collect()
+    }
+
+    /// 원격의 ref들을 받고 그 커밋을 같은 순서로 준다.
+    pub fn fetch_refs(&self, cx: &Cancel, refs: &[&str]) -> Result<Vec<String>> {
+        if refs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let to = |(n, from): (usize, &&str)| format!("+{from}:{SEEN_REFS}{n}");
+        let specs: Vec<String> = refs.iter().enumerate().map(to).collect();
+        self.fetch(cx, &specs)?;
+        let sha = |n| self.git(cx, &["rev-parse", &format!("{SEEN_REFS}{n}")]);
+        (0..refs.len()).map(sha).collect()
+    }
+
+    fn fetch(&self, cx: &Cancel, specs: &[String]) -> Result<()> {
+        // `--refmap=`이 없으면 git이 `refs/remotes/origin/`도 함께 옮긴다
+        let mut args = vec!["fetch", "--quiet", "--no-tags", "--refmap="];
+        args.extend(["--no-recurse-submodules", "--no-auto-maintenance"]);
+        args.extend(["--no-write-fetch-head", "--", "origin"]);
+        args.extend(specs.iter().map(String::as_str));
+        self.git(cx, &args).map(drop)
     }
 
     /// 마지막으로 검사한 트리와 부모로 커밋을 만들어 원격의 작업 브랜치에 올리고 그 SHA를 돌려준다.

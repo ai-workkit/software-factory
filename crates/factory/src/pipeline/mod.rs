@@ -4,6 +4,7 @@
 //! 저널과 진행 로그에 글을 적는 자리는 `recorder` 하나이고, 나머지 자리는 `Masked`만 받는다.
 
 mod bump;
+mod overlap;
 mod poll;
 mod publish;
 mod recorder;
@@ -84,6 +85,8 @@ pub struct Deps {
     pub max_cost_micros: i64,
     /// 처음 올릴 때 「자동 병합했다면」 판정을 저널에 적는다. 병합은 하지 않는다
     pub shadow_merge: bool,
+    /// 올리기 직전에 열린 검토 요청과 올라온 브랜치가 같은 줄을 바꾸는 중인지 보고 알린다. 막지 않는다
+    pub notify_overlaps: bool,
     /// 구현 에이전트가 완료 조건만으로 정할 수 없는 선택을 질문으로 남기고 멈출 수 있다
     pub ask_questions: bool,
     /// 리뷰어에게 완료 조건 항목마다 충족 여부를 받는다

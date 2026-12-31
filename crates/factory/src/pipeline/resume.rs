@@ -81,7 +81,9 @@ impl Deps {
             let mismatch = answered.map(|step| step.detail).filter(|d| !d.is_empty());
             let notes = mismatch.map(|text| self.note(NOTE_MISMATCH, &text));
             let (body, notes) = (self.mask(&push.detail), notes.into_iter().collect());
-            let ended = self.after_push(cx, task, run.id, push.attempt, body, NOTE_OPENED, notes);
+            // 겹치는 변경은 올릴 때 본 것이 본문에 있다. 다시 보지 않는다
+            let (attempts, seen) = (push.attempt, Masked::default());
+            let ended = self.after_push(cx, task, run.id, attempts, body, NOTE_OPENED, notes, seen);
             return Ok(Some(ended));
         }
         let none = Masked::default();

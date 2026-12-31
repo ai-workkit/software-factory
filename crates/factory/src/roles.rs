@@ -202,6 +202,9 @@ pub trait Publisher: Send + Sync {
     fn reviews(&self) -> Option<&dyn ReviewReader> {
         None
     }
+    fn requests(&self) -> Option<&dyn RequestLister> {
+        None
+    }
 }
 
 /// 검토 요청의 결말.
@@ -292,6 +295,34 @@ pub struct ReviewedChange {
 pub trait ReviewReader: Send + Sync {
     /// 그 브랜치의 가장 최근 검토 요청과 사람의 수정 요청이다. 검토 요청이 없으면 `None`이다.
     fn reviewed(&self, cx: &Cancel, branch: &str) -> Result<Option<ReviewedChange>, RoleError>;
+}
+
+/// 검토 요청의 커밋이 원격의 어디에 있는지다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RequestHead {
+    /// 대상 레포의 브랜치
+    Branch(String),
+    /// 다른 레포에서 온 요청. 대상 레포에서 받을 수 있는 ref 이름이다
+    Ref(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenRequest {
+    pub number: i64,
+    pub head: RequestHead,
+}
+
+/// 최근에 바뀐 것부터의 열린 검토 요청이다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenRequests {
+    pub list: Vec<OpenRequest>,
+    /// 목록에 넣지 못한 것이 더 있을 수 있는지
+    pub more: bool,
+}
+
+/// 열린 검토 요청을 모두 안다.
+pub trait RequestLister: Send + Sync {
+    fn open_requests(&self, cx: &Cancel) -> Result<OpenRequests, RoleError>;
 }
 
 /// 알림 창구 (Slack, Discord, 로컬 로그).

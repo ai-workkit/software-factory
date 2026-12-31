@@ -25,7 +25,8 @@ use factory::judge::markup::to_markdown;
 use factory::judge::outgoing::{Masked, Masker, Secrets};
 use factory::judge::spec;
 use factory::roles::{
-    Cancel, ChangeRequest, CheckReader, Notifier, Publisher, ReviewEnd, RoleError, Stop, Tracker,
+    Cancel, ChangeRequest, CheckReader, Notifier, Publisher, RequestHead, ReviewEnd, RoleError,
+    Stop, Tracker,
 };
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
@@ -1305,4 +1306,44 @@ fn check_body_is_masked_before_cut() {
         let body = &failed[0].body;
         assert!(!body.contains(|c| "ZqXvKpLmRt!#$&".contains(c)));
     }
+}
+
+/// 열린 PR의 첫 쪽만 읽는다. 다른 레포의 브랜치 이름은 이 레포의 이름과 같아도 쓰지 않는다.
+#[test]
+fn open_requests_tell_forks_apart() {
+    let pull = |n: i64, head: Json| json!({"number": n, "title": "x", "head": head, "base": {"ref": "main", "repo": {"id": 1}}});
+    let mut pulls = vec![
+        pull(4, json!({"ref": "feat/a", "repo": {"id": 1}})),
+        pull(3, json!({"ref": "feat/a", "repo": {"id": 2}})),
+        pull(2, json!({"ref": "feat/b", "repo": null})),
+    ];
+    let ask = |pulls: &[Json]| {
+        let body = Json::from(pulls.to_vec()).to_string();
+        let server = Server::answers(vec![answer(200, &[], &body)]);
+        let publisher = github::Publisher {
+            client: github("tok", &server.url("")),
+            reviewers: Vec::new(),
+            closes_issue: true,
+            masker: Arc::new(Masker::new(&Secrets::default())),
+        };
+        let open = publisher.requests().unwrap();
+        let open = open.open_requests(&Cancel::new()).unwrap();
+        (open, server.lines())
+    };
+    let (open, got) = ask(&pulls);
+    let path = "GET /repos/o/r/pulls?direction=desc&per_page=100&sort=updated&state=open";
+    assert_eq!(got, [path]);
+    let heads: Vec<(i64, RequestHead)> =
+        open.list.into_iter().map(|r| (r.number, r.head)).collect();
+    assert_eq!(
+        heads,
+        [
+            (4, RequestHead::Branch("feat/a".into())),
+            (3, RequestHead::Ref("refs/pull/3/head".into())),
+            (2, RequestHead::Ref("refs/pull/2/head".into())),
+        ]
+    );
+    assert!(!open.more);
+    pulls.resize(100, pull(1, json!({"ref": "feat/c", "repo": {"id": 1}})));
+    assert!(ask(&pulls).0.more);
 }

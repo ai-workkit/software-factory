@@ -1080,6 +1080,7 @@ impl Project {
             timeout_verify: TIMEOUT_VERIFY,
             max_cost_micros: checked.max_cost_micros,
             shadow_merge: c.shadow_merge,
+            notify_overlaps: c.publisher.notify_overlaps,
             ask_questions: c.agent.ask_questions,
             review_criteria: c.reviewer.criteria,
             rejected: self.rejected()?,

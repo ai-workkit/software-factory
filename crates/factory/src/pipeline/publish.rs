@@ -8,6 +8,7 @@ use super::{Deps, Halt, RunError, RunResult, HEAD_FAILED};
 use crate::core::{Cause, Outcome, Status, Task};
 use crate::io::workspace::{branch_for, Workspace};
 use crate::judge::outgoing::Masked;
+use crate::judge::overlap::Overlaps;
 use crate::roles::{Cancel, ChangeRequest};
 
 /// 일감에 남기는 코멘트의 머리다.
@@ -27,6 +28,11 @@ impl Deps {
         rework: bool,
         notes: Vec<Masked>,
     ) -> Result<RunResult, RunError> {
+        let overlaps = if self.notify_overlaps {
+            self.overlaps(cx, &task.id, ws)
+        } else {
+            Overlaps::default()
+        };
         let started = (self.now)();
         let mark = if rework {
             " (수정 요청 반영)"
@@ -68,7 +74,10 @@ impl Deps {
                     .line(&format!("{id} 저널에 그림자 병합 판정을 적지 못함: {e}"));
             }
         }
-        let body = self.mask(&change.body);
+        let body = match overlaps.note() {
+            note if note.is_empty() => self.mask(&change.body),
+            note => self.mask(&format!("{}\n\n{note}", change.body)),
+        };
         let pushed = Step {
             attempt: attempts,
             name: step::PUSH,
@@ -79,11 +88,12 @@ impl Deps {
         };
         self.recorder.step(run, pushed).map_err(journal)?;
         let note = if rework { NOTE_REWORKED } else { NOTE_OPENED };
-        self.after_push(cx, task, run, attempts, body, note, notes)
+        let summary = self.mask(&overlaps.summary());
+        self.after_push(cx, task, run, attempts, body, note, notes, summary)
     }
 
     /// 브랜치를 올린 뒤의 단계다. 여기서 오류가 나면 실행을 닫지 않는다. 이미 끝낸 단계가 저널에 있어 남은 단계부터 이어 갈 수 있다.
-    #[allow(clippy::too_many_arguments)] // `publish`와 같은 값에 코멘트의 머리만 더 받는다
+    #[allow(clippy::too_many_arguments)] // `publish`와 같은 값에 코멘트의 머리와 겹치는 변경을 더 받는다
     pub(super) fn after_push(
         &self,
         cx: &Cancel,
@@ -93,6 +103,7 @@ impl Deps {
         body: Masked,
         note: &'static str,
         notes: Vec<Masked>,
+        overlaps: Masked,
     ) -> Result<RunResult, RunError> {
         let id = &task.id;
         let error = |message: String| self.error(attempts, &message);
@@ -124,13 +135,17 @@ impl Deps {
         let ended = (self.recorder).finish(run, outcome, None, attempts, &url, &none);
         ended.map_err(|e| error(format!("저널: {e}")))?;
         let title = &task.title;
-        self.notify(cx, &format!("[완료] {id} {title}\n{}", url.as_str()));
+        let mut told = format!("[완료] {id} {title}\n{}", url.as_str());
+        if !overlaps.as_str().is_empty() {
+            told += &format!("\n{}", overlaps.as_str());
+        }
+        self.notify(cx, &told);
         self.record(task, outcome, attempts, &url, notes);
         Ok(RunResult {
             outcome: Some(outcome),
             attempts,
             url,
-            detail: none,
+            detail: overlaps,
         })
     }
 

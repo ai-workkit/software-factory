@@ -34,7 +34,8 @@ use factory::pipeline::{
 };
 use factory::roles::{
     Agent, AgentAnswer, AgentError, Cancel, ChangeRequest, Context, Created, Memory, Notifier,
-    Phase, Publisher, Ran, RoleError, RunRecord, Runner, RunnerError, Tracker,
+    OpenRequest, OpenRequests, Phase, Publisher, Ran, RequestHead, RequestLister, RoleError,
+    RunRecord, Runner, RunnerError, Tracker,
 };
 use gocompat::gofmt::duration;
 use jiff::Timestamp;
@@ -160,6 +161,10 @@ struct World {
     asked: Mutex<Vec<Feedback>>,
     /// 있으면 알림이 이 글로 실패한다
     notify_error: Mutex<Option<String>>,
+    /// 열린 검토 요청의 목록. 없으면 읽기가 실패한다
+    requests: Mutex<Option<Vec<OpenRequest>>>,
+    /// 열린 검토 요청의 목록을 물은 수
+    listed: AtomicUsize,
 }
 
 impl World {
@@ -233,6 +238,18 @@ impl Publisher for Fake {
         _: Timestamp,
     ) -> Result<Vec<Feedback>, RoleError> {
         Ok(std::mem::take(&mut *self.0.asked.lock().unwrap()))
+    }
+    fn requests(&self) -> Option<&dyn RequestLister> {
+        Some(self)
+    }
+}
+
+impl RequestLister for Fake {
+    fn open_requests(&self, _: &Cancel) -> Result<OpenRequests, RoleError> {
+        self.0.listed.fetch_add(1, Ordering::Relaxed);
+        let list = self.0.requests.lock().unwrap().clone();
+        let list = list.ok_or_else(|| RoleError::Transport("목록 끊김".into()))?;
+        Ok(OpenRequests { list, more: false })
     }
 }
 
@@ -408,6 +425,7 @@ impl Lab {
             timeout_verify: TIMEOUT_VERIFY,
             max_cost_micros: 0,
             shadow_merge: false,
+            notify_overlaps: false,
             ask_questions: false,
             review_criteria: false,
             rejected: Vec::new(),
@@ -2252,6 +2270,289 @@ fn resume_does_not_repeat_a_push() {
     let records = format!("{:?}", lab.world.records.lock().unwrap());
     assert!(records.contains("README가 옛것임"), "{records}");
     assert!(polled(&d).is_empty());
+}
+
+// --- 겹치는 변경 ---
+
+/// `1번 줄`부터 `40번 줄`까지에서 `edits`의 줄을 바꾸고 맨 앞에 `top`줄을 더한 글이다.
+fn forty(top: usize, edits: &[(usize, &str)]) -> String {
+    let top = (0..top).map(|n| format!("머리 {n}\n"));
+    let line = |n: usize| match edits.iter().find(|(at, _)| *at == n) {
+        Some((_, text)) => format!("{text}\n"),
+        None => format!("{n}번 줄\n"),
+    };
+    top.chain((1..=40).map(line)).collect()
+}
+
+/// 원격에 올릴 커밋을 만드는 작업 사본이다.
+struct Peer {
+    source: PathBuf,
+    remote: String,
+}
+
+impl Peer {
+    fn of(lab: &Lab) -> Peer {
+        Peer {
+            source: lab.dir.0.join("source"),
+            remote: lab.remote.clone(),
+        }
+    }
+
+    /// `from`에서 갈라져 `name`을 `body`로 바꾼 커밋을 원격의 `to`에 올린다.
+    fn push(&self, from: &str, to: &str, name: &str, body: &str) {
+        git(&self.source, &["checkout", "--quiet", "--detach", from]);
+        write(self.source.join(name), body);
+        git(&self.source, &["add", "-A"]);
+        git(&self.source, &["commit", "--quiet", "-m", "peer"]);
+        self.send(to);
+    }
+
+    fn send(&self, to: &str) {
+        let spec = format!("+HEAD:{to}");
+        git(&self.source, &["push", "--quiet", &self.remote, &spec]);
+    }
+}
+
+fn request(number: i64, head: RequestHead) -> OpenRequest {
+    OpenRequest { number, head }
+}
+
+fn on_branch(number: i64, name: &str) -> OpenRequest {
+    request(number, RequestHead::Branch(name.into()))
+}
+
+/// 40줄짜리 `app.txt`의 20번 줄을 바꾸는 일감과, 겹치는 변경을 보는 설정이다. 에이전트가 도는 동안 `during`이 원격을 바꾼다.
+fn overlap_lab(during: impl Fn(&Peer) + Send + Sync + 'static) -> (Lab, Deps) {
+    let lab = Lab::new(&[
+        (".factory.yaml", "verify:\n  - test -f app.txt\n"),
+        ("app.txt", &forty(0, &[])),
+    ]);
+    let peer = Peer::of(&lab);
+    let agent = Bot::new(move |_, dir, _, _| {
+        write(dir.join("app.txt"), &forty(0, &[(20, "내 줄")]));
+        during(&peer);
+        says("완료")
+    });
+    let mut d = lab.deps(&agent, &[]);
+    d.notify_overlaps = true;
+    *lab.world.requests.lock().unwrap() = Some(Vec::new());
+    (lab, d)
+}
+
+fn opened_body(lab: &Lab) -> String {
+    let opened = lab.world.opened.lock().unwrap();
+    opened.last().unwrap().body.as_str().to_string()
+}
+
+/// 갈라진 때가 달라도 지금 base의 줄로 옮겨 견주고, 올리는 것은 막지 않는다.
+#[test]
+fn changes_near_the_same_lines_are_told() {
+    let (lab, d) = overlap_lab(|peer| {
+        // 일감이 시작된 뒤에 base의 맨 앞에 다섯 줄이 들어가고 19번 줄 브랜치가 squash로 병합된다
+        peer.push(
+            "main",
+            "refs/heads/done",
+            "app.txt",
+            &forty(0, &[(19, "병합된 줄")]),
+        );
+        let base = forty(5, &[(19, "병합된 줄")]);
+        peer.push("main", "refs/heads/main", "app.txt", &base);
+        let newer = forty(5, &[(19, "병합된 줄"), (22, "새 base에서")]);
+        peer.push("HEAD", "refs/heads/feat/new-base", "app.txt", &newer);
+    });
+    let peer = Peer::of(&lab);
+    let edit = |to: &str, line| {
+        peer.push("main", to, "app.txt", &forty(0, &[(line, "남의 줄")]));
+    };
+    edit("refs/heads/feat/near", 24);
+    edit("refs/heads/feat/far", 25);
+    edit("refs/heads/feat/no-request", 20);
+    // fork의 요청. 브랜치 이름이 이 일감의 것과 같아도 남의 것이다
+    edit("refs/pull/14/head", 16);
+    peer.push("main", "refs/heads/other-file", "other.txt", "x\n");
+    git(&peer.source, &["checkout", "--quiet", "--orphan", "pages"]);
+    git(&peer.source, &["commit", "--quiet", "-m", "pages"]);
+    peer.send("refs/heads/gh-pages");
+    git(&peer.source, &["checkout", "--quiet", "--detach", "main"]);
+    write(peer.source.join("app.txt"), &forty(0, &[(20, "묵은 줄")]));
+    let old = Command::new("git")
+        .args(["commit", "--quiet", "-a", "-m", "old"])
+        .env("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")
+        .current_dir(&peer.source)
+        .status();
+    assert!(old.unwrap().success());
+    peer.send("refs/heads/feat/old");
+    peer.send("refs/heads/feat/old-request");
+    *lab.world.requests.lock().unwrap() = Some(vec![
+        on_branch(12, "feat/near"),
+        on_branch(13, "feat/far"),
+        request(14, RequestHead::Ref("refs/pull/14/head".into())),
+        on_branch(15, "feat/old-request"),
+    ]);
+
+    let r = go(&d).unwrap();
+    assert_eq!(r.outcome, Some(Outcome::Published));
+    let body = opened_body(&lab);
+    let (before, note) = body.split_once("\n\n## 겹치는 변경\n\n").expect(&body);
+    assert!(before.starts_with("일감 T-1를 구현했습니다"), "{before}");
+    let told: Vec<&str> = note.lines().filter(|l| l.starts_with("- ")).collect();
+    assert_eq!(
+        told,
+        [
+            "- PR #12: `app.txt` 25줄",
+            "- PR #15: `app.txt` 25줄",
+            "- PR #14: `app.txt` 25줄",
+            "- 브랜치 `feat/new-base`: `app.txt` 25줄",
+            "- 브랜치 `feat/no-request`: `app.txt` 25줄",
+        ]
+    );
+    assert!(!note.contains("확인 못 함"), "{note}");
+    let line =
+        "겹치는 변경: PR #12, PR #15, PR #14, 브랜치 `feat/new-base`, 브랜치 `feat/no-request`";
+    assert_eq!(r.detail.as_str(), line);
+    assert_eq!(
+        *lab.world.notices.lock().unwrap(),
+        [format!("[완료] T-1 헬로 추가\ncr://factory/T-1\n{line}")]
+    );
+    // 판정이 읽는 `origin/main`은 일감을 시작한 때 그대로다
+    let clone = lab.state().join("work/T-1/repo");
+    let main = git(Path::new(&lab.remote), &["rev-parse", "main"]);
+    assert_ne!(git(&clone, &["rev-parse", "origin/main"]), main);
+    // 저널의 단계와 결말은 켜지 않은 때와 같다
+    assert_eq!(lab.steps().len(), 7, "{:?}", lab.steps());
+    assert_eq!(
+        lab.journal("SELECT outcome, detail FROM runs"),
+        ["published|"]
+    );
+}
+
+/// 켜지 않으면 묻지 않고, 켰어도 겹치는 것이 없으면 검토 요청의 글이 켜지 않은 때와 같다.
+#[test]
+fn nothing_near_leaves_the_request_as_it_was() {
+    let bodies = [false, true].map(|on| {
+        let (lab, mut d) = overlap_lab(|_| {});
+        d.notify_overlaps = on;
+        let near = if on { 30 } else { 20 };
+        let edit = forty(0, &[(near, "남의 줄")]);
+        Peer::of(&lab).push("main", "refs/heads/feat/x", "app.txt", &edit);
+        assert_eq!(ended(&d, Outcome::Published), "");
+        assert_eq!(lab.world.listed.load(Ordering::Relaxed), usize::from(on));
+        opened_body(&lab)
+    });
+    assert_eq!(bodies[0], bodies[1]);
+}
+
+/// 둘 다 새로 만든 파일, 지운 파일, 줄로 볼 수 없는 파일도 겹친 것이다.
+#[test]
+fn whole_file_changes_are_told() {
+    let lab = Lab::new(&[
+        (".factory.yaml", "verify:\n  - test -f new.txt\n"),
+        ("app.txt", &forty(0, &[])),
+        ("logo.bin", "a\0b"),
+        ("이름 `x`.txt", "하나\n"),
+    ]);
+    let peer = Peer::of(&lab);
+    for (name, body) in [
+        ("new.txt", "남\n"),
+        ("logo.bin", "a\0c"),
+        ("이름 `x`.txt", "둘\n"),
+    ] {
+        git(&peer.source, &["checkout", "--quiet", "--detach", "main"]);
+        write(peer.source.join(name), body);
+        git(&peer.source, &["add", "-A"]);
+        git(&peer.source, &["commit", "--quiet", "-m", "peer"]);
+        peer.send(&format!("refs/heads/peer/{name}").replace([' ', '`'], ""));
+    }
+    peer.push("main", "refs/heads/gone", "keep.txt", "x\n");
+    git(&peer.source, &["rm", "--quiet", "app.txt"]);
+    git(&peer.source, &["commit", "--quiet", "-m", "rm"]);
+    peer.send("refs/heads/gone");
+    let agent = Bot::new(|_, dir, _, _| {
+        write(dir.join("new.txt"), "나\n나\n");
+        write(dir.join("logo.bin"), "a\0d");
+        write(dir.join("app.txt"), &forty(0, &[(3, "내"), (20, "내\n줄")]));
+        write(dir.join("이름 `x`.txt"), "셋\n");
+        says("완료")
+    });
+    let mut d = lab.deps(&agent, &[]);
+    d.notify_overlaps = true;
+    *lab.world.requests.lock().unwrap() = Some(Vec::new());
+    ended(&d, Outcome::Published);
+    let body = opened_body(&lab);
+    let told: Vec<&str> = body.lines().filter(|l| l.starts_with("- ")).collect();
+    assert_eq!(
+        told,
+        [
+            "- 브랜치 `gone`: `app.txt` 3줄, 20줄",
+            "- 브랜치 `peer/logo.bin`: `logo.bin` (줄로 견줄 수 없는 파일)",
+            "- 브랜치 `peer/new.txt`: `new.txt` 맨 앞",
+            "- 브랜치 `peer/이름x.txt`: `` 이름 `x`.txt `` 1줄",
+        ]
+    );
+}
+
+/// 보지 못한 것은 까닭과 함께 적고 올린다. 오류 글은 진행 로그에만 남는다.
+#[test]
+fn what_could_not_be_checked_is_told_and_still_published() {
+    let list = |requests: Option<Vec<OpenRequest>>| {
+        move |lab: &Lab| {
+            *lab.world.requests.lock().unwrap() = requests;
+        }
+    };
+    let near = |lab: &Lab| {
+        let edit = forty(0, &[(20, "남의 줄")]);
+        Peer::of(lab).push("main", "refs/heads/feat/x", "app.txt", &edit);
+    };
+    let (lab, d) = overlap_lab(|_| {});
+    near(&lab);
+    list(None)(&lab);
+    let detail = ended(&d, Outcome::Published);
+    let told = "겹치는 변경: 브랜치 `feat/x` / 겹치는 변경 확인 못 함: 열린 PR 목록을 읽지 못함";
+    assert_eq!(detail, told);
+    let body = opened_body(&lab);
+    assert!(
+        body.ends_with("\n\n확인 못 함\n\n- 열린 PR 목록을 읽지 못함"),
+        "{body}"
+    );
+    assert!(!body.contains("목록 끊김"), "{body}");
+    assert!(lab.world.logged().contains("목록 끊김"));
+
+    // 목록에 있는데 받을 수 없는 것. 나머지는 본다
+    let (lab, d) = overlap_lab(|_| {});
+    near(&lab);
+    list(Some(vec![
+        on_branch(3, "feat/x"),
+        on_branch(4, "없음"),
+        request(5, RequestHead::Ref("refs/pull/5/head".into())),
+    ]))(&lab);
+    let told = "겹치는 변경: PR #3 / 겹치는 변경 확인 못 함: 변경을 읽지 못함: PR #4, PR #5";
+    assert_eq!(ended(&d, Outcome::Published), told);
+
+    // 원격에서 아무것도 받지 못함. 올리기는 된다
+    let (lab, d) = overlap_lab(|peer| {
+        let clone = peer.source.with_file_name("state/work/T-1/repo");
+        git(&clone, &["config", "remote.origin.uploadpack", "false"]);
+    });
+    let told = "겹치는 변경 확인 못 함: 원격의 브랜치를 받지 못함";
+    assert_eq!(ended(&d, Outcome::Published), told);
+    assert!(lab.pushed());
+}
+
+/// 재작업은 자기 브랜치와 자기 검토 요청을 남의 것으로 보지 않는다.
+#[test]
+fn a_rework_does_not_overlap_with_itself() {
+    let (lab, mut d) = overlap_lab(|_| {});
+    let agent = Bot::new(|_, dir, _, _| {
+        write(dir.join("app.txt"), &forty(0, &[(20, "다시 쓴 줄")]));
+        says("완료")
+    });
+    published_then(&lab, &mut d, agent);
+    *lab.world.requests.lock().unwrap() = Some(vec![on_branch(1, "factory/T-1")]);
+    let r = polled(&d).remove("T-1").unwrap();
+    assert_eq!(
+        (r.outcome, r.detail.as_str()),
+        (Some(Outcome::Published), "")
+    );
 }
 
 /// 신호를 받으면 새 일감을 열지 않는다. 열면 아무 일도 못 한 실행이 열린 채 남는다.

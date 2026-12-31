@@ -14,6 +14,7 @@ pub mod hidden;
 pub mod markup;
 mod notes;
 pub mod outgoing;
+pub mod overlap;
 pub mod paths;
 pub mod plan;
 pub mod prompt;
