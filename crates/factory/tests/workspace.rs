@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, Once};
+use std::time::Duration;
 
 use factory::config::{Check, RepoConfig, WorkspaceCommit};
 use factory::io::runner::{home_dir, Host};
@@ -18,6 +19,7 @@ use factory::io::workspace::{
     branch_for, remove_all, required_sections, slug, Collected, Peek, Ran3, Refreshed, RepoRef,
     Workspace, WorkspaceError, MAX_LINK_HOPS, THREAT_MODEL_MAX,
 };
+use factory::judge::mutants::{Mutant, Tool};
 use factory::judge::outgoing::Masked;
 use factory::judge::paths::{check_rule, inside, outside, Rules, CONFIG_PATH, DEFAULT_PROTECTED};
 use factory::roles::{Cancel, Phase, Ran, Runner, RunnerError, Stop};
@@ -450,7 +452,8 @@ checks:
 #[test]
 fn a_repo_can_be_looked_at_without_a_workspace() {
     let config =
-        "setup: [s]\nverify: [v]\nchecks:\n  - name: c\n    run: r\nrequired_sections: [범위]\n";
+        "setup: [s]\nverify: [v]\nchecks:\n  - name: c\n    run: r\nrequired_sections: [범위]\n\
+         mutants: {tools: [gremlins]}\n";
     let lab = Lab::new(&[(CONFIG_PATH, config), ("a.txt", "내용\n")]);
     let sections = required_sections(&cx(), &lab.repo, &lab.root).unwrap();
     assert_eq!(sections, ["범위"]);
@@ -460,7 +463,7 @@ fn a_repo_can_be_looked_at_without_a_workspace() {
     let p = Peek::look(&cx(), &lab.repo.url, None, &lab.dir.join("peek")).unwrap();
     assert_eq!(p.branch, "main");
     p.config(&cx()).unwrap();
-    assert_eq!(p.commands(&cx()).unwrap(), ["s", "v", "r"]);
+    assert_eq!(p.commands(&cx()).unwrap(), ["s", "v", "r", "gremlins"]);
     assert_eq!(p.root_files(&cx()).unwrap(), [CONFIG_PATH, "a.txt"]);
     assert_eq!(p.file(&cx(), "a.txt").unwrap(), "내용");
     p.file(&cx(), "없음.txt").unwrap_err();
@@ -1423,6 +1426,122 @@ fn a_threat_model_is_a_regular_file() {
         let e = refused(lab.prepare("t", false));
         assert!(is_config(&e), "{path}: {e}");
     }
+}
+
+/// 상한을 넘긴 도구는 확인 못 한 것이고, 앞서 끝난 도구의 결과는 남는다. 실행 전체가 멈춘 것은 오류다.
+#[test]
+fn a_slow_mutation_tool_keeps_what_was_found() {
+    /// cargo-mutants는 살아남은 변이를 남기고 gremlins는 멈출 때까지 기다린다.
+    struct Slow;
+    impl Runner for Slow {
+        fn run(
+            &self,
+            cx: &Cancel,
+            dir: &Path,
+            _: Phase,
+            argv: &[String],
+            _: &str,
+        ) -> Result<Ran, RunnerError> {
+            if argv[2].contains("gremlins") {
+                let why = cx.sleep(Duration::from_secs(60)).unwrap_err();
+                return Err(RunnerError::Stopped {
+                    why,
+                    output: String::new(),
+                    leftover: String::new(),
+                });
+            }
+            write(
+                dir.join(".git/factory/mutants.out/outcomes.json"),
+                r#"{"outcomes":[{"scenario":{"Mutant":{"name":"a.rs:1:1: x","file":"a.rs","span":{"start":{"line":1}}}},"summary":"MissedMutant"}]}"#,
+            );
+            Ok(Ran {
+                output: String::new(),
+                code: 2,
+            })
+        }
+    }
+    let lab = Lab::new(&[(CONFIG_PATH, PASS)]);
+    let mut w = Workspace::prepare(&cx(), &Slow, &lab.repo, &lab.root, "t", false).unwrap();
+    passed(w.run_setup(&cx()));
+    let limit = Duration::from_millis(200);
+    let report = w.run_mutants(&cx(), limit, Tool::ALL, "").unwrap();
+    assert_eq!(report.found.survived.len(), 1);
+    assert_eq!(
+        report.unknown,
+        ["gremlins가 상한 200ms 안에 끝나지 않았습니다"]
+    );
+
+    let all = cx().within(Duration::from_secs(5));
+    let e = w.run_mutants(&all, Duration::from_secs(60), Tool::ALL, "");
+    assert_eq!(e.unwrap_err().stopped(), Some(Stop::Deadline));
+}
+
+/// 진짜 cargo-mutants와 gremlins가 바뀐 줄만 보고, 그 보고서를 이 프로그램이 읽는다. 변경이 더한 도구 설정은 쓰이지 않는다.
+/// 두 도구가 PATH에 있어야 해서 따로 부른다: `cargo test -p factory --test workspace real_mutation_tools -- --ignored`
+#[test]
+#[ignore = "cargo-mutants와 gremlins가 있어야 함"]
+fn real_mutation_tools_see_only_changed_lines() {
+    let lab = Lab::new(&[
+        (
+            CONFIG_PATH,
+            "setup: [mkdir -p made && echo 'package made' > made/made.go]\nverify: [\"true\"]\n",
+        ),
+        (".gitignore", "/made/\n/target/\n"),
+        ("go.mod", "module toy\n\ngo 1.21\n"),
+        ("a.go", "package toy\n\nfunc Old(a int) bool { return a > 1 }\n"),
+        (
+            "a_test.go",
+            "package toy\n\nimport \"testing\"\n\nfunc TestOld(t *testing.T) {\n\tif !Old(5) {\n\t\tt.Fatal()\n\t}\n}\n",
+        ),
+        (
+            "Cargo.toml",
+            "[package]\nname = \"toy\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("src/lib.rs", "pub fn old(a: i32) -> bool {\n    a > 1\n}\n"),
+    ]);
+    let mut w = lab.prepare("t", false).unwrap();
+    passed(w.run_setup(&cx()));
+    write(
+        w.tree.join("a.go"),
+        "package toy\n\nfunc Old(a int) bool { return a > 1 }\n\nfunc New(a int) bool { return a > 10 }\n",
+    );
+    write(
+        w.tree.join("b_test.go"),
+        "package toy\n\nimport \"testing\"\n\nfunc TestNew(t *testing.T) {\n\tif !New(50) {\n\t\tt.Fatal()\n\t}\n}\n",
+    );
+    write(
+        w.tree.join("src/lib.rs"),
+        "pub fn old(a: i32) -> bool {\n    a > 1\n}\n\npub fn new(a: i32) -> bool {\n    a > 10\n}\n\n\
+         #[test]\nfn t() {\n    assert!(new(50));\n    assert!(!new(5));\n}\n",
+    );
+    write(
+        w.tree.join(".gremlins.yaml"),
+        "unleash:\n  exclude-files: [a.go]\n",
+    );
+    write(
+        w.tree.join(".cargo/mutants.toml"),
+        "exclude_globs = [\"src/lib.rs\"]\n",
+    );
+    let got = collect(&w);
+    let limit = Duration::from_secs(300);
+    let report = w.run_mutants(&cx(), limit, Tool::ALL, &got.diff).unwrap();
+    let survivor = |file: &str, line, what: &str| Mutant {
+        file: file.into(),
+        line,
+        what: what.into(),
+    };
+    let boundary =
+        "`func New(a int) bool { return a > 10 }` → `func New(a int) bool { return a >= 10 }`";
+    assert_eq!(report.unknown, [""; 0]);
+    assert_eq!(
+        report.found.survived,
+        [
+            survivor("src/lib.rs", 6, "replace > with >= in new"),
+            survivor("a.go", 5, boundary),
+        ]
+    );
+    assert!(report.found.caught >= 4, "{report:?}");
+    assert_eq!((report.found.undecided, report.found.unseen.len()), (0, 0));
 }
 
 // --- 대상 레포 설정 ---

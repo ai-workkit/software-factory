@@ -12,6 +12,7 @@ mod comments;
 pub mod diff;
 pub mod hidden;
 pub mod markup;
+pub mod mutants;
 mod notes;
 pub mod outgoing;
 pub mod overlap;

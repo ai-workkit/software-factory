@@ -63,7 +63,7 @@ named! {
         Protected = "protected_path",
         /// 일감이 정한 범위 밖을 바꿈
         OutOfScope = "out_of_scope",
-        /// 시도 소진. 마지막 시도가 검증에서 짐
+        /// 시도 소진. 마지막 시도가 검증이나 바뀐 줄의 변이 시험에서 짐
         VerifyExhausted = "verify_exhausted",
         /// 시도 소진. 마지막 시도가 리뷰에서 짐
         ReviewExhausted = "review_exhausted",

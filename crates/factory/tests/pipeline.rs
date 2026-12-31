@@ -2078,6 +2078,196 @@ fn a_timed_out_run_is_verified_but_not_published() {
     }
 }
 
+// --- 바뀐 줄의 변이 시험 ---
+
+/// 대역 도구를 둔 폴더와 시스템 폴더만 실행 경로로 두고 `Host`로 돌린다. 이 컴퓨터에 깔린 진짜 도구를 부르지 않는다.
+struct WithTools(PathBuf);
+
+impl Runner for WithTools {
+    fn run(
+        &self,
+        cx: &Cancel,
+        dir: &Path,
+        phase: Phase,
+        argv: &[String],
+        stdin: &str,
+    ) -> Result<Ran, RunnerError> {
+        let host = Host {
+            drop: Vec::new(),
+            agent_keep: Vec::new(),
+            offline: false,
+        };
+        let path = format!("PATH={}:/usr/bin:/bin", self.0.display());
+        let argv = [&["env".to_string(), path], argv].concat();
+        host.run(cx, dir, phase, &argv, stdin)
+    }
+}
+
+/// 테스트에 `strong`이 있으면 변이를 잡는 대역 gremlins다. 부른 자리에서 본 것을 `seen`에 남긴다.
+const GREMLINS: &str = r#"while [ $# -gt 0 ]; do case $1 in --output) out=$2;; --config) config=$2;; esac; shift; done
+{ echo "바뀜 $(git diff --name-only HEAD | tr '\n' ' ')"; echo "추적 안 됨 $(git ls-files --others --exclude-standard)"
+echo "준비 $(cat made.txt)"; echo "설정 $(cat "$config")"; } > "$(dirname "$0")/seen"
+if grep -qs strong calc_test.go; then s=KILLED; else s=LIVED; fi
+echo '{"files":[{"file_name":"calc.go","mutations":[{"status":"'$s'","type":"T","line":3,"original":"a > b","mutated":"a >= b"}]}],"diff":{"files":[{"file_name":"calc.go","walked":true}]}}' > "$out""#;
+
+const MUTATED: &str = "setup: [echo 의존성 > made.txt]\nverify: [\"true\"]\n\
+    mutants: {tools: [gremlins, cargo-mutants], minutes: 1}\n";
+
+struct MutantLab {
+    lab: Lab,
+    bin: PathBuf,
+}
+
+impl MutantLab {
+    /// `tool`은 대역 gremlins의 글이다. 비면 도구가 없다.
+    fn new(config: &str, tool: &str) -> MutantLab {
+        let lab = Lab::new(&[
+            (".factory.yaml", config),
+            ("calc.go", "package a\n"),
+            (".gremlins.yaml", "base: true\n"),
+            (".gitignore", "made.txt\n"),
+        ]);
+        let bin = lab.dir.0.join("bin");
+        fs::create_dir(&bin).unwrap();
+        if !tool.is_empty() {
+            executable(&bin.join("gremlins"), tool);
+        }
+        MutantLab { lab, bin }
+    }
+
+    fn deps(&self, agent: &Arc<Bot>) -> Deps {
+        let mut d = self.lab.deps(agent, &[]);
+        d.runner = Arc::new(WithTools(self.bin.clone()));
+        d
+    }
+
+    fn mutants(&self) -> Vec<String> {
+        let sql = "SELECT ok || ' ' || detail FROM steps WHERE name = 'mutants' ORDER BY id";
+        self.lab.journal(sql)
+    }
+}
+
+/// 시도마다 `calc.go`와 `tests`에서 고른 테스트를 쓴다.
+fn codes(tests: &'static [&'static str]) -> Arc<Bot> {
+    Bot::new(move |_, dir, _, n| {
+        write(dir.join("calc.go"), "package a\n\nvar x = a > b\n");
+        write(dir.join("calc_test.go"), tests[n.min(tests.len()) - 1]);
+        write(dir.join(".gremlins.yaml"), "agent: true\n");
+        says("완료")
+    })
+}
+
+#[test]
+fn a_surviving_mutant_goes_back_to_the_agent() {
+    let m = MutantLab::new(MUTATED, GREMLINS);
+    let agent = codes(&["weak", "strong"]);
+    let mut d = m.deps(&agent);
+    let reviewer = Bot::saying(&[APPROVE]);
+    d.reviewer = Some(Arc::clone(&reviewer) as Arc<dyn Agent>);
+    ended(&d, Outcome::Published);
+
+    let prompts = agent.prompts();
+    assert_eq!(prompts.len(), 2);
+    assert!(
+        prompts[1].contains("- calc.go:3 `a > b` → `a >= b`"),
+        "{}",
+        prompts[1]
+    );
+    // 살아남은 시도는 리뷰어를 부르지 않는다
+    let reviews = reviewer.prompts();
+    assert_eq!(reviews.len(), 1);
+    let summary = "변이 시험: 테스트가 잡은 변이 1개, 살아남은 변이 0개";
+    assert!(reviews[0].contains(summary), "{}", reviews[0]);
+    assert!(m.lab.world.opened.lock().unwrap()[0]
+        .body
+        .as_str()
+        .contains(summary));
+    let steps = m.mutants();
+    assert_eq!(
+        steps[0],
+        "0 변이 시험: 테스트가 잡은 변이 0개, 살아남은 변이 1개"
+    );
+    assert_eq!(steps[1], format!("1 {summary}"));
+
+    // 도구는 바뀐 파일만 git의 차이로 보고, 준비 명령이 만든 것은 있되 바뀐 것이 아니다. 설정은 고치기 전의 것이다
+    assert_eq!(
+        read(m.bin.join("seen")),
+        "바뀜 .gremlins.yaml calc.go calc_test.go \n추적 안 됨 \n준비 의존성\n설정 base: true\n"
+    );
+}
+
+#[test]
+fn mutants_that_keep_surviving_stop_the_run() {
+    let m = MutantLab::new(MUTATED, GREMLINS);
+    let agent = codes(&["weak"]);
+    let mut d = m.deps(&agent);
+    d.max_attempts = 2;
+    let detail = ended(&d, Outcome::Escalated);
+    assert!(
+        detail.contains("- calc.go:3 `a > b` → `a >= b`"),
+        "{detail}"
+    );
+    assert_eq!(m.lab.end(), ["escalated|verify_exhausted|2"]);
+    assert!(!m.lab.pushed());
+}
+
+/// 도구가 없거나, 상한을 넘기거나, 보고서가 틀리면 막지 않되 확인했다고 적지 않는다.
+#[test]
+fn mutants_that_could_not_be_checked_are_said_so() {
+    for (tool, why) in [
+        ("", "gremlins가 실행 환경에 없습니다"),
+        ("exit 1", "종료 코드 1"),
+        ("exit 0", "보고서가 없습니다"),
+    ] {
+        let m = MutantLab::new(MUTATED, tool);
+        ended(&m.deps(&codes(&["weak"])), Outcome::Published);
+        let steps = m.mutants();
+        assert_eq!(steps.len(), 1);
+        assert!(steps[0].starts_with("0 변이 시험: 확인 못 함"), "{steps:?}");
+        assert!(steps[0].contains(why), "{steps:?}");
+        let opened = m.lab.world.opened.lock().unwrap();
+        let body = opened[0].body.as_str();
+        assert!(body.contains("확인 못 함") && body.contains(why), "{body}");
+    }
+}
+
+#[test]
+fn mutants_do_not_run_unless_asked_and_touched() {
+    let off = "verify: [\"true\"]\n";
+    let m = MutantLab::new(off, GREMLINS);
+    ended(&m.deps(&codes(&["weak"])), Outcome::Published);
+    assert!(m.mutants().is_empty());
+    assert!(!m.bin.join("seen").exists());
+
+    let m = MutantLab::new(MUTATED, GREMLINS);
+    ended(&m.deps(&writes("ok\n")), Outcome::Published);
+    assert!(m.mutants().is_empty());
+    assert!(!m.bin.join("seen").exists());
+}
+
+#[test]
+fn a_mark_that_silences_mutants_goes_back_to_the_agent() {
+    let m = MutantLab::new(MUTATED, GREMLINS);
+    let agent = Bot::new(|_, dir, _, n| {
+        let mark = if n == 1 { " //nomutant:all" } else { "" };
+        write(
+            dir.join("calc.go"),
+            &format!("package a\n\nvar x = a > b{mark}\n"),
+        );
+        write(dir.join("calc_test.go"), "strong");
+        says("완료")
+    });
+    ended(&m.deps(&agent), Outcome::Published);
+    let prompts = agent.prompts();
+    assert_eq!(prompts.len(), 2);
+    assert!(
+        prompts[1].contains("끄는 표시를 더했다: calc.go"),
+        "{}",
+        prompts[1]
+    );
+    assert_eq!(m.mutants()[0], "0 calc.go");
+}
+
 /// 검증 단계에서 받은 명령을 모으고 `Host`로 돌린다.
 struct Watched(Arc<Mutex<Vec<String>>>);
 

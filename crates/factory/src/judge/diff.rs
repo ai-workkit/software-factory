@@ -294,7 +294,7 @@ static TEST_NAME: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
-fn is_test(path: &str) -> bool {
+pub(super) fn is_test(path: &str) -> bool {
     TEST_DIR.is_match(path) || TEST_NAME.is_match(path)
 }
 
@@ -579,6 +579,24 @@ impl TestChange {
         }
         s
     }
+}
+
+/// 더한 줄에 `mark`가 든 파일이다. 줄의 빈칸은 빼고 본다. `pick`이 고른 파일만 본다.
+pub fn files_adding(diff: &str, mark: &str, pick: impl Fn(&str) -> bool) -> Vec<String> {
+    let heads = heads(diff);
+    let mut next = heads.iter();
+    let (mut file, mut picked) = ("", false);
+    let mut found = Vec::new();
+    let has = |line: &str| line.split_whitespace().collect::<String>().contains(mark);
+    for (kind, line) in lines(diff) {
+        if kind == Kind::File {
+            file = &next.next().expect("파일마다 머리가 있다").to;
+            picked = pick(file);
+        } else if kind == Kind::Added && picked && has(line) {
+            add_once(&mut found, file);
+        }
+    }
+    found
 }
 
 /// 경로 중 테스트 파일로 보이는 것을 고른다.
