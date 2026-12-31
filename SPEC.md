@@ -462,6 +462,7 @@ Rust `factory`에만 있는 명령임. 리뷰 지적의 지문(§3 표 `findings
 - 재생의 정체는 `{v, config, instructions, memory}`를 `encoding/json`으로 적은 바이트의 SHA-256임.
   - `config`: 설정 파일을 맵으로 읽고 재생에 닿지 않는 키를 지운 것. 지우는 키는 `repo`, `tracker`, `publisher`, `notifier`, `heartbeat`, `work_dir`, `record`, `shadow_merge`, `workspace_commit`, `memory.dir`, `limits`의 `max_runs_per_day`·`max_in_review`·`review_reminder_days`·`max_tasks_per_poll`·`max_ci_reworks`·`revert_watch_days`·`scout_merged_days`·`min_free_mb`임.
   - `instructions`: 에이전트가 볼 수 있는 지시의 틀을 고정된 견본 일감으로 채운 것. 명세 검사 지시(켰을 때), 구현 지시, 다음 시도의 사유 글, 리뷰 지시, 지문 지시임. 지우지 않은 삭제 표시를 알리는 글은 들어가지 않음.
+    - `second_reviewer.observe_until`의 날이 되면 두 번째 리뷰 지시에서 보안 표시를 시키는 문장이 빠지므로 정체가 바뀜. 정체는 `replay run`을 시작할 때 그날의 날짜로 한 번 셈.
   - `memory`: `memory.dir` 바로 아래 `.md`의 이름과 SHA-256. 대조 지시면 비움.
   - Rust에서 `reviewer.rejected_keys`를 켰고 기각한 지문이 있으면 `instructions` 끝에 `rejected_keys`라는 이름으로 그 절(지문과 사유)이 들어감. 껐으면 Go와 같은 정체임.
 - 에이전트 명령이 가리키는 스크립트의 내용, 사용자 홈의 에이전트 설정, 에이전트 CLI의 판은 정체에 들어가지 않음.

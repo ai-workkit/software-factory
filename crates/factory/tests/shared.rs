@@ -442,6 +442,7 @@ fn prompts_match_go() {
                     review: flag(o, "Review"),
                     review_criteria: flag(o, "ReviewCriteria"),
                     second_review: flag(o, "SecondReview"),
+                    second_observed: flag(o, "SecondObserved"),
                 };
                 let all: Vec<Json> = prompt::instructions(options, &protected)
                     .iter()
@@ -1501,14 +1502,12 @@ fn replay_identity_matches_go() {
         let sha = ProjectConfig::parse("factory.yaml", raw)
             .map_err(|e| e.to_string())
             .and_then(|c| {
-                let options = InstructionOptions {
-                    control: flag(case, "control"),
-                    spec_check: !c.spec_check.command.is_empty(),
-                    ask_questions: c.agent.ask_questions,
-                    review: !c.reviewer.command.is_empty(),
-                    review_criteria: c.reviewer.criteria,
-                    second_review: !c.second_reviewer.command.is_empty(),
+                let today = match text(case, "today") {
+                    "" => "2026-12-31",
+                    today => today,
                 };
+                let options = c.instruction_options(flag(case, "control"), today.parse().unwrap());
+                let options = options.map_err(|e| e.to_string())?;
                 let page = |name: &Path| {
                     let depth = name.components().count();
                     depth == 1 && name.extension().is_some_and(|e| e == "md")

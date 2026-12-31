@@ -440,6 +440,8 @@ pub struct InstructionOptions {
     pub review: bool,
     pub review_criteria: bool,
     pub second_review: bool,
+    /// 두 번째 리뷰의 관찰 기한이 지나 보안 표시를 시키지 않음
+    pub second_observed: bool,
 }
 
 /// 재생에서 에이전트가 볼 수 있는 지시의 틀을 고정된 견본 일감으로 채워 돌려준다.
@@ -516,7 +518,10 @@ pub fn instructions(o: InstructionOptions, protected: &[String]) -> Vec<Instruct
         add("review", review(input, &items));
     }
     if o.second_review {
-        add("review2", second_review(input, "견본 위협 모델", true));
+        add(
+            "review2",
+            second_review(input, "견본 위협 모델", !o.second_observed),
+        );
     }
     if o.review {
         add("keys", keys(&one("견본 지적"), &one("sample-key")));

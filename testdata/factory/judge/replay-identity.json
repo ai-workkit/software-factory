@@ -172,5 +172,26 @@
     "config": "agent: {command: [claude, -p]}\ncontrol: true\n",
     "sha": "",
     "error": "factory.yaml: yaml: unmarshal errors:\n  line 2: field control not found in type main.config"
+  },
+  {
+    "name": "관찰 기한의 하루 전",
+    "config": "agent: {command: [a]}\nreviewer: {command: [r]}\nsecond_reviewer: {command: [s], observe_until: \"2027-01-05\"}\n",
+    "today": "2027-01-04",
+    "sha": "b2faed2f84f61d46c0d132c7371f38bed457f439fb53259f9bb2602c76c42550",
+    "error": ""
+  },
+  {
+    "name": "관찰 기한이 됨",
+    "config": "agent: {command: [a]}\nreviewer: {command: [r]}\nsecond_reviewer: {command: [s], observe_until: \"2027-01-05\"}\n",
+    "today": "2027-01-05",
+    "sha": "39e08dbd842355524402b2daaa4ea054c65cdd0fade99a2036d3a136ae28ac54",
+    "error": ""
+  },
+  {
+    "name": "관찰 기한이 날짜가 아님",
+    "config": "agent: {command: [a]}\nreviewer: {command: [r]}\nsecond_reviewer: {command: [s], observe_until: \"2027-1-5\"}\n",
+    "today": "2027-01-04",
+    "sha": "",
+    "error": "second_reviewer.observe_until \"2027-1-5\"는 YYYY-MM-DD 꼴이어야 합니다"
   }
 ]

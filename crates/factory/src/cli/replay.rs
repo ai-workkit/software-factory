@@ -22,7 +22,7 @@ use crate::io::host;
 use crate::io::replay::{self as files, Place, ResultsFile};
 use crate::io::workspace;
 use crate::judge::outgoing::Masker;
-use crate::judge::prompt::{InstructionOptions, RejectedKey};
+use crate::judge::prompt::RejectedKey;
 use crate::judge::replay::{self, Case, Cell, FileSha, Results, BASE_BRANCH, DEV, TASK_ID, TEST};
 use crate::roles::{Cancel, Phase};
 
@@ -380,14 +380,8 @@ impl Replay<'_> {
     fn identity(&self) -> Result<String, String> {
         let c = &self.project.config;
         let text = host::read_config(&self.o.config).map_err(|e| e.to_string())?;
-        let options = InstructionOptions {
-            spec_check: !c.spec_check.command.is_empty(),
-            control: self.o.control,
-            ask_questions: c.agent.ask_questions,
-            review: !c.reviewer.command.is_empty(),
-            review_criteria: c.reviewer.criteria,
-            second_review: !c.second_reviewer.command.is_empty(),
-        };
+        let options = c.instruction_options(self.o.control, host::now().date());
+        let options = options.map_err(|e| e.to_string())?;
         let memory = match self.memory() {
             Some(dir) if !self.o.control => files::pages(&dir).map_err(|e| e.to_string())?,
             _ => Vec::new(),

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"software-factory/internal/agent"
 	"software-factory/internal/core"
@@ -187,6 +189,7 @@ type replayIdentityCase struct {
 	Config  string            `json:"config"`
 	Memory  map[string]string `json:"memory,omitempty"` // 설정 파일 옆 mem/ 아래의 파일
 	Control bool              `json:"control,omitempty"`
+	Today   string            `json:"today,omitempty"` // 재는 날. 비었으면 2026-12-31
 	// SameUntil이 있으면 오류 글을 여기까지만 견준다. 그 뒤는 YAML 해석기의 문구다
 	SameUntil string `json:"same_until,omitempty"`
 	SHA       string `json:"sha"`
@@ -199,7 +202,11 @@ func (c replayIdentityCase) judge(t *testing.T) replayIdentityCase {
 	for name, body := range c.Memory {
 		writeFile(t, filepath.Join(filepath.Dir(path), "mem", filepath.FromSlash(name)), body)
 	}
-	sha, err := replayIdentityOf(path, c.Control)
+	today, err := time.ParseInLocation(time.DateOnly, cmp.Or(c.Today, "2026-12-31"), time.Local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, err := replayIdentityOf(path, c.Control, today)
 	c.SHA, c.Error = sha, ""
 	if err != nil {
 		c.Error = strings.ReplaceAll(err.Error(), path, "factory.yaml")
@@ -211,7 +218,7 @@ func (c replayIdentityCase) judge(t *testing.T) replayIdentityCase {
 }
 
 func TestReplayIdentity_SharedCases(t *testing.T) {
-	sharedCases(t, "../../testdata/factory/judge/replay-identity.json", 25, replayIdentityCase.judge)
+	sharedCases(t, "../../testdata/factory/judge/replay-identity.json", 29, replayIdentityCase.judge)
 }
 
 // replayCompareCase는 `factory replay compare` 한 번이다. Args의 {csv}는 결과 파일의 경로다.

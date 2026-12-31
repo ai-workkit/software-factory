@@ -22,6 +22,7 @@ type InstructionOptions struct {
 	Review         bool
 	ReviewCriteria bool
 	SecondReview   bool
+	SecondObserved bool // 두 번째 리뷰의 관찰 기한이 지나 보안 표시를 시키지 않음
 }
 
 // Instructions는 재생에서 에이전트가 볼 수 있는 지시의 틀을 고정된 견본 일감으로 채워 돌려준다.
@@ -56,7 +57,7 @@ func Instructions(o InstructionOptions) []Instruction {
 		out = append(out, Instruction{"review", ReviewPrompt(task, "견본 diff", "견본 검증 출력", "견본 테스트 변경", criteria)})
 	}
 	if o.SecondReview {
-		out = append(out, Instruction{"review2", SecondReviewPrompt(task, "견본 diff", "견본 검증 출력", "견본 테스트 변경", "견본 위협 모델", true)})
+		out = append(out, Instruction{"review2", SecondReviewPrompt(task, "견본 diff", "견본 검증 출력", "견본 테스트 변경", "견본 위협 모델", !o.SecondObserved)})
 	}
 	if o.Review {
 		out = append(out, Instruction{"keys", KeysPrompt([]string{"견본 지적"}, []string{"sample-key"})})
