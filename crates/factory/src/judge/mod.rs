@@ -7,6 +7,7 @@
 pub mod address;
 pub mod answer;
 mod blocks;
+pub mod bump;
 mod comments;
 pub mod diff;
 pub mod hidden;

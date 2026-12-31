@@ -3,6 +3,7 @@
 //! 바깥 도구는 `roles`로만 부르고 파일과 프로세스를 직접 열지 않는다.
 //! 저널과 진행 로그에 글을 적는 자리는 `recorder` 하나이고, 나머지 자리는 `Masked`만 받는다.
 
+mod bump;
 mod poll;
 mod publish;
 mod recorder;
@@ -20,6 +21,7 @@ use std::time::Duration;
 use gocompat::gofmt::quote;
 use jiff::Zoned;
 
+pub use bump::propose;
 pub use poll::{poll, Results};
 pub use recorder::{Log, Recorder, Sink, Spent, Step};
 pub use run::run;

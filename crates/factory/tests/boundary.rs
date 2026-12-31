@@ -34,6 +34,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("judge/address.rs", Layer::Judge),
     ("judge/answer.rs", Layer::Judge),
     ("judge/blocks.rs", Layer::Judge),
+    ("judge/bump.rs", Layer::Judge),
     ("judge/comments.rs", Layer::Judge),
     ("judge/diff.rs", Layer::Judge),
     ("judge/hidden.rs", Layer::Judge),
@@ -66,6 +67,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("io/state.rs", Layer::Io),
     ("io/workspace.rs", Layer::Io),
     ("pipeline/mod.rs", Layer::Pipeline),
+    ("pipeline/bump.rs", Layer::Pipeline),
     ("pipeline/poll.rs", Layer::Pipeline),
     ("pipeline/publish.rs", Layer::Pipeline),
     ("pipeline/recorder.rs", Layer::Pipeline),
@@ -75,6 +77,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("pipeline/scout.rs", Layer::Pipeline),
     ("pipeline/settle.rs", Layer::Pipeline),
     ("cli/mod.rs", Layer::Cli),
+    ("cli/bump.rs", Layer::Cli),
     ("cli/digest.rs", Layer::Cli),
     ("cli/doctor.rs", Layer::Cli),
     ("cli/extract.rs", Layer::Cli),
@@ -302,10 +305,11 @@ fn upper_layers_touch_the_outside_only_through_io() {
         ["std::io", "Instant::now", "crate::io"]
     );
     assert_eq!(forbidden_names(&read("cli/status.rs")), ["crate::pipeline"]);
-    assert_eq!(
-        forbidden_names(&read("cli/findings.rs")),
-        ["std::io", "crate::io", "crate::pipeline"]
-    );
+    for file in ["bump", "findings"] {
+        let found = forbidden_names(&read(&format!("cli/{file}.rs")));
+        let known = ["std::io", "crate::io", "crate::pipeline"];
+        assert_eq!(found, known, "cli/{file}.rs");
+    }
     for file in ["digest", "doctor", "extract", "init"] {
         let found = forbidden_names(&read(&format!("cli/{file}.rs")));
         assert_eq!(found, ["std::io", "crate::io"], "cli/{file}.rs");

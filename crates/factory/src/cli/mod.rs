@@ -3,6 +3,7 @@
 //! 환경변수와 표준 출력을 읽고 쓰는 곳은 여기이고, 파일은 `io`로만 만진다.
 //! 표준 출력과 표준 오류로 나가는 글은 모두 가림을 거친다.
 
+mod bump;
 mod digest;
 mod doctor;
 mod extract;
@@ -63,6 +64,7 @@ const USAGE: &str =
   digest -since 7d|4w|2026-12-01    -C와 함께. 프로젝트마다 그 뒤에 올라간 것, 사람에게 넘어간 것, 검토 대기, 병합, 병합 없이 닫힌 것을 메시지 하나로 모아 -C 폴더의 digest.yaml에 적힌 곳으로 보낸다
   journal adopt    Go factory가 쓰던 저널을 넘겨받는다. 그 뒤로 Go는 그 프로젝트를 건너뛴다 (-c로만)
   journal release  넘겨받은 저널을 Go factory에 돌려준다 (-c로만)
+  bump [-root 점검한 폴더] <osv-scanner의 JSON 파일>   취약점이 있는 go.mod의 버전만 올리는 draft 일감을 만든다. ready로 바꾸면 에이전트 없이 팩토리가 고친다 (-c로만)
   findings [-key 지문]   리뷰 지적의 지문마다 나온 실행과 일감의 수, 사람의 판정. -key면 그 지문의 지적과 판정을 모두 (읽기만)
   findings judge -verdict confirmed|needs_check|rejected [-reason 글] <지문>   지문에 판정을 적는다. rejected는 사유가 있어야 한다 (-c로만)
   findings rate [-base 기준 폴더] <재생 작업 폴더>   재생 한 벌(<작업>/<이름표>)에서 기각한 지문이 다시 나온 비율과 확인한 지문이 다시 나온 비율 (-c로만, 읽기만)
@@ -273,6 +275,11 @@ fn run_command() -> Result<(), Failure> {
             "journal은 -C와 함께 쓰지 않습니다 (-c로 프로젝트 하나를 줍니다)",
         ));
     }
+    if matches!(command, Command::Bump(_)) {
+        return Err(fail(
+            "bump는 -C와 함께 쓰지 않습니다 (-c로 프로젝트 하나를 줍니다)",
+        ));
+    }
     if matches!(command, Command::Judge(_) | Command::Rate(_)) {
         return Err(fail(
             "findings judge와 findings rate는 -C와 함께 쓰지 않습니다 (-c로 프로젝트 하나를 줍니다)",
@@ -353,6 +360,7 @@ enum Command {
         /// 적지 않았으면 빈 글
         key: String,
     },
+    Bump(bump::BumpOptions),
     Judge(findings::Judgement),
     Rate(findings::RateOptions),
 }
@@ -403,6 +411,7 @@ impl Command {
                     false,
                 )),
             },
+            "bump" => bump::read(rest).map_err(|e| bad(&e, false)),
             "findings" => findings::read(rest).map_err(|e| bad(&e, false)),
             name => Err(bad(&format!("명령 {}를 모릅니다", quote(name)), true)),
         }
@@ -566,6 +575,7 @@ fn run_project(
         Command::Adopt => project.hand_over(Recorder::adopt, "넘겨받음", out),
         Command::Release => project.hand_over(Recorder::release, "돌려줌", out),
         Command::Findings { key } => project.findings(key, out),
+        Command::Bump(options) => project.bump(cx, options, out),
         Command::Judge(judgement) => project.judge(judgement, out),
         Command::Rate(options) => project.rate(options, out),
     };

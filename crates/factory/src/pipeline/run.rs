@@ -24,6 +24,7 @@ use crate::judge::answer::{
     blocked_reason, deletes, doc_mismatches, keyed_issues, parse_keys, parse_review_criteria,
     parse_spec_check, questions, verdict_text, AgentOutput, Verdict, SUBTYPE_MAX_BUDGET,
 };
+use crate::judge::bump::{self, Bump};
 use crate::judge::diff::{
     code_spans, count_test_changes, dependency_note, leaked_secrets, size, test_files, TestChange,
 };
@@ -507,6 +508,8 @@ struct Making<'a> {
     run: i64,
     /// 재작업이 반영할 요청. 있으면 이미 올린 브랜치에서 잇고, 구현 전의 관문을 지나지 않는다
     human: Option<&'a str>,
+    /// 버전 올리기 일감이면 그 내용. 에이전트를 부르지 않고 이 버전만 고친다
+    bump: Option<Bump>,
     attempts: i64,
     ws: Option<Workspace<'a>>,
     /// 준비 명령까지 마쳤는지
@@ -537,6 +540,7 @@ impl<'a> Making<'a> {
             task,
             run,
             human,
+            bump: None,
             attempts: 0,
             ws: None,
             prepared: false,
@@ -594,10 +598,20 @@ impl<'a> Making<'a> {
     }
 
     fn implement(&mut self) -> Result<Change, Exit> {
+        self.bump = bump::read_task(&self.task.title, &self.task.body).map_err(Exit::blocked)?;
+        if self.bump.is_some() && self.human.is_some() {
+            let why = "버전 올리기 일감은 수정 요청과 CI 실패를 스스로 반영하지 않습니다. 검토 요청의 브랜치를 사람이 고치거나 닫아 주세요.";
+            return Err(Exit::blocked(why.into()));
+        }
         self.prepare()?;
         let context = self.context()?;
         let mut last: Option<Retry> = None;
-        for attempt in 1..=self.d.max_attempts {
+        // 고치는 내용이 정해져 있어 다시 해도 같다
+        let max = match self.bump {
+            Some(_) => 1,
+            None => self.d.max_attempts,
+        };
+        for attempt in 1..=max {
             self.check_cost()?;
             self.attempts = attempt;
             let feedback = last.as_ref().map_or("", |r| r.feedback.as_str());
@@ -606,7 +620,6 @@ impl<'a> Making<'a> {
                 Tried::Again(retry) => last = Some(retry),
             }
         }
-        let max = self.d.max_attempts;
         self.attempts = max;
         let reason = last.as_ref().map_or("", |r| r.reason.as_str());
         let detail = format!("{max}번 구현했지만 통과하지 못했습니다.\n마지막 사유:\n{reason}");
@@ -718,7 +731,7 @@ impl<'a> Making<'a> {
 
     /// 구현 전 관문이다. 멈춰야 하면 `Halt`다.
     /// 완료 조건 관문에 걸린 일감은 세션의 답이 무엇이든 그 문제를 첫 질문으로 멈춘다.
-    /// 점검이 만든 일감과, 세션의 질문으로 이미 여러 번 멈춘 일감에는 세션을 부르지 않는다.
+    /// 점검이 만든 일감과 버전 올리기 일감, 세션의 질문으로 이미 여러 번 멈춘 일감에는 세션을 부르지 않는다.
     fn spec_check(&self, checker: &Arc<dyn Agent>, ws: &Workspace) -> Result<(), Exit> {
         let d = self.d;
         let problem = spec_problem(&self.task.body, &ws.config.required_sections);
@@ -727,7 +740,7 @@ impl<'a> Making<'a> {
             [] => Ok(()),
             found => Err(Exit::question("명세 검사가", found)),
         };
-        if self.task.title.starts_with(CHECK_TITLE) {
+        if self.task.title.starts_with(CHECK_TITLE) || self.bump.is_some() {
             return stop(&found);
         }
         let blocks = d.recorder.spec_blocks(&self.task.id);
@@ -782,7 +795,8 @@ impl<'a> Making<'a> {
 
     fn context(&self) -> Result<Context, Exit> {
         let d = self.d;
-        let Some(memory) = d.memory.as_ref().filter(|_| !self.control()) else {
+        let unread = self.control() || self.bump.is_some();
+        let Some(memory) = d.memory.as_ref().filter(|_| !unread) else {
             return Ok(Context::default());
         };
         let context = memory.context(self.task);
@@ -819,11 +833,17 @@ impl<'a> Making<'a> {
 
     /// 에이전트를 부르고, 바뀐 것을 검사하고, 검증과 리뷰를 지난다.
     fn attempt(&mut self, context: &Context, feedback: &str) -> Result<Tried, Exit> {
-        self.log(&format!("구현 {}/{}", self.attempts, self.d.max_attempts));
-        let answer = self.ask_agent(context, feedback)?;
-        // 멈춤과 질문 뒤에 본다. 멈추는 답은 파일을 바꾸지 않는다.
-        // 지운 파일은 diff에 삭제로 나와 아래 검사를 그대로 거친다
-        self.undeleted = self.delete_marked(&answer);
+        if let Some(bump) = &self.bump {
+            self.log(&format!("버전 올리기 {} → {}", bump.module, bump.to));
+            let applied = self.ws().rewrite(&bump.manifest, |text| bump.apply(text))?;
+            applied.map_err(Exit::blocked)?;
+        } else {
+            self.log(&format!("구현 {}/{}", self.attempts, self.d.max_attempts));
+            let answer = self.ask_agent(context, feedback)?;
+            // 멈춤과 질문 뒤에 본다. 멈추는 답은 파일을 바꾸지 않는다.
+            // 지운 파일은 diff에 삭제로 나와 아래 검사를 그대로 거친다
+            self.undeleted = self.delete_marked(&answer);
+        }
         let mut got = self.ws().collect(self.cx)?;
         if !got.changed {
             return Err(Exit::Halt(Halt {
@@ -917,6 +937,8 @@ impl<'a> Making<'a> {
         let ws = self.ws();
         let who = if after_setup {
             "의존성 선언을 바꾼 뒤 다시 돌린 준비 명령이"
+        } else if self.bump.is_some() {
+            "버전 올리기가"
         } else {
             "에이전트가"
         };
@@ -933,6 +955,16 @@ impl<'a> Making<'a> {
             let detail = format!(
                 "{who} 일감이 정한 범위 밖을 바꿔서 멈췄습니다: {}",
                 code_spans(&outside)
+            );
+            return Err(Exit::escalated(Cause::OutOfScope, detail));
+        }
+        let strays = self.bump.as_ref().map_or(Vec::new(), |b| {
+            b.strays(&got.diff, &got.files, &self.refreshed)
+        });
+        if !strays.is_empty() {
+            let detail = format!(
+                "버전 올리기 일감에서 버전 말고 다른 것이 바뀌어 멈췄습니다: {}",
+                code_spans(&strays)
             );
             return Err(Exit::escalated(Cause::OutOfScope, detail));
         }
@@ -1299,6 +1331,9 @@ impl<'a> Making<'a> {
             tests.summary(),
             changed.summary()
         );
+        if let Some(bump) = &self.bump {
+            body += &format!("\n\n{}", bump.note());
+        }
         if tests.weakened() {
             body += "\n\n**주의: 테스트가 약해졌을 수 있습니다. 병합 전에 테스트 변경을 직접 확인해 주세요.**";
         }

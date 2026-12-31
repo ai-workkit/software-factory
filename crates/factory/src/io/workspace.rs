@@ -578,6 +578,28 @@ impl<'a> Workspace<'a> {
         fs::remove_file(&target).or_else(|_| refuse("지우지 못함"))
     }
 
+    /// `tree`의 일반 파일 하나를 `edit`이 바꾼 글로 다시 쓴다. 권한은 그대로다. `collect` 전에 부른다.
+    /// `edit`이 거절하면 쓰지 않고 그 까닭을 안쪽 오류로 준다. 가는 길과 파일 자리의 심볼릭 링크는 따라가지 않는다.
+    pub fn rewrite(
+        &self,
+        name: &str,
+        edit: impl FnOnce(&str) -> std::result::Result<String, String>,
+    ) -> Result<std::result::Result<(), String>> {
+        let (raw, perm) = match read_plain(&self.tree, name)? {
+            Plain::File(raw, perm) => (raw, perm),
+            Plain::Link => return Ok(Err(format!("`{name}`이 심볼릭 링크입니다."))),
+            Plain::Absent => return Ok(Err(format!("`{name}` 파일이 없습니다."))),
+            Plain::Unreadable(e) => return Err(failed("open", &self.tree.join(name))(e)),
+        };
+        let Ok(text) = String::from_utf8(raw) else {
+            return Ok(Err(format!("`{name}`이 UTF-8이 아닙니다.")));
+        };
+        match edit(&text) {
+            Ok(new) => replace_file(&self.tree, name, new.as_bytes(), perm).map(Ok),
+            Err(why) => Ok(Err(why)),
+        }
+    }
+
     /// 리뷰어가 돌 폴더와 그 컨테이너의 HOME을 비우고 폴더 경로를 돌려준다. 리뷰 한 번마다 불러,
     /// 앞 리뷰어가 남긴 파일, 설정, 기록을 다음 리뷰어가 보지 않게 한다.
     pub fn empty_scratch(&self) -> Result<&Path> {
