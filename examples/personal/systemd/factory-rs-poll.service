@@ -1,0 +1,16 @@
+# Rust factory(factory-rs)로 ~/factory-projects의 poll을 한 번 돌리는 systemd 사용자 서비스. factory-rs-poll.timer가 부른다.
+# journal adopt로 넘긴 프로젝트만 돌고 나머지는 건너뛴다. factory-poll.timer를 끄지 않고 함께 켠다.
+# 켜기 전에 할 일과 되돌리기는 docs/운영.md 「Rust factory로 넘기기」에 있다:
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now factory-rs-poll.timer
+[Unit]
+Description=factory-rs poll
+
+[Service]
+Type=oneshot
+# factory-rs, claude, gh, git과 검증 명령(go, golangci-lint, python3)이 있는 폴더. %h는 홈 폴더다
+Environment=PATH=%h/go/bin:%h/.local/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
+Environment=FACTORY_BIN=factory-rs
+ExecStart=/bin/sh %h/factory-projects/poll.sh
+# 상한을 넉넉히 두는 까닭은 factory-poll.service와 같다
+TimeoutStartSec=6h
