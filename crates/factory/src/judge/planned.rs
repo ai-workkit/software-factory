@@ -240,6 +240,42 @@ impl Stage {
     }
 }
 
+/// 계획이 어디까지 왔는지 크게 셀 때의 묶음이다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    Done,
+    Active,
+    Stuck,
+    Queued,
+}
+
+impl Progress {
+    pub const ALL: [Progress; 4] = [
+        Progress::Done,
+        Progress::Active,
+        Progress::Stuck,
+        Progress::Queued,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Progress::Done => "끝남",
+            Progress::Active => "진행 중",
+            Progress::Stuck => "막힘",
+            Progress::Queued => "대기",
+        }
+    }
+
+    pub fn of(stage: Stage) -> Progress {
+        match stage {
+            Stage::Done => Progress::Done,
+            Stage::Running | Stage::Review => Progress::Active,
+            Stage::Handed => Progress::Stuck,
+            Stage::Missing | Stage::Draft | Stage::Waiting | Stage::Ready => Progress::Queued,
+        }
+    }
+}
+
 /// 저널에 있는 일감 하나의 가장 나중 실행이다.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LastRun {

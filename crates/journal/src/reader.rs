@@ -215,7 +215,7 @@ pub enum TaskState {
 }
 
 impl TaskState {
-    fn of(outcome: &str, settled: &str) -> TaskState {
+    pub fn of(outcome: &str, settled: &str) -> TaskState {
         match (outcome, settled) {
             ("", _) => TaskState::Running,
             ("escalated" | "blocked" | "failed", _) => TaskState::Blocked,

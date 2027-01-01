@@ -47,5 +47,5 @@ table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 10
 th, td { border-bottom: 1px solid var(--line); padding: 0.25rem 0.75rem 0.25rem 0; text-align: left; white-space: nowrap; }
 th { color: var(--dim); font-weight: 500; }
 .fail { color: var(--blocked); font-weight: 600; }
-.reason { border-left: 3px solid var(--blocked); padding-left: 0.75rem; }
+.reason { border-left: 3px solid var(--blocked); padding-left: 0.75rem; white-space: pre-line; }
 footer { border-top: 1px solid var(--line); margin-top: 2.5rem; padding-top: 0.75rem; font-size: 0.875rem; }

@@ -133,12 +133,48 @@ impl Project {
         out: &mut dyn Write,
     ) -> Result<(), Ended> {
         let plan = self.read_plan(file, out)?;
-        let id = named(&plan)?;
+        let runs = || {
+            let runs = read_journal(&self.journal(), |r| r.latest())?;
+            Ok(runs.into_iter().map(last_run).collect())
+        };
+        match self.standings(cx, &plan, runs)? {
+            Ok(all) => self.print_lines(out, &status_lines(&all)),
+            Err(problems) => {
+                self.print_masked(out, &problems)?;
+                Err(format!("{}: 일감의 상태를 알 수 없습니다", file.display()).into())
+            }
+        }
+    }
+
+    /// 현황 페이지에 넣을 계획과 일감마다의 지금이다. `runs`는 일감마다 가장 나중 실행이다.
+    pub(super) fn plan_now(
+        &self,
+        cx: &Cancel,
+        file: &Path,
+        runs: Vec<LastRun>,
+    ) -> Result<(Plan, Vec<Standing>), String> {
+        let text = host::read_config(file).map_err(|e| e.to_string())?;
+        let agents = || self.config.agent_names().map_err(|e| e.to_string());
+        let plan = taskplan::check(&text, agents).map_err(|problems| problems.join("\n"))?;
+        let all = self.standings(cx, &plan, || Ok(runs))?;
+        let all = all.map_err(|problems| {
+            let problems: Vec<&str> = problems.iter().map(Masked::as_str).collect();
+            problems.join("\n")
+        })?;
+        Ok((plan, all))
+    }
+
+    fn standings(
+        &self,
+        cx: &Cancel,
+        plan: &Plan,
+        runs: impl FnOnce() -> Result<Vec<LastRun>, String>,
+    ) -> Result<Result<Vec<Standing>, Vec<Masked>>, String> {
+        let id = named(plan)?;
         self.checked()?;
         let tracker = self.tracker()?;
         let deps = self.plan_deps(self.planner(tracker.planner())?, id);
-        let runs = read_journal(&self.journal(), |r| r.latest())?;
-        let runs: Vec<LastRun> = runs.into_iter().map(last_run).collect();
+        let runs = runs()?;
         let repo = self.repo_ref();
         // 상태 폴더를 만들지 않게 임시 폴더에 받는다
         let base = |paths: &BTreeSet<String>| {
@@ -146,13 +182,7 @@ impl Project {
                 base_contents(cx, &repo, dir, paths).map_err(|e| e.to_string())
             })
         };
-        match plan_standings(cx, &deps, &plan, &runs, &base) {
-            Ok(all) => self.print_lines(out, &status_lines(&all)),
-            Err(problems) => {
-                self.print_masked(out, &problems)?;
-                Err(format!("{}: 일감의 상태를 알 수 없습니다", file.display()).into())
-            }
-        }
+        Ok(plan_standings(cx, &deps, plan, &runs, &base))
     }
 
     fn print_masked(&self, out: &mut dyn Write, problems: &[Masked]) -> Result<(), Ended> {

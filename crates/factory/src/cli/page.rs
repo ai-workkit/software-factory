@@ -1,6 +1,6 @@
 //! 현황 페이지의 HTML. 파일 하나로 열리고 스크립트와 바깥 주소가 없다.
 //!
-//! 저널의 글은 바깥에서 온 것이라 모두 [`Page::text`]를 거쳐 가리고 이스케이프한 뒤에 넣는다.
+//! 저널과 계획의 글은 바깥에서 온 것이라 모두 [`Page::text`]를 거쳐 가리고 이스케이프한 뒤에 넣는다.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +11,8 @@ use journal::{step, RunRow, StepRow, TaskState};
 use crate::io::page::MARK;
 use crate::judge::outgoing::Masker;
 use crate::judge::plan::age;
+use crate::judge::planned::{Progress, Standing};
+use crate::judge::taskplan::{Plan, PlannedTask};
 
 const CSS: &str = include_str!("page.css");
 /// 이스케이프에 빠뜨린 것이 있어도 스크립트가 돌거나 바깥을 부르지 못하게 한다.
@@ -38,9 +40,20 @@ const STATES: [(TaskState, &str, &str); 6] = [
     (TaskState::Other, "other", "그 밖"),
 ];
 
+/// 계획 하나와 그 일감마다의 지금이다.
+pub(super) struct PlanNow {
+    pub(super) plan: Plan,
+    /// `plan`에 적힌 차례다
+    pub(super) standings: Vec<Standing>,
+    /// 셈에 빠진 것이 있으면 그 까닭
+    pub(super) note: &'static str,
+}
+
 /// 프로젝트 하나다.
 pub(super) struct Section {
     pub(super) name: String,
+    /// 계획을 주었으면 그 집계나, 셈하지 못한 까닭
+    pub(super) plan: Option<Result<PlanNow, String>>,
     /// 열린 차례의 실행이나, 읽지 못한 까닭
     pub(super) runs: Result<Vec<RunRow>, String>,
 }
@@ -49,13 +62,17 @@ pub(super) fn render(sections: &[Section], now: &Zoned, masker: &Masker) -> Stri
     let page = Page { now, masker };
     let body: String = sections.iter().map(|s| page.section(s)).collect();
     let made = now.strftime("%Y-%m-%d %H:%M (UTC%:z)");
+    let read = match sections.iter().any(|s| s.plan.is_some()) {
+        true => "저널과 계획, 일감 창구, base의 계약 파일을",
+        false => "저널을",
+    };
     format!(
         "{MARK}<html lang=\"ko\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{POLICY}\">\n\
          <meta name=\"referrer\" content=\"no-referrer\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <title>팩토리 현황</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n\
-         <header><h1>팩토리 현황</h1><p class=\"dim\">{made}에 저널을 읽어 만듦. 그 뒤의 일은 없음</p></header>\n\
+         <header><h1>팩토리 현황</h1><p class=\"dim\">{made}에 {read} 읽어 만듦. 그 뒤의 일은 없음</p></header>\n\
          <main>\n{body}</main>\n\
          <footer><p>상태는 일감마다 가장 나중 실행으로 정함. 이슈나 PR을 사람이 닫았어도 저널이 모르면 그대로임.</p>\
          <p>「{NONE}」은 저널에 값이 없는 것이고, –는 에이전트를 부르지 않는 단계임.</p></footer>\n\
@@ -106,6 +123,7 @@ impl Page<'_> {
 
     fn section(&self, s: &Section) -> String {
         let name = self.text(&s.name);
+        let plan = s.plan.as_ref().map_or(String::new(), |p| self.plan(p));
         let body = match &s.runs {
             Err(why) => format!("<p class=\"reason\">{}</p>\n", self.text(why)),
             Ok(runs) if runs.is_empty() => {
@@ -113,7 +131,84 @@ impl Page<'_> {
             }
             Ok(runs) => self.groups(&tasks(runs)),
         };
-        format!("<section>\n<h2 class=\"t\">{name}</h2>\n{body}</section>\n")
+        format!("<section>\n<h2 class=\"t\">{name}</h2>\n{plan}{body}</section>\n")
+    }
+
+    fn plan(&self, now: &Result<PlanNow, String>) -> String {
+        let PlanNow {
+            plan,
+            standings,
+            note,
+        } = match now {
+            Err(why) => {
+                let why = self.text(why);
+                return format!("<h3>계획</h3>\n<p class=\"reason\">{why}</p>\n");
+            }
+            Ok(now) => now,
+        };
+        let count = |p: Progress| {
+            let stages = standings.iter().map(|s| Progress::of(s.stage));
+            stages.filter(|found| *found == p).count()
+        };
+        let changed = standings.iter().filter(|s| !s.changed.is_empty()).count();
+        let counts = [("전체", standings.len())]
+            .into_iter()
+            .chain(Progress::ALL.map(|p| (p.name(), count(p))))
+            .chain([("계약이 바뀜", changed)]);
+        let counts: String = counts
+            .map(|(name, n)| format!("<div><dt>{name}</dt><dd>{n}</dd></div>"))
+            .collect();
+        let note = match *note {
+            "" => String::new(),
+            note => format!("<p class=\"reason\">{note}</p>\n"),
+        };
+        let rows = plan.tasks.iter().zip(standings);
+        let rows: String = rows.map(|(task, now)| self.planned(task, now)).collect();
+        format!(
+            "<h3>계획 {}</h3>\n{note}<dl class=\"counts\">{counts}</dl>\n\
+             <p class=\"dim\">진행 중은 도는 중과 검토 대기, 막힘은 사람 차례, 대기는 그 앞의 자리임. 계약이 바뀐 일감은 사람이 다시 봐야 함</p>\n\
+             <div class=\"scroll\"><table>\n<thead><tr><th>일감</th><th>제목</th><th>자리</th><th>선행 일감</th>\
+             <th>에이전트</th><th>창구의 일감</th><th>마지막 실행</th><th>바뀐 계약</th><th>계획과 다름</th></tr></thead>\n\
+             <tbody>\n{rows}</tbody>\n</table></div>\n",
+            self.known(plan.id.as_deref().unwrap_or_default()),
+        )
+    }
+
+    fn planned(&self, task: &PlannedTask, now: &Standing) -> String {
+        let stage = match Progress::of(now.stage) {
+            Progress::Stuck => format!("<span class=\"fail\">{}</span>", now.stage.name()),
+            _ => now.stage.name().into(),
+        };
+        let before = task.blocked_by.iter().map(|id| {
+            let left = if now.waits.contains(id) {
+                " (끝나지 않음)"
+            } else {
+                ""
+            };
+            self.known(id) + left
+        });
+        let listed = |list: Vec<String>| match list.is_empty() {
+            true => "없음".into(),
+            false => list.join(", "),
+        };
+        let known = |s: &String| self.known(s);
+        let there = now.task.as_ref().map(|t| match t.url.starts_with("http") {
+            true => format!("{} {}", self.known(&t.id), self.link(&t.url)),
+            false => self.known(&t.id),
+        });
+        let run = now.run.as_ref().map(|r| self.outcome(&r.outcome, &r.cause));
+        let cells = [
+            self.known(&task.id),
+            self.known(&task.title),
+            stage,
+            listed(before.collect()),
+            task.agent.as_ref().map_or("기본".into(), known),
+            there.unwrap_or("없음".into()),
+            run.unwrap_or(NONE.into()),
+            listed(now.changed.iter().map(known).collect()),
+            listed(now.differs.iter().map(|k| k.to_string()).collect()),
+        ];
+        format!("<tr><td>{}</td></tr>\n", cells.join("</td><td>"))
     }
 
     fn groups(&self, tasks: &[TaskRuns]) -> String {
@@ -146,7 +241,7 @@ impl Page<'_> {
         let steps = || t.runs.iter().flat_map(|r| &r.steps);
         let url = t.runs.iter().rev().find(|r| !r.url.is_empty());
         let facts = [
-            ("결과", self.outcome(last)),
+            ("결과", self.outcome(&last.outcome, &last.cause)),
             ("때", self.when(last)),
             ("시도", attempts(last)),
             ("검증", verify.map_or(NONE.into(), |s| passed(s.ok).into())),
@@ -171,15 +266,15 @@ impl Page<'_> {
     }
 
     /// 사람 차례인데 원인이 없으면 없다고 적는다.
-    fn outcome(&self, r: &RunRow) -> String {
-        let outcome = match r.outcome.as_str() {
+    fn outcome(&self, outcome: &str, cause: &str) -> String {
+        let shown = match outcome {
             "" => "끝나지 않음".into(),
             outcome => self.known(outcome),
         };
-        match (r.cause.as_str(), r.state()) {
-            ("", TaskState::Blocked) => format!("{outcome}, 원인 {NONE}"),
-            ("", _) => outcome,
-            (cause, _) => format!("{outcome}, 원인 {}", self.known(cause)),
+        match (cause, TaskState::of(outcome, "")) {
+            ("", TaskState::Blocked) => format!("{shown}, 원인 {NONE}"),
+            ("", _) => shown,
+            (cause, _) => format!("{shown}, 원인 {}", self.known(cause)),
         }
     }
 
@@ -233,7 +328,7 @@ impl Page<'_> {
             .ended_at
             .map_or(NONE.into(), |end| took(r.started_at, end));
         let mut facts = vec![
-            ("결과", self.outcome(r)),
+            ("결과", self.outcome(&r.outcome, &r.cause)),
             ("걸린 시간", took),
             ("시도", attempts(r)),
             ("비용", cost(spent(r))),
@@ -350,7 +445,9 @@ fn escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::{Status, Task};
     use crate::judge::outgoing::Secrets;
+    use crate::judge::planned::{LastRun, Stage};
 
     const HOSTILE: &str = "\"'><script>alert(1)</script><img src=x onerror=y>\u{0}\u{202e}";
 
@@ -366,8 +463,68 @@ mod tests {
     }
 
     fn page(runs: Result<Vec<RunRow>, String>, secret: &str) -> String {
-        let name = "앱".to_string();
-        render(&[Section { name, runs }], &now(), &masker(secret))
+        let section = Section {
+            name: "앱".into(),
+            plan: None,
+            runs,
+        };
+        render(&[section], &now(), &masker(secret))
+    }
+
+    fn plan_page(plan: Result<PlanNow, String>, secret: &str) -> String {
+        let section = Section {
+            name: "앱".into(),
+            plan: Some(plan),
+            runs: Ok(Vec::new()),
+        };
+        render(&[section], &now(), &masker(secret))
+    }
+
+    /// 글이 드는 자리를 모두 `s`로 채운 계획이다. 검사를 지난 계획에는 들지 못하는 글도 넣는다.
+    fn plan_of(s: &str) -> PlanNow {
+        let task = PlannedTask {
+            id: s.into(),
+            title: s.into(),
+            agent: Some(s.into()),
+            blocked_by: vec![s.into(), "앞".into()],
+            ..PlannedTask::default()
+        };
+        let there = Task {
+            id: s.into(),
+            title: s.into(),
+            body: s.into(),
+            status: Status::InProgress,
+            priority: 3,
+            milestone: s.into(),
+            blocked_by: Vec::new(),
+            url: format!("https://example.com/{s}"),
+            author: s.into(),
+            bug: false,
+        };
+        let now = Standing {
+            id: s.into(),
+            title: s.into(),
+            stage: Stage::Handed,
+            task: Some(there),
+            waits: vec![s.into()],
+            differs: vec!["title"],
+            changed: vec![s.into()],
+            run: Some(LastRun {
+                task: s.into(),
+                outcome: s.into(),
+                cause: s.into(),
+                url: s.into(),
+            }),
+        };
+        PlanNow {
+            plan: Plan {
+                id: Some(s.into()),
+                tasks: vec![task],
+                ..Plan::default()
+            },
+            standings: vec![now],
+            note: "",
+        }
     }
 
     /// 글이 드는 열을 모두 `s`로 채운 실행들이다. 상태마다 하나다.
@@ -416,13 +573,26 @@ mod tests {
         assert!(!hostile.contains('\0') && hostile.contains("&lt;script&gt;"));
         let why = page(Err(HOSTILE.into()), "없음-없음-없음");
         assert_eq!(tags(&why), tags(&page(Err("x".into()), "없음-없음-없음")));
+        // 주소는 태그의 속성이라 글이 달라진다. 태그의 이름과 수만 견준다
+        let names = |html: &str| -> Vec<String> {
+            let tags = tags(html).into_iter().map(|t| t.split(' ').next());
+            tags.map(|t| t.unwrap().into()).collect()
+        };
+        let [plain, hostile] = ["x", HOSTILE].map(|s| plan_page(Ok(plan_of(s)), "없음-없음-없음"));
+        assert_eq!(names(&hostile), names(&plain));
+        assert!(hostile.contains("href=\"https://example.com/&quot;&#39;&gt;"));
+        let [plain, hostile] = ["x", HOSTILE].map(|s| plan_page(Err(s.into()), "없음-없음-없음"));
+        assert_eq!(tags(&hostile), tags(&plain));
+        assert!(!plan_page(Ok(plan_of("비밀&값")), "비밀&값").contains("값<"));
     }
 
     #[test]
     fn nothing_is_loaded_from_outside() {
         let html = page(Ok(runs_of("x")), "없음-없음-없음");
-        for name in ["script", "link ", "img", "iframe", "object", "form"] {
-            assert!(!tags(&html).iter().any(|t| t.starts_with(name)), "{name}");
+        for html in [&html, &plan_page(Ok(plan_of("x")), "없음-없음-없음")] {
+            for name in ["script", "link ", "img", "iframe", "object", "form"] {
+                assert!(!tags(html).iter().any(|t| t.starts_with(name)), "{name}");
+            }
         }
         assert!(!CSS.contains("url(") && !CSS.contains("@import"));
         assert!(html.starts_with(MARK) && html.contains(POLICY));
@@ -503,6 +673,8 @@ mod tests {
         assert_eq!((attempts(&run), spent(&run)), ("2".into(), 5));
         run.outcome = "failed".into();
         assert_eq!((attempts(&run), spent(&run)), ("0".into(), 0));
-        assert!(page.outcome(&run).contains("원인 기록 없음"));
+        assert!(page
+            .outcome(&run.outcome, &run.cause)
+            .contains("원인 기록 없음"));
     }
 }

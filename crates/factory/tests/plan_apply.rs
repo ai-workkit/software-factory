@@ -19,6 +19,7 @@ use factory::judge::taskplan::{check, Contents, Plan};
 use factory::pipeline::{apply, PlanDeps};
 use factory::roles::{Cancel, Created, PlanDraft, PlanTracker, RoleError, Tracker};
 use jiff::SignedDuration;
+use journal::Reader;
 use rusqlite::Connection;
 
 const GIT_ENV: &[(&str, &str)] = &[
@@ -646,6 +647,157 @@ fn status_marks_the_tasks_whose_contract_changed() {
     assert_eq!(code, 1);
     assert!(out.contains("계약 파일 읽기"), "{out}");
     assert!(err.contains("상태를 알 수 없습니다"), "{err}");
+}
+
+/// 현황 페이지에서 계획의 일감을 늘어놓은 표의 칸이다. 태그는 지운다.
+fn rows(html: &str) -> Vec<Vec<String>> {
+    let Some((_, plan)) = html.split_once("<th>선행 일감</th>") else {
+        return Vec::new();
+    };
+    let plan = plan.split("</table>").next().unwrap();
+    let text = |cell: &str| {
+        let parts = cell.split('<').map(|p| p.rsplit('>').next().unwrap());
+        parts.collect::<String>()
+    };
+    let cells = |row: &str| row.split("<td>").skip(1).map(text).collect();
+    plan.split("<tr>").skip(1).map(cells).collect()
+}
+
+/// 페이지의 계획 집계는 저널과 창구의 값이고, `plan status`와 같은 답이다.
+#[test]
+fn the_page_counts_the_plan_from_the_journal() {
+    let p = Project::new();
+    p.edit("plan.yaml", "title: 로그인 API", "title: <b>로그인</b> API");
+    assert_eq!(p.apply().0, 0);
+    p.edit("tasks/CHK-1.md", "status: draft", "status: done");
+    p.edit("tasks/CHK-2.md", "status: draft", "status: in_progress");
+    p.edit("tasks/CHK-3.md", "status: draft", "status: review");
+    p.edit("tasks/CHK-4.md", "status: draft", "status: ready");
+    let board = |args: &[&str]| {
+        let _ = fs::remove_file(p.at("board.html"));
+        let said = p.factory(&[&["board", "-out", "board.html"], args].concat());
+        (fs::read_to_string(p.at("board.html")).unwrap(), said)
+    };
+    let with_plan = ["-plan", "plan.yaml"];
+
+    // 저널이 아직 없으면 창구만 보고 센 것이라고 적는다
+    let (html, said) = board(&with_plan);
+    assert_eq!(said.0, 0, "{said:?}");
+    assert!(
+        html.contains("저널이 아직 없어 창구의 상태만으로 셈"),
+        "{html}"
+    );
+
+    let journal = p.at(".factory/journal.db");
+    let db = Connection::open(&journal).unwrap();
+    db.pragma_update(None, "journal_mode", "wal").unwrap();
+    db.execute_batch(include_str!("../../../testdata/journal/go-schema.sql"))
+        .unwrap();
+    let (html, _) = board(&with_plan);
+    assert!(
+        html.contains("저널에 실행이 없어 창구의 상태만으로 셈"),
+        "{html}"
+    );
+
+    db.execute_batch(&format!(
+        "INSERT INTO runs (task_id, title, started_at, ended_at, outcome, cause, url) VALUES
+         ('CHK-1', '하나', 1, 2, 'published', '', 'https://example.com/1'),
+         ('CHK-2', '둘', 3, 4, 'published', '', ''),
+         ('CHK-2', '둘', 5, 6, 'escalated', '<i>{SECRET}', ''),
+         ('CHK-3', '셋', 7, 8, 'published', '', '');"
+    ))
+    .unwrap();
+    write(&p.at("source/api/login.yaml"), "openapi: 3.2.0\n");
+    p.commit();
+    let (html, said) = board(&with_plan);
+    assert_eq!((said.0, said.2.as_str()), (0, ""), "{said:?}");
+    for (name, n) in [
+        ("전체", 4),
+        ("끝남", 1),
+        ("진행 중", 1),
+        ("막힘", 1),
+        ("대기", 1),
+        ("계약이 바뀜", 4),
+    ] {
+        let count = format!("<dt>{name}</dt><dd>{n}</dd>");
+        assert!(html.contains(&count), "{count}: {html}");
+    }
+    let status = p.factory(&["plan", "status", "plan.yaml"]).1;
+    let latest = Reader::open(&journal).unwrap().latest().unwrap();
+    let all = rows(&html);
+    assert_eq!(all.len(), 4, "{html}");
+    for (row, line) in all.iter().zip(status.lines().skip(1)) {
+        let said: Vec<&str> = line.trim().split('\t').collect();
+        // 이름, 자리, 창구의 일감이 `plan status`와 같다
+        let task = said[2].strip_prefix("일감 ").unwrap();
+        assert_eq!([&*row[0], &*row[2], &*row[5]], [said[0], said[1], task]);
+        // 마지막 실행은 저널의 값이다
+        let run = latest.iter().find(|r| r.task_id == task);
+        let run = run.map_or("기록 없음".into(), |r| match r.cause.as_str() {
+            "" => r.outcome.clone(),
+            _ => format!("{}, 원인 &lt;i&gt;***", r.outcome),
+        });
+        assert_eq!(row[6], run, "{row:?}");
+        assert_eq!(row[7], "api/login.yaml", "{row:?}");
+    }
+    assert_eq!(all[1][1], "&lt;b&gt;로그인&lt;/b&gt; API");
+    assert_eq!(
+        all[3][3],
+        "login-api (끝나지 않음), login-page (끝나지 않음)"
+    );
+    assert_eq!(all[1][3], "password-hash");
+    assert!(!html.contains(SECRET) && !html.contains("<b>"));
+
+    // 계획을 주지 않으면 창구와 base를 보지 않는다
+    fs::rename(p.at("source"), p.at("gone")).unwrap();
+    let (html, said) = board(&[]);
+    assert_eq!(said.0, 0, "{said:?}");
+    assert!(
+        rows(&html).is_empty() && !html.contains("계약이 바뀜"),
+        "{html}"
+    );
+
+    // 읽지 못한 것이 있으면 지어낸 수를 보이지 않고 저널의 현황은 그대로 보인다
+    let refused = |why: &str, journal_too: bool| {
+        let (html, said) = board(&with_plan);
+        assert_eq!(said.0, 1, "{said:?}");
+        assert!(html.contains(why), "{why}: {html}");
+        assert!(
+            rows(&html).is_empty() && !html.contains("<dt>전체</dt>"),
+            "{html}"
+        );
+        assert_eq!(html.contains("<h4>"), journal_too, "{html}");
+    };
+    refused("계약 파일 읽기", true);
+    fs::rename(p.at("gone"), p.at("source")).unwrap();
+    let plan = fs::read_to_string(p.at("plan.yaml")).unwrap();
+    write(&p.at("plan.yaml"), "version: 1\n");
+    refused("tasks가 비어 있습니다", true);
+    write(&p.at("plan.yaml"), &plan);
+    fs::rename(p.at("tasks"), p.at("moved")).unwrap();
+    refused("창구의 일감 읽기", true);
+    fs::rename(p.at("moved"), p.at("tasks")).unwrap();
+    db.execute_batch("ALTER TABLE runs DROP COLUMN cause;")
+        .unwrap();
+    refused("저널을 읽지 못해 셈하지 않음", false);
+
+    // 계획은 프로젝트 하나의 것이다
+    for name in ["a", "b"] {
+        write(&p.at(&format!("many/{name}/factory.yaml")), "");
+    }
+    fs::remove_file(p.at("board.html")).unwrap();
+    let said = p.factory(&[
+        "-C",
+        "many",
+        "board",
+        "-out",
+        "board.html",
+        "-plan",
+        "plan.yaml",
+    ]);
+    assert_eq!(said.0, 1, "{said:?}");
+    assert!(said.2.contains("-plan은 프로젝트 하나에만"), "{said:?}");
+    assert!(!p.at("board.html").exists());
 }
 
 /// 창구의 상태와 마지막 실행의 결과마다 자리가 정해진다.
