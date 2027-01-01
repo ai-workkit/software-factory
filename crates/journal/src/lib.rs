@@ -26,7 +26,8 @@ pub use core::{
 pub use error::JournalError;
 pub use reader::{
     Board, BoardRow, CauseStat, Cell, Digest, Entry, ExtractRow, KindStat, LastRun, Latest,
-    OutcomeStat, Reader, RunMark, ShadowStat, Stats, Table, TracedRun, TracedStep,
+    OutcomeStat, Reader, RunMark, RunRow, ShadowStat, Stats, StepRow, Table, TaskState, TracedRun,
+    TracedStep,
 };
 pub use verdicts::{record_verdict, FindingAt, KeyStat, ReplayedRun, Verdict, VerdictRow};
 pub use writer::Writer;

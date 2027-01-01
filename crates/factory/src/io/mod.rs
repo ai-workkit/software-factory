@@ -11,6 +11,7 @@ pub mod jira;
 pub mod listing;
 pub mod localmd;
 pub mod notify;
+pub mod page;
 pub mod proc;
 pub mod replay;
 pub mod runner;

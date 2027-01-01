@@ -145,7 +145,7 @@ impl Project {
         self.print_lines(out, &rate_lines(&verdicts, &label, base))
     }
 
-    fn readable(&self) -> Result<(), String> {
+    pub(super) fn readable(&self) -> Result<(), String> {
         let checked = self.config.checked_to_read(&self.env);
         checked.map_err(|e| e.to_string())
     }

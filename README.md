@@ -294,6 +294,7 @@ factory plan apply plan.yaml   # 검사를 통과한 계획의 일감을 창구�
 factory plan status plan.yaml  # 계획의 일감마다 창구의 상태와 가장 나중 실행의 결과를 보인다. 읽기만 한다 (Rust factory만, localmd와 github 창구만)
 factory clean       # 결말이 난(검토 요청이 병합되거나 닫힌) 일감의 작업 폴더를 지운다
 factory status      # 지금 사람 차례인 일감(멈춘 것), 검토를 기다리는 것, 도는 중인 것. -C로 주면 프로젝트마다 (읽기만)
+factory board -out board.html   # 일감마다 상태, 실행과 단계, 모델, 비용, 멈춘 원인, 검토 요청 주소를 HTML 파일 하나로. -C로 주면 모든 프로젝트를 한 파일에 (저널은 읽기만, Rust factory만, SPEC §2-3)
 factory stats       # 결과별 실행 수, 평균 시도·시간, 검증 통과율, 리뷰 승인율, 첫 시도에 올라간 비율, 결함 일감과 그 밖의 올라간 비율, 병합률(GitHub PR일 때)
 factory stats -since 7d   # 7일 전부터 시작한 실행만. 날짜(-since 2026-12-01)도 된다. 병합률도 그 실행들의 것이다 (그 주에 결말이 난 것은 digest가 싣는다)
 factory stats -since 4w   # 온 주 넷과 이번 주. 28일 전이 든 주의 월요일 0시부터라 주의 어느 날에 돌려도 같다. 0w는 이번 주 월요일부터

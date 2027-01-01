@@ -3,12 +3,14 @@
 //! 환경변수와 표준 출력을 읽고 쓰는 곳은 여기이고, 파일은 `io`로만 만진다.
 //! 표준 출력과 표준 오류로 나가는 글은 모두 가림을 거친다.
 
+mod board;
 mod bump;
 mod digest;
 mod doctor;
 mod extract;
 mod findings;
 mod init;
+mod page;
 mod plan;
 mod replay;
 mod status;
@@ -62,6 +64,7 @@ const USAGE: &str =
   scout       대상 레포가 정한 점검을 돌리고 실패한 점검을 draft 일감으로 만든다
   clean       결말이 난(검토 요청이 병합되거나 닫힌) 일감의 작업 폴더를 지운다
   status      지금 사람 차례인 일감(멈춘 것), 검토를 기다리는 것, 도는 중인 것. 일감마다 가장 나중 실행만 본다 (읽기만)
+  board -out <HTML 파일>   일감마다 상태, 실행과 단계, 모델, 비용, 멈춘 원인, 검토 요청 주소를 저널에서 읽어 현황 페이지를 만든다. -C면 모든 프로젝트를 한 파일에 (저널은 읽기만)
   stats [-since 7d|4w|2026-12-01]   실행 집계. -since를 주면 그 뒤에 시작한 실행만 (읽기만)
   digest -since 7d|4w|2026-12-01    -C와 함께. 프로젝트마다 그 뒤에 올라간 것, 사람에게 넘어간 것, 검토 대기, 병합, 병합 없이 닫힌 것을 메시지 하나로 모아 -C 폴더의 digest.yaml에 적힌 곳으로 보낸다
   journal adopt    Go factory가 쓰던 저널을 넘겨받는다. 그 뒤로 Go는 그 프로젝트를 건너뛴다 (-c로만)
@@ -264,6 +267,13 @@ fn run_command() -> Result<(), Failure> {
         listen()?;
         let (folder, args) = (Path::new(folder), &parsed.args[1..]);
         return digest::command(&cx, folder, &configs, args, &mut io::stdout(), &masker);
+    }
+    if parsed.arg(0) == "board" {
+        let configs = match folder {
+            "" => vec![config.to_path_buf()],
+            _ => folder_configs()?,
+        };
+        return board::command(&configs, &parsed.args[1..], &mut io::stdout(), &masker);
     }
     let command = Command::read(&parsed.args).map_err(|e| {
         if e.usage {
