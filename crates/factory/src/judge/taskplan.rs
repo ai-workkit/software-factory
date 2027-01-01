@@ -20,8 +20,12 @@ const VERSION: i64 = 1;
 /// 창구의 일감과 잇는 표시에 그대로 들어갈 수 있는 글자만 받는다.
 static ID: LazyLock<Regex> = LazyLock::new(|| re("^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$"));
 
+const ID_SHAPE: &str = "영어, 숫자, -, _로 60자까지이고 첫 글자는 영어나 숫자";
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Plan {
+    /// 창구의 일감이 어느 계획의 것인지 가르는 이름. 일감으로 만들 때는 있어야 한다
+    pub id: Option<String>,
     pub requirements: Vec<Requirement>,
     /// 일감들이 함께 보고 아무도 고치지 않는 파일의 경로
     pub contracts: Vec<String>,
@@ -93,9 +97,10 @@ fn item<T: Default>(
 impl Plan {
     fn decode(d: &mut Decoder, root: &Node) -> (Option<i64>, Plan) {
         let (mut version, mut plan) = (None, Plan::default());
-        let fields = ["version", "requirements", "contracts", "tasks"];
+        let fields = ["version", "id", "requirements", "contracts", "tasks"];
         d.structure(root, "plan", &fields, |d, key, v| match key {
             "version" => version = d.int(v),
+            "id" => plan.id = d.string(v),
             "requirements" => {
                 let list = d.struct_list(v, "[]plan.requirement", Requirement::decode);
                 plan.requirements = list.unwrap_or_default();
@@ -116,7 +121,27 @@ impl Plan {
         (version, plan)
     }
 
+    /// 기다리는 일감이 늘 앞에 오는 차례다. 나머지는 적힌 차례다.
+    pub fn order(&self) -> Vec<&PlannedTask> {
+        let (mut ids, mut out) = (BTreeSet::new(), Vec::new());
+        let next = |ids: &BTreeSet<&String>| {
+            let ready = |t: &&PlannedTask| {
+                !ids.contains(&t.id) && t.blocked_by.iter().all(|id| ids.contains(id))
+            };
+            self.tasks.iter().find(ready)
+        };
+        while let Some(task) = next(&ids) {
+            ids.insert(&task.id);
+            out.push(task);
+        }
+        out
+    }
+
     fn problems(&self, out: &mut Vec<String>) {
+        if let Some(id) = self.id.as_ref().filter(|id| !ID.is_match(id)) {
+            let id = quote(id);
+            out.push(format!("계획의 id는 {ID_SHAPE}여야 합니다: {id}"));
+        }
         for (key, empty) in [
             ("requirements", self.requirements.is_empty()),
             ("tasks", self.tasks.is_empty()),
@@ -335,7 +360,9 @@ fn ids<'a>(
             continue;
         }
         if !ID.is_match(id) {
-            out.push(format!("{n}번째 {what}의 id는 영어, 숫자, -, _로 60자까지이고 첫 글자는 영어나 숫자여야 합니다: {shown}"));
+            out.push(format!(
+                "{n}번째 {what}의 id는 {ID_SHAPE}여야 합니다: {shown}"
+            ));
         }
         let at = *first.entry(id.as_str()).or_insert(i) + 1;
         if at != n {

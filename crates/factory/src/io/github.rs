@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock};
 
 use gocompat::gofmt::quote;
 use jiff::tz::TimeZone;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -20,7 +20,7 @@ use crate::core::{priority_rank, Feedback, Status, Task};
 use crate::judge::outgoing::{Masked, Masker};
 use crate::roles::{
     self, Cancel, ChangeRequest, Created, FailedChecks, MergeCommit, OpenRequest, OpenRequests,
-    RequestHead, ReviewEnd, ReviewedChange, RoleError, Settled,
+    PlanDraft, PlanTracker, RequestHead, ReviewEnd, ReviewedChange, RoleError, Settled,
 };
 
 const API: &str = "https://api.github.com";
@@ -28,6 +28,10 @@ const LABEL_IN_PROGRESS: &str = "status:in-progress";
 const LABEL_REVIEW: &str = "status:review";
 /// 점검이 만든 이슈
 const LABEL_CHECK: &str = "factory-check";
+/// 계획에서 만든 이슈. 레이블은 이 저장소에 쓰는 권한이 있는 사람만 붙이므로, 남이 표시를 흉내 낸 이슈를 계획의 것으로 읽지 않는다
+const LABEL_PLAN: &str = "factory-plan";
+/// 방금 만든 이슈는 몇 초 동안 목록에 나오지 않는다. 넉넉히 잡는다
+const LISTING_LAG: SignedDuration = SignedDuration::from_mins(10);
 const LABEL_BUG: &str = "bug";
 const PRIORITY_PREFIX: &str = "priority:";
 const PER_PAGE: usize = 100;
@@ -152,10 +156,11 @@ impl Client {
             .ok_or_else(|| RoleError::Local(format!("열린 마일스톤 {}가 없습니다", quote(title))))
     }
 
-    /// 그 레이블이 붙은 열린 이슈를 하나씩 `see`에 준다. 이슈 목록 API가 함께 주는 PR은 뺀다.
-    fn open_issues<R>(
+    /// 그 상태(`open`, `all`)와 레이블의 이슈를 하나씩 `see`에 준다. 이슈 목록 API가 함께 주는 PR은 뺀다.
+    fn issues<R>(
         &self,
         cx: &Cancel,
+        state: &str,
         label: &str,
         milestone: Option<i64>,
         mut see: impl FnMut(Issue) -> Option<R>,
@@ -163,7 +168,7 @@ impl Client {
         let milestone = milestone.map(|n| n.to_string());
         let path = |page: &str| {
             let mut all = vec![
-                ("state", "open"),
+                ("state", state),
                 ("labels", label),
                 ("per_page", PER_PAGE_TEXT),
                 ("page", page),
@@ -282,7 +287,7 @@ impl Tracker {
             title => Some(self.client.milestone(cx, title)?),
         };
         let mut tasks = Vec::new();
-        self.client.open_issues(cx, label, milestone, |issue| {
+        self.client.issues(cx, "open", label, milestone, |issue| {
             let task = issue.task(&self.ready_label);
             if task.status == want {
                 tasks.push(task);
@@ -313,7 +318,7 @@ impl roles::Tracker for Tracker {
     /// 같은 제목의 열린 점검 이슈가 있으면 만들지 않는다.
     fn create(&self, cx: &Cancel, title: &Masked, body: &Masked) -> Result<Created, RoleError> {
         let same = |i: Issue| (i.title == title.as_str()).then_some(i.number);
-        if let Some(open) = self.client.open_issues(cx, LABEL_CHECK, None, same)? {
+        if let Some(open) = self.client.issues(cx, "open", LABEL_CHECK, None, same)? {
             return Ok(Created {
                 id: open.to_string(),
                 created: false,
@@ -359,6 +364,61 @@ impl roles::Tracker for Tracker {
         let body = json!({"body": body.as_str()});
         self.client.call(cx, Method::POST, &path, Some(body))?;
         Ok(())
+    }
+
+    fn planner(&self) -> Option<&dyn PlanTracker> {
+        Some(self)
+    }
+}
+
+/// 계획의 일감 하나의 이슈 본문이다. 선행 일감은 `BLOCKED_BY`가 읽는 줄로 적는다.
+fn planned_body(draft: &PlanDraft) -> String {
+    let body = draft.body.as_str().trim();
+    if draft.blocked_by.is_empty() {
+        return body.to_string();
+    }
+    let refs: Vec<String> = draft.blocked_by.iter().map(|n| format!("#{n}")).collect();
+    format!("{body}\n\nBlocked by {}", refs.join(", "))
+}
+
+impl PlanTracker for Tracker {
+    fn planned(&self, cx: &Cancel) -> Result<Vec<Task>, RoleError> {
+        let mut tasks = Vec::new();
+        self.client.issues(cx, "all", LABEL_PLAN, None, |issue| {
+            tasks.push(issue.task(&self.ready_label));
+            None::<()>
+        })?;
+        Ok(tasks)
+    }
+
+    fn preview(&self, draft: &PlanDraft) -> Result<Task, RoleError> {
+        let issue = Issue {
+            title: draft.title.as_str().into(),
+            body: planned_body(draft),
+            state: "open".into(),
+            labels: vec![Label {
+                name: LABEL_PLAN.into(),
+            }],
+            ..Issue::default()
+        };
+        Ok(issue.task(&self.ready_label))
+    }
+
+    /// 계획 레이블만 붙인다. 접수 레이블은 사람이 붙인다.
+    fn create_planned(&self, cx: &Cancel, draft: &PlanDraft) -> Result<String, RoleError> {
+        let (title, body) = (draft.title.as_str(), planned_body(draft));
+        let issue = json!({"title": title, "body": body, "labels": [LABEL_PLAN]});
+        let made: Issue = self.client.post(cx, "/issues", issue)?;
+        if made.number == 0 {
+            return Err(RoleError::Transport(
+                "GitHub 답에 만든 이슈의 번호가 없습니다".into(),
+            ));
+        }
+        Ok(made.number.to_string())
+    }
+
+    fn lag(&self) -> SignedDuration {
+        LISTING_LAG
     }
 }
 

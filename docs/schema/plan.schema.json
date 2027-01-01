@@ -10,6 +10,10 @@
       "description": "이 형식의 판",
       "const": 1
     },
+    "id": {
+      "description": "계획의 이름. 일감으로 만들 때(plan apply) 있어야 한다",
+      "$ref": "#/$defs/id"
+    },
     "requirements": {
       "description": "계획이 채워야 하는 것. 하나마다 맡은 일감이 있어야 한다",
       "type": "array",

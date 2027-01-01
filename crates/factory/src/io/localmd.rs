@@ -10,15 +10,17 @@ use gocompat::gofmt::{quote, to_lower};
 use gocompat::yaml::{self, Decoder, Doc, Node};
 use gocompat::yaml_out::{self, Value};
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned};
+use jiff::{SignedDuration, Timestamp, Zoned};
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
 use super::host::Clock;
-use super::{append_file, failed, make_dir, read_file, write_file};
+use super::{append_file, failed, make_dir, read_file, replace_file, write_file};
 use crate::core::{priority_rank, Feedback, Status, Task};
 use crate::judge::outgoing::Masked;
-use crate::roles::{self, Cancel, ChangeRequest, Context, Created, RoleError, RunRecord};
+use crate::roles::{
+    self, Cancel, ChangeRequest, Context, Created, PlanDraft, PlanTracker, RoleError, RunRecord,
+};
 
 const FENCE: &[u8] = b"---\n";
 const CREATED_PREFIX: &str = "CHK-";
@@ -115,6 +117,11 @@ impl Frontmatter {
         d.finish().map_or(Ok(fm), Err)
     }
 
+    /// 일감 파일의 내용이다.
+    fn with_body(&self, body: &[u8]) -> Vec<u8> {
+        [FENCE, self.yaml().as_bytes(), FENCE, body].concat()
+    }
+
     /// 제목과 상태는 늘 쓰고 나머지는 비면 뺀다.
     fn yaml(&self) -> String {
         let mut pairs = vec![
@@ -164,13 +171,15 @@ impl Tracker {
     }
 
     fn write(&self, id: &str, fm: &Frontmatter, body: &[u8]) -> Result<(), RoleError> {
-        let head = fm.yaml();
-        let raw = [FENCE, head.as_bytes(), FENCE, body].concat();
-        write_file(&self.path(id)?, &raw)
+        write_file(&self.path(id)?, &fm.with_body(body))
     }
 
     fn task(&self, id: &str) -> Result<Task, RoleError> {
         let (fm, body) = self.read(id)?;
+        self.task_of(id, fm, &body)
+    }
+
+    fn task_of(&self, id: &str, fm: Frontmatter, body: &[u8]) -> Result<Task, RoleError> {
         let status = match fm.status.as_str() {
             "" => Status::Ready,
             name => *Status::ALL
@@ -181,7 +190,7 @@ impl Tracker {
         Ok(Task {
             id: id.to_string(),
             title: fm.title,
-            body: String::from_utf8_lossy(&body).into_owned(),
+            body: String::from_utf8_lossy(body).into_owned(),
             status,
             priority: priority_rank(&fm.priority),
             milestone: fm.milestone,
@@ -230,21 +239,15 @@ impl roles::Tracker for Tracker {
 
     /// draft 일감 파일 `CHK-<번호>.md`를 만든다.
     fn create(&self, _: &Cancel, title: &Masked, body: &Masked) -> Result<Created, RoleError> {
-        let mut next: i64 = 1;
-        for task in self.tasks()? {
-            if task.title == title.as_str() && task.status != Status::Done {
-                return Ok(Created {
-                    id: task.id,
-                    created: false,
-                });
-            }
-            // Go처럼 머리말 없이 번호뿐인 ID도 센다
-            let number = task.id.strip_prefix(CREATED_PREFIX).unwrap_or(&task.id);
-            if let Ok(n) = number.parse::<i64>() {
-                next = next.max(n.saturating_add(1));
-            }
+        let tasks = self.tasks()?;
+        let same = |t: &&Task| t.title == title.as_str() && t.status != Status::Done;
+        if let Some(task) = tasks.iter().find(same) {
+            return Ok(Created {
+                id: task.id.clone(),
+                created: false,
+            });
         }
-        let id = format!("{CREATED_PREFIX}{next}");
+        let id = next_id(&tasks);
         let fm = Frontmatter {
             title: title.as_str().to_string(),
             status: Status::Draft.as_str().to_string(),
@@ -270,6 +273,57 @@ impl roles::Tracker for Tracker {
         let (at, text) = (minute(&(self.now)()), text.as_str().trim());
         body.extend(format!("\n\n## 코멘트 {at}\n\n{text}\n").bytes());
         self.write(id, &fm, &body)
+    }
+
+    fn planner(&self) -> Option<&dyn PlanTracker> {
+        Some(self)
+    }
+}
+
+/// 만드는 일감의 ID다. 있는 번호 가운데 가장 큰 것의 다음이다.
+fn next_id(tasks: &[Task]) -> String {
+    let mut next: i64 = 1;
+    for task in tasks {
+        // Go처럼 머리말 없이 번호뿐인 ID도 센다
+        let number = task.id.strip_prefix(CREATED_PREFIX).unwrap_or(&task.id);
+        if let Ok(n) = number.parse::<i64>() {
+            next = next.max(n.saturating_add(1));
+        }
+    }
+    format!("{CREATED_PREFIX}{next}")
+}
+
+/// 계획의 일감 하나의 파일 내용이다.
+fn planned_file(draft: &PlanDraft) -> Vec<u8> {
+    let fm = Frontmatter {
+        title: draft.title.as_str().to_string(),
+        status: Status::Draft.as_str().to_string(),
+        blocked_by: draft.blocked_by.clone(),
+        ..Frontmatter::default()
+    };
+    fm.with_body(format!("{}\n", draft.body.as_str().trim()).as_bytes())
+}
+
+impl PlanTracker for Tracker {
+    fn planned(&self, _: &Cancel) -> Result<Vec<Task>, RoleError> {
+        self.tasks()
+    }
+
+    fn preview(&self, draft: &PlanDraft) -> Result<Task, RoleError> {
+        let raw = planned_file(draft);
+        let (head, body) = split_frontmatter(&raw).map_err(local)?;
+        self.task_of("plan", Frontmatter::parse(head).map_err(local)?, body)
+    }
+
+    /// 쓰다가 끊긴 파일은 표시가 없어 다음에 또 만들게 되므로 다 쓴 뒤에 이름을 준다.
+    fn create_planned(&self, _: &Cancel, draft: &PlanDraft) -> Result<String, RoleError> {
+        let id = next_id(&self.tasks()?);
+        replace_file(&self.path(&id)?, &planned_file(draft), 0o644)?;
+        Ok(id)
+    }
+
+    fn lag(&self) -> SignedDuration {
+        SignedDuration::ZERO
     }
 }
 

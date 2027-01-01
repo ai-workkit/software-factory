@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=../../docs/schema/plan.schema.json
 # 이메일과 비밀번호로 로그인하는 기능을 일감 넷으로 나눈 계획. 형식은 docs/design/plan.md
 version: 1
+id: login
 
 requirements:
   - id: R1

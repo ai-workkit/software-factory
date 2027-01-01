@@ -1,16 +1,13 @@
 //! 상태 폴더의 파일: 일감별로 마지막에 알린 사유(Go `internal/state`), 지시 글, 점검의 기준선. 파일의 모양이 Go와 같다.
 
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::runner::unique;
-use super::{failed, make_dir, read_file, write_file};
+use super::{make_dir, read_file, replace_file, write_file};
 use crate::judge::outgoing::Masked;
 use crate::roles::RoleError;
 
@@ -167,25 +164,44 @@ impl BaselineFile {
     pub fn save(&self, baseline: &Baseline) -> Result<(), RoleError> {
         let raw = gocompat::json::marshal_indent(baseline)
             .map_err(|e| RoleError::Local(format!("점검 기준선: {e}")))?;
-        let folder = self.path.parent().unwrap_or(Path::new("."));
-        let tmp = folder.join(format!(".checks-baseline-{}", unique()));
-        let mut how = OpenOptions::new();
-        how.write(true).create_new(true).mode(0o600);
-        let wrote = how
-            .open(&tmp)
-            .and_then(|mut file| file.write_all(format!("{raw}\n").as_bytes()))
-            .map_err(|e| failed("write", &tmp, &e))
-            .and_then(|()| {
-                fs::rename(&tmp, &self.path).map_err(|e| failed("rename", &self.path, &e))
-            });
-        wrote.map_err(|e| {
-            let left = match fs::remove_file(&tmp) {
-                Err(left) if left.kind() != ErrorKind::NotFound => {
-                    format!("\n{}", failed("remove", &tmp, &left))
-                }
-                _ => String::new(),
-            };
-            RoleError::Local(format!("점검 기준선 저장: {e}{left}"))
+        replace_file(&self.path, format!("{raw}\n").as_bytes(), 0o600)
+            .map_err(|e| RoleError::Local(format!("점검 기준선 저장: {e}")))
+    }
+}
+
+/// 계획의 일감 하나를 만들려고 창구를 부른 기록이다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanNote {
+    /// 창구를 부르기 직전
+    pub asked_at: Timestamp,
+    /// 만들어진 일감의 ID. 답을 받지 못했으면 빈 값
+    pub task: String,
+}
+
+/// 계획 안의 일감 `id` → 만들기 기록의 JSON 파일. 방금 만든 것을 창구의 목록이 늦게 내줄 때 두 번 만들지 않게 한다.
+/// 부르는 쪽이 상태 폴더의 잠금을 쥐고 쓴다.
+#[derive(Clone, Debug)]
+pub struct PlanNotes {
+    pub path: PathBuf,
+}
+
+impl PlanNotes {
+    pub fn load(&self) -> Result<BTreeMap<String, PlanNote>, RoleError> {
+        if matches!(self.path.try_exists(), Ok(false)) {
+            return Ok(BTreeMap::new());
+        }
+        let raw = read_file(&self.path)?;
+        serde_json::from_slice(&raw).map_err(|e| {
+            let path = self.path.display();
+            RoleError::Local(format!("계획의 만들기 기록 {path}를 읽을 수 없습니다: {e}"))
         })
+    }
+
+    pub fn save(&self, notes: &BTreeMap<String, PlanNote>) -> Result<(), RoleError> {
+        let raw = gocompat::json::marshal_indent(notes)
+            .map_err(|e| RoleError::Local(format!("계획의 만들기 기록: {e}")))?;
+        make_dir(self.path.parent().unwrap_or(Path::new(".")))?;
+        replace_file(&self.path, format!("{raw}\n").as_bytes(), 0o600)
     }
 }

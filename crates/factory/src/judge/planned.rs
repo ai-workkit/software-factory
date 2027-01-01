@@ -1,0 +1,254 @@
+//! 계획의 일감과 창구의 일감을 잇는 판정. 계획에서 일감 글을 짓고, 창구가 준 일감에서 계획의 것을 찾는다.
+
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use gocompat::gofmt::quote;
+use regex::Regex;
+
+use super::blocks::prose_lines;
+use super::re;
+use super::spec::{allowed_paths, criteria, spec_problem, visible};
+use super::taskplan::{Plan, PlannedTask};
+use crate::core::{Status, Task};
+
+/// 본문에서 어느 계획의 어느 일감인지 알리는 줄이다. `mark`가 쓴다.
+static MARK: LazyLock<Regex> =
+    LazyLock::new(|| re("^- 계획 `([A-Za-z0-9_-]+)`의 일감 `([A-Za-z0-9_-]+)`$"));
+
+fn mark(plan: &str, task: &str) -> String {
+    format!("- 계획 `{plan}`의 일감 `{task}`")
+}
+
+/// 본문에 있는 표시의 계획과 일감이다. 코드 블록 안의 것은 세지 않는다.
+fn marks(body: &str) -> Vec<(&str, &str)> {
+    let read = |line| {
+        let found = MARK.captures(line)?;
+        Some((found.get(1)?.as_str(), found.get(2)?.as_str()))
+    };
+    prose_lines(body)
+        .filter_map(|l| read(l.trim_end()))
+        .collect()
+}
+
+/// 만들 일감의 본문이다. 선행 일감은 창구마다 적는 법이 달라 넣지 않는다.
+pub fn body(plan: &str, task: &PlannedTask) -> String {
+    let criteria: String = task
+        .acceptance_criteria
+        .iter()
+        .map(|c| format!("- {c}\n"))
+        .collect();
+    let (head, paths) = (task.body.trim(), task.allowed_paths.join("`, `"));
+    let mark = mark(plan, &task.id);
+    let sections = format!(
+        "## 완료 조건\n\n{criteria}\n## 범위\n\n- 고쳐도 되는 경로: `{paths}`\n\n## 계획\n\n{mark}\n"
+    );
+    if head.is_empty() {
+        sections
+    } else {
+        format!("{head}\n\n{sections}")
+    }
+}
+
+/// 창구의 일감을 팩토리가 읽는 대로 읽었을 때 계획과 다른 것의 키다. `blocked_by`는 계획의 선행 일감의 창구 ID다.
+/// 사람이 고칠 수 있는 설명(`body`)은 견주지 않는다.
+pub fn differences(plan: &PlannedTask, blocked_by: &[String], task: &Task) -> Vec<&'static str> {
+    let read = visible(task);
+    let checks = [
+        ("title", read.title == plan.title),
+        ("blocked_by", read.blocked_by == blocked_by),
+        (
+            "acceptance_criteria",
+            criteria(&read.body) == plan.acceptance_criteria,
+        ),
+        (
+            "allowed_paths",
+            allowed_paths(&read.body) == plan.allowed_paths,
+        ),
+    ];
+    let wrong = checks.into_iter().filter(|(_, same)| !same);
+    wrong.map(|(key, _)| key).collect()
+}
+
+/// 선행 일감의 창구 ID다. `ids`는 계획의 일감 `id`마다의 창구 ID다.
+pub fn blocked_by(task: &PlannedTask, ids: &BTreeMap<&str, String>) -> Vec<String> {
+    let known = task.blocked_by.iter().filter_map(|id| ids.get(id.as_str()));
+    known.cloned().collect()
+}
+
+/// 만들 일감(`draft`)을 창구가 읽을 모양으로 받아, 만들면 안 되는 까닭을 모두 찾는다.
+/// `required`는 대상 레포가 정한 절 제목이다.
+pub fn draft_problems(
+    id: &str,
+    plan: &PlannedTask,
+    blocked_by: &[String],
+    draft: &Task,
+    required: &[String],
+) -> Vec<String> {
+    let who = format!("일감 {}", quote(&plan.id));
+    let mut out = Vec::new();
+    if draft.status != Status::Draft {
+        let status = draft.status.as_str();
+        out.push(format!("{who}: 만들면 draft가 아니라 {status}가 됩니다"));
+    }
+    for key in differences(plan, blocked_by, draft) {
+        out.push(format!(
+            "{who}: 만든 일감을 다시 읽으면 {key}가 계획과 다릅니다"
+        ));
+    }
+    let read = visible(draft);
+    if marks(&read.body) != [(id, plan.id.as_str())] {
+        out.push(format!("{who}: 만든 일감에서 계획의 표시를 읽지 못합니다"));
+    }
+    if let Some(why) = spec_problem(&read.body, required) {
+        out.push(format!("{who}: {why}"));
+    }
+    out
+}
+
+/// 계획의 일감 `id`마다 창구의 일감이다. 같은 표시가 둘이면 어느 것인지 정할 수 없어 오류다.
+pub fn find<'a>(
+    plan: &'a Plan,
+    tasks: &'a [Task],
+) -> Result<BTreeMap<&'a str, &'a Task>, Vec<String>> {
+    let mut found: BTreeMap<&str, &Task> = BTreeMap::new();
+    let mut problems = Vec::new();
+    for planned in &plan.tasks {
+        let want = (plan.id.as_deref().unwrap_or_default(), planned.id.as_str());
+        let mut same = tasks.iter().filter(|t| marks(&t.body).contains(&want));
+        if let Some(first) = same.next() {
+            found.insert(want.1, first);
+        }
+        let more: Vec<String> = same.map(|t| t.id.clone()).collect();
+        if let Some(first) = found.get(want.1).filter(|_| !more.is_empty()) {
+            let (id, first, more) = (quote(want.1), &first.id, more.join(", "));
+            problems.push(format!(
+                "일감 {id}의 표시가 창구의 일감 여럿에 있습니다: {first}, {more} (하나만 남기고 본문의 표시 줄을 지웁니다)"
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(found)
+    } else {
+        Err(problems)
+    }
+}
+
+/// 계획의 일감이 지금 있는 자리다. 차례는 앞으로 나아가는 차례다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    /// 창구에 없음
+    Missing,
+    /// 사람이 아직 접수로 바꾸지 않음
+    Draft,
+    /// 접수됐지만 앞 일감이 끝나지 않음
+    Waiting,
+    /// 접수돼 차례를 기다림
+    Ready,
+    Running,
+    /// 마지막 실행이 사람에게 넘어감
+    Handed,
+    Review,
+    Done,
+}
+
+impl Stage {
+    pub fn name(self) -> &'static str {
+        match self {
+            Stage::Missing => "없음",
+            Stage::Draft => "접수 전",
+            Stage::Waiting => "앞 일감 대기",
+            Stage::Ready => "준비됨",
+            Stage::Running => "도는 중",
+            Stage::Handed => "사람 차례",
+            Stage::Review => "검토 대기",
+            Stage::Done => "끝남",
+        }
+    }
+}
+
+/// 저널에 있는 일감 하나의 가장 나중 실행이다.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastRun {
+    /// 창구 ID
+    pub task: String,
+    /// 도는 중이면 빈 값
+    pub outcome: String,
+    pub cause: String,
+    /// 검토 요청의 주소
+    pub url: String,
+}
+
+/// 계획의 일감 하나의 지금이다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    /// 계획 안의 이름
+    pub id: String,
+    pub title: String,
+    pub stage: Stage,
+    /// 창구의 일감. 없으면 `None`
+    pub task: Option<Task>,
+    /// 아직 끝나지 않은 앞 일감의 계획 안 이름
+    pub waits: Vec<String>,
+    /// 창구의 일감이 계획과 다르면 그 키
+    pub differs: Vec<&'static str>,
+    pub run: Option<LastRun>,
+}
+
+/// 창구의 일감과 저널의 실행에서 계획의 일감마다 지금을 셈한다. 계획에 적힌 차례다.
+pub fn standings(
+    plan: &Plan,
+    tasks: &[Task],
+    runs: &[LastRun],
+) -> Result<Vec<Standing>, Vec<String>> {
+    let found = find(plan, tasks)?;
+    let ids: BTreeMap<&str, String> = found.iter().map(|(id, t)| (*id, t.id.clone())).collect();
+    let done = |id: &str| found.get(id).is_some_and(|t| t.status == Status::Done);
+    let standing = |planned: &PlannedTask| {
+        let task = found.get(planned.id.as_str()).copied();
+        let run = task.and_then(|t| runs.iter().find(|r| r.task == t.id));
+        let waits = planned.blocked_by.iter().filter(|id| !done(id));
+        let waits: Vec<String> = waits.cloned().collect();
+        Standing {
+            id: planned.id.clone(),
+            title: planned.title.clone(),
+            stage: stage(task.map(|t| t.status), !waits.is_empty(), run),
+            task: task.cloned(),
+            waits,
+            differs: task.map_or_else(Vec::new, |t| {
+                differences(planned, &blocked_by(planned, &ids), t)
+            }),
+            run: run.cloned(),
+        }
+    };
+    Ok(plan.tasks.iter().map(standing).collect())
+}
+
+fn stage(status: Option<Status>, waits: bool, run: Option<&LastRun>) -> Stage {
+    let outcome = run.map_or("", |r| r.outcome.as_str());
+    match status {
+        None => Stage::Missing,
+        Some(Status::Draft) => Stage::Draft,
+        // 관문에서 막힌 일감은 준비 상태로 남는다. 그 밖의 결과는 사람이 다시 준비로 바꾼 것이다
+        Some(Status::Ready) if outcome == "blocked" => Stage::Handed,
+        Some(Status::Ready) if waits => Stage::Waiting,
+        Some(Status::Ready) => Stage::Ready,
+        Some(Status::InProgress)
+            if matches!(outcome, "escalated" | "blocked" | "failed" | "no_change") =>
+        {
+            Stage::Handed
+        }
+        Some(Status::InProgress) => Stage::Running,
+        Some(Status::Review) => Stage::Review,
+        Some(Status::Done) => Stage::Done,
+    }
+}
+
+/// 자리마다의 일감 수다. 하나도 없는 자리는 없다.
+pub fn tally(all: &[Standing]) -> BTreeMap<Stage, usize> {
+    let mut counts = BTreeMap::new();
+    for one in all {
+        *counts.entry(one.stage).or_default() += 1;
+    }
+    counts
+}

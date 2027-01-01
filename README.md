@@ -290,6 +290,8 @@ factory poll        # 멈춘 실행 이어 가기 → PR 수정 요청 반영 �
 factory scout       # 대상 레포의 점검을 돌려 실패한 것을 draft 일감으로
 factory bump -root "$PWD" osv.json   # osv-scanner의 JSON에서 go.mod의 버전만 올리는 draft 일감을 만든다. 에이전트 없이 고친다 (Rust factory만, SPEC §2-2)
 factory plan check plan.yaml   # 여러 일감으로 나눈 계획 파일의 검사. 빠진 의존, 순환, 겹치는 고쳐도 되는 경로를 한 번에 보인다 (Rust factory만, docs/design/plan.md)
+factory plan apply plan.yaml   # 검사를 통과한 계획의 일감을 창구에 draft로 만든다. 다시 불러도 같은 일감을 또 만들지 않고, ready로는 사람이 바꾼다 (Rust factory만, localmd와 github 창구만)
+factory plan status plan.yaml  # 계획의 일감마다 창구의 상태와 가장 나중 실행의 결과를 보인다. 읽기만 한다 (Rust factory만, localmd와 github 창구만)
 factory clean       # 결말이 난(검토 요청이 병합되거나 닫힌) 일감의 작업 폴더를 지운다
 factory status      # 지금 사람 차례인 일감(멈춘 것), 검토를 기다리는 것, 도는 중인 것. -C로 주면 프로젝트마다 (읽기만)
 factory stats       # 결과별 실행 수, 평균 시도·시간, 검증 통과율, 리뷰 승인율, 첫 시도에 올라간 비율, 결함 일감과 그 밖의 올라간 비율, 병합률(GitHub PR일 때)
@@ -1041,6 +1043,7 @@ kind: bug          # 선택. 결함을 고치는 일감
 - `factory.yaml` 옆 `.factory/`에 저널(`journal.db`), 잠금, 작업 폴더가 생김
 - `scout`는 점검마다 지난 결과를 `checks-baseline.json`에 둠. 지우면 처음부터 다시 봄
 - `trace`는 어디까지 보냈는지를 `trace-sent.json`에 둠. 지우면 처음부터 다시 보내고, 받는 쪽에서 늘지는 않음
+- `plan apply`는 GitHub에 만든 일감의 번호와 시각을 `plans/<계획 id>.json`에 둠. 만들기가 끊긴 뒤 10분 안에 지우면 같은 이슈가 둘 생길 수 있음
 - 저널은 SQLite 파일이라 `sqlite3 .factory/journal.db 'select * from steps'`로 볼 수 있음
 
 - 작업 폴더(`.factory/work/<일감>/`)에는 일감마다 clone 하나, 사본 둘, 의존성 폴더가 남음

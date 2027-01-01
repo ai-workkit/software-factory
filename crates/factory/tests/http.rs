@@ -19,14 +19,17 @@ use factory::io::heartbeat::{self, ping, Heartbeats};
 use factory::io::host::stop_on_signals;
 use factory::io::http::{self, Auth, Client, Method, Request, Url};
 use factory::io::notify::{self, Format, Webhook};
+use factory::io::state::PlanNotes;
 use factory::io::{github, jira};
 use factory::judge::hidden::sanitize;
 use factory::judge::markup::to_markdown;
 use factory::judge::outgoing::{Masked, Masker, Secrets};
-use factory::judge::spec;
+use factory::judge::planned::Stage;
+use factory::judge::{spec, taskplan};
+use factory::pipeline::{apply, plan_standings, PlanDeps};
 use factory::roles::{
-    Cancel, ChangeRequest, CheckReader, Notifier, Publisher, RequestHead, ReviewEnd, RoleError,
-    Stop, Tracker,
+    Cancel, ChangeRequest, CheckReader, Notifier, PlanDraft, PlanTracker, Publisher, RequestHead,
+    ReviewEnd, RoleError, Stop, Tracker,
 };
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
@@ -745,6 +748,244 @@ fn created_issue_is_never_listed_before_confirmation() {
         }
         assert_eq!(tracker.list_ready(cx).unwrap(), [], "{name}");
     }
+}
+
+// --- 계획의 일감 ---
+
+/// 만들기 요청으로 이슈를 쌓는 GitHub다.
+#[derive(Default)]
+struct Hub {
+    issues: Vec<Json>,
+    /// 목록이 내주는 앞의 이슈 수다. 그 뒤의 것은 만든 지 얼마 안 되어 아직 빠진다
+    listed: usize,
+    /// 몇 번째 만들기를 어떻게 실패시킬지
+    fault: Option<(usize, Fault)>,
+    asked: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fault {
+    /// 만들지 않고 연결을 끊음
+    Lost,
+    /// 만든 뒤 답하지 않고 연결을 끊음
+    MadeThenLost,
+    /// 만들지 않고 거절함
+    Refused,
+}
+
+impl Hub {
+    /// 답이 없으면 연결을 끊는다.
+    fn reply(&mut self, got: &Got) -> Option<(u16, String)> {
+        let (path, query) = got.uri.split_once('?').unwrap_or((&got.uri, ""));
+        let path = path.strip_prefix("/repos/o/r").unwrap();
+        match (got.method.as_str(), path) {
+            ("GET", "/issues") => {
+                assert!(query.contains("state=all") && query.contains("labels=factory-plan"));
+                let listed: Vec<&Json> = self.issues.iter().take(self.listed).collect();
+                Some((200, json!(listed).to_string()))
+            }
+            ("GET", one) => {
+                let n: usize = one.strip_prefix("/issues/").unwrap().parse().unwrap();
+                Some((200, self.issues[n - 1].to_string()))
+            }
+            ("POST", "/issues") => {
+                let fault = self.fault.filter(|(at, _)| *at == self.asked).map(|f| f.1);
+                self.asked += 1;
+                match fault {
+                    Some(Fault::Lost) => return None,
+                    Some(Fault::Refused) => return Some((403, "{}".into())),
+                    _ => {}
+                }
+                let sent: Json = serde_json::from_str(&got.body).unwrap();
+                let labels = sent["labels"].as_array().unwrap().iter();
+                let labels: Vec<Json> = labels.map(|l| json!({"name": l})).collect();
+                let number = self.issues.len() + 1;
+                let issue = json!({"number": number, "title": sent["title"], "body": sent["body"],
+                    "state": "open", "labels": labels, "user": {"login": "me"}});
+                self.issues.push(issue.clone());
+                (fault != Some(Fault::MadeThenLost)).then(|| (201, issue.to_string()))
+            }
+            other => panic!("모르는 요청 {other:?}"),
+        }
+    }
+}
+
+/// 목록의 늦음이 지난 뒤의 시각이다.
+fn later() -> jiff::Zoned {
+    factory::io::host::now() + jiff::SignedDuration::from_mins(11)
+}
+
+fn login_plan() -> taskplan::Plan {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plan/login.yaml");
+    taskplan::check(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// 만들기를 일감마다 끊고 다시 불러도 이슈가 둘 생기지 않는다. 목록이 늦으면 기다리라고 하고 만들지 않는다.
+#[test]
+fn a_cut_plan_never_opens_an_issue_twice() {
+    let now = factory::io::host::now;
+    let plan = login_plan();
+    let faults = [Fault::Lost, Fault::MadeThenLost, Fault::Refused];
+    let cases = (0..4).flat_map(|at| faults.map(|f| (at, f)));
+    for ((at, fault), slow) in cases.flat_map(|c| [(c, false), (c, true)]) {
+        let case = format!("{at} {fault:?} {slow}");
+        let hub = Arc::new(Mutex::new(Hub {
+            listed: if slow { 0 } else { usize::MAX },
+            fault: Some((at, fault)),
+            ..Hub::default()
+        }));
+        let shared = Arc::clone(&hub);
+        let server = Server::new(move |_, got, stream| {
+            let said = shared.lock().unwrap().reply(got);
+            if let Some((status, body)) = said {
+                put(stream, &answer(status, &[], &body));
+            }
+        });
+        let tracker = github::Tracker {
+            client: github("tok", &server.url("")),
+            ready_label: "ready".into(),
+            milestone: String::new(),
+        };
+        let masker = Masker::new(&Secrets::default());
+        let name = format!(
+            "factory-plan-hub-{}-{at}-{fault:?}-{slow}",
+            std::process::id()
+        );
+        let dir = std::env::temp_dir().join(name);
+        let run = |now: factory::io::host::Clock| {
+            let deps = PlanDeps {
+                tracker: &tracker,
+                masker: &masker,
+                notes: PlanNotes {
+                    path: dir.join("login.json"),
+                },
+                now,
+            };
+            let (done, ended) = apply(&Cancel::new(), &deps, &plan, &[]);
+            let why = ended.err().unwrap_or_default();
+            let why: Vec<String> = why.iter().map(|w| w.as_str().into()).collect();
+            (done, why.join("\n"))
+        };
+        let count = || hub.lock().unwrap().issues.len();
+
+        let (done, why) = run(now);
+        assert_eq!(done.len(), at, "{case}: {why}");
+        assert!(why.contains("만들기"), "{case}: {why}");
+        let before = count();
+        let (_, why) = run(now);
+        let known = fault == Fault::Refused || (fault == Fault::MadeThenLost && !slow);
+        assert_eq!(why.is_empty(), known, "{case}: {why}");
+        if !known {
+            assert!(why.contains("10분 뒤에 다시"), "{case}: {why}");
+            assert_eq!(count(), before, "{case}");
+            hub.lock().unwrap().listed = usize::MAX;
+            assert_eq!(run(later).1, "", "{case}");
+        }
+        // 목록이 늦어도 방금 만든 것을 안다
+        if slow {
+            hub.lock().unwrap().listed = if known { 0 } else { before };
+        }
+        let (done, why) = run(if known { now } else { later });
+        assert_eq!(why, "", "{case}");
+        let seen = {
+            let now = if known { now } else { later };
+            let path = dir.join("login.json");
+            let notes = PlanNotes { path };
+            let (tracker, masker) = (&tracker, &masker);
+            let deps = PlanDeps {
+                tracker,
+                masker,
+                notes,
+                now,
+            };
+            plan_standings(&Cancel::new(), &deps, &plan, &[]).unwrap()
+        };
+        assert!(seen.iter().all(|s| s.stage == Stage::Draft), "{case}");
+        assert!(
+            done.iter().all(|d| !d.created && d.differs.is_empty()),
+            "{case}: {done:?}"
+        );
+
+        let hub = hub.lock().unwrap();
+        assert_eq!(hub.issues.len(), 4, "{case}");
+        for issue in &hub.issues {
+            assert_eq!(issue["labels"], json!([{"name": "factory-plan"}]), "{case}");
+        }
+        let id = |name: &str| done.iter().find(|d| d.id == name).unwrap().task.clone();
+        let last: usize = id("login-e2e").parse().unwrap();
+        let refs = format!("\n\nBlocked by #{}, #{}", id("login-api"), id("login-page"));
+        assert!(
+            hub.issues[last - 1]["body"]
+                .as_str()
+                .unwrap()
+                .ends_with(&refs),
+            "{case}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// 번호가 없는 답을 만든 일감으로 적지 않는다.
+#[test]
+fn a_created_issue_without_a_number_is_an_error() {
+    let server = Server::answers(vec![answer(201, &[], "{}")]);
+    let tracker = github::Tracker {
+        client: github("tok", &server.url("")),
+        ready_label: "ready".into(),
+        milestone: String::new(),
+    };
+    let draft = PlanDraft {
+        title: masked("제목"),
+        body: masked("본문"),
+        blocked_by: Vec::new(),
+    };
+    let made = tracker.create_planned(&Cancel::new(), &draft);
+    assert!(made.unwrap_err().to_string().contains("번호가 없습니다"));
+}
+
+/// 만들 이슈를 GitHub 창구가 읽는 대로 읽어 계획과 다르면 하나도 만들지 않는다.
+#[test]
+fn a_plan_that_reads_differently_opens_no_issue() {
+    let server = Server::answers(vec![answer(200, &[], "[]")]);
+    let dir = std::env::temp_dir().join(format!("factory-plan-none-{}", std::process::id()));
+    let run = |ready: &str, body: &str| {
+        let tracker = github::Tracker {
+            client: github("tok", &server.url("")),
+            ready_label: ready.into(),
+            milestone: String::new(),
+        };
+        let mut plan = login_plan();
+        plan.tasks[0].body = body.into();
+        let deps = PlanDeps {
+            tracker: &tracker,
+            masker: &Masker::new(&Secrets::default()),
+            notes: PlanNotes {
+                path: dir.join("login.json"),
+            },
+            now: factory::io::host::now,
+        };
+        let (done, ended) = apply(&Cancel::new(), &deps, &plan, &[]);
+        assert!(done.is_empty());
+        let why = ended.unwrap_err();
+        why.iter()
+            .map(|w| w.as_str().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let why = run("ready", "먼저 볼 것\n\nBlocked by #7");
+    assert!(
+        why.contains("\"password-hash\": 만든 일감을 다시 읽으면 blocked_by가"),
+        "{why}"
+    );
+    // 계획의 레이블이 곧 접수 레이블이면 만들자마자 접수된다
+    let why = run("factory-plan", "");
+    assert_eq!(
+        why.matches("draft가 아니라 ready가 됩니다").count(),
+        4,
+        "{why}"
+    );
+    assert!(server.got().iter().all(|r| r.method == "GET"));
+    assert!(!dir.exists(), "만들지 않은 일감을 적음");
 }
 
 // --- 병합 ---

@@ -30,6 +30,21 @@ pub struct BoardRow {
     pub since: i64,
 }
 
+/// 일감 하나의 가장 나중 실행이다. 결과가 무엇이든 있다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Latest {
+    pub task_id: String,
+    pub title: String,
+    /// 도는 중이면 빈 값
+    pub outcome: String,
+    pub cause: String,
+    pub url: String,
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
+    /// 검토 요청의 결말(`merged`, `closed`). 모르면 빈 값
+    pub settled: String,
+}
+
 /// 요약에 나오는 일감 하나와 그 근거인 실행.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -231,32 +246,53 @@ impl Reader {
     }
 
     fn read_board(&self) -> rusqlite::Result<Board> {
-        let mut stmt = self.conn.prepare(
-            "SELECT task_id, title, outcome, cause, url, started_at, COALESCE(ended_at, 0), settled
-             FROM runs WHERE id IN (SELECT MAX(id) FROM runs GROUP BY task_id) ORDER BY id",
-        )?;
-        let mut rows = stmt.query([])?;
         let mut board = Board::default();
-        while let Some(r) = rows.next()? {
-            let mut row = BoardRow {
-                task_id: text(r, 0)?,
-                title: text(r, 1)?,
-                outcome: text(r, 2)?,
-                cause: text(r, 3)?,
-                url: text(r, 4)?,
-                since: r.get(6)?,
+        for run in self.read_latest()? {
+            let row = BoardRow {
+                task_id: run.task_id,
+                title: run.title,
+                outcome: run.outcome,
+                cause: run.cause,
+                url: run.url,
+                since: run.ended_at.unwrap_or_default(),
             };
             match row.outcome.as_str() {
-                "" => {
-                    row.since = r.get(5)?;
-                    board.running.push(row);
-                }
-                "published" if text(r, 7)?.is_empty() => board.waiting.push(row),
+                "" => board.running.push(BoardRow {
+                    since: run.started_at,
+                    ..row
+                }),
+                "published" if run.settled.is_empty() => board.waiting.push(row),
                 "escalated" | "blocked" | "failed" => board.blocked.push(row),
                 _ => {}
             }
         }
         Ok(board)
+    }
+
+    /// 일감마다 가장 나중 실행 하나다. 실행이 열린 차례다.
+    pub fn latest(&self) -> Result<Vec<Latest>, JournalError> {
+        self.read_latest()
+            .map_err(|e| JournalError::at(&self.path, e))
+    }
+
+    fn read_latest(&self) -> rusqlite::Result<Vec<Latest>> {
+        self.all(
+            "SELECT task_id, title, outcome, cause, url, started_at, ended_at, settled
+             FROM runs WHERE id IN (SELECT MAX(id) FROM runs GROUP BY task_id) ORDER BY id",
+            &[],
+            |r| {
+                Ok(Latest {
+                    task_id: text(r, 0)?,
+                    title: text(r, 1)?,
+                    outcome: text(r, 2)?,
+                    cause: text(r, 3)?,
+                    url: text(r, 4)?,
+                    started_at: r.get(5)?,
+                    ended_at: r.get(6)?,
+                    settled: text(r, 7)?,
+                })
+            },
+        )
     }
 
     /// `since`(밀리초)나 그 뒤에 시작한 실행을 집계한다. 전체면 `i64::MIN`을 준다.
@@ -703,6 +739,34 @@ mod tests {
         assert_eq!(runs.rows[0][..5], start);
         assert!(reader.table("없는 표").is_err());
         assert!(reader.table("runs\" WHERE 0 --").is_err());
+    }
+
+    #[test]
+    fn latest_keeps_runs_the_board_leaves_out() {
+        let dir = TempDir::new("latest");
+        let path = journal(
+            &dir,
+            "INSERT INTO runs (task_id, title, started_at, ended_at, outcome, settled) VALUES
+             ('T-1', '하나', 1, 2, 'escalated', ''), ('T-2', '둘', 3, 4, 'no_change', ''),
+             ('T-1', '하나', 5, 6, 'published', 'merged'), ('T-3', '셋', 7, NULL, '', '');",
+        );
+        let reader = Reader::open(&path).unwrap();
+        let latest = reader.latest().unwrap();
+        let rows: Vec<_> = latest
+            .iter()
+            .map(|r| (&*r.task_id, &*r.outcome, &*r.settled, r.ended_at))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("T-2", "no_change", "", Some(4)),
+                ("T-1", "published", "merged", Some(6)),
+                ("T-3", "", "", None)
+            ]
+        );
+        let board = reader.board().unwrap();
+        assert_eq!(board.running[0].since, 7);
+        assert!(board.blocked.is_empty() && board.waiting.is_empty());
     }
 
     #[test]
