@@ -15,6 +15,7 @@ mod run;
 mod scout;
 mod settle;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -49,7 +50,10 @@ pub struct Deps {
     pub notifier: Box<dyn Notifier>,
     /// 없으면 문맥 없이 돈다
     pub memory: Option<Box<dyn Memory>>,
+    /// 일감이 이름을 고르지 않았을 때의 구현 에이전트
     pub agent: Arc<dyn Agent>,
+    /// 계획의 일감이 고를 수 있는 구현 에이전트. 명령은 설정에서만 온다
+    pub agents: BTreeMap<String, NamedAgent>,
     /// 없으면 리뷰 단계를 건너뛴다
     pub reviewer: Option<Arc<dyn Agent>>,
     /// 첫 리뷰어가 승인한 시도를 완료 조건 밖의 결함만 보는 지시로 한 번 더 리뷰한다
@@ -99,10 +103,18 @@ pub struct Deps {
     pub control: bool,
     /// 이 바이너리의 버전. 실행마다 저널에 적는다
     pub factory_version: String,
-    /// 있으면 실행마다 이 에이전트 프로그램의 버전을 저널에 적는다
+    /// 있으면 `agent`가 구현한 실행마다 이 프로그램의 버전을 저널에 적는다
     pub agent_program: Option<String>,
     /// `poll`과 `scout`에만 쓰는 것
     pub cycle: Cycle,
+}
+
+/// 설정의 `agents`에 적힌 것 하나다.
+#[derive(Clone)]
+pub struct NamedAgent {
+    pub agent: Arc<dyn Agent>,
+    /// 실행마다 버전을 저널에 적을 프로그램
+    pub program: String,
 }
 
 /// 주기 실행의 상한과 켜고 끄는 것이다. 수가 0이면 그 기능을 쓰지 않는다.

@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used)] // 테스트가 부르는 도움 함수에서도 바로 실패시킨다
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
@@ -25,6 +25,7 @@ use factory::judge::hidden::sanitize;
 use factory::judge::markup::to_markdown;
 use factory::judge::outgoing::{Masked, Masker, Secrets};
 use factory::judge::planned::Stage;
+use factory::judge::taskplan::Contents;
 use factory::judge::{spec, taskplan};
 use factory::pipeline::{apply, plan_standings, PlanDeps};
 use factory::roles::{
@@ -817,7 +818,8 @@ fn later() -> jiff::Zoned {
 
 fn login_plan() -> taskplan::Plan {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plan/login.yaml");
-    taskplan::check(&std::fs::read_to_string(path).unwrap()).unwrap()
+    let text = std::fs::read_to_string(path).unwrap();
+    taskplan::check(&text, || Ok(BTreeSet::new())).unwrap()
 }
 
 /// 만들기를 일감마다 끊고 다시 불러도 이슈가 둘 생기지 않는다. 목록이 늦으면 기다리라고 하고 만들지 않는다.
@@ -898,7 +900,8 @@ fn a_cut_plan_never_opens_an_issue_twice() {
                 notes,
                 now,
             };
-            plan_standings(&Cancel::new(), &deps, &plan, &[]).unwrap()
+            let base = |_: &BTreeSet<String>| Ok(Contents::new());
+            plan_standings(&Cancel::new(), &deps, &plan, &[], &base).unwrap()
         };
         assert!(seen.iter().all(|s| s.stage == Stage::Draft), "{case}");
         assert!(

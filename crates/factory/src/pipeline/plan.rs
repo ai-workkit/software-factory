@@ -1,6 +1,6 @@
 //! 검사를 통과한 계획의 일감을 창구에 draft로 만들고 다시 찾는다. 접수로 바꾸는 길은 없다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gocompat::gofmt::quote;
 
@@ -9,9 +9,9 @@ use crate::io::host::Clock;
 use crate::io::state::{PlanNote, PlanNotes};
 use crate::judge::outgoing::{Masked, Masker};
 use crate::judge::planned::{
-    blocked_by, body, differences, draft_problems, find, standings, LastRun, Standing,
+    blocked_by, body, differences, draft_problems, find, pinned_paths, standings, LastRun, Standing,
 };
-use crate::judge::taskplan::{Plan, PlannedTask};
+use crate::judge::taskplan::{Contents, Plan, PlannedTask};
 use crate::roles::{Cancel, PlanDraft, PlanTracker, RoleError};
 
 /// 계획의 일감을 다루는 데 쓰는 바깥이다.
@@ -90,7 +90,6 @@ fn apply_to(
     required: &[String],
     done: &mut Vec<Applied>,
 ) -> Result<(), Vec<Masked>> {
-    let plan_id = plan.id.as_deref().unwrap_or_default();
     let mut notes = d.fresh().map_err(|e| d.failed("만들기 기록", &e))?;
     let tasks = d.tasks(cx, &notes);
     let tasks = tasks.map_err(|e| d.failed("창구의 일감 읽기", &e))?;
@@ -104,7 +103,7 @@ fn apply_to(
     }
     let draft_of = |task: &PlannedTask, ids: &BTreeMap<&str, String>| PlanDraft {
         title: d.masker.text(&task.title),
-        body: d.masker.text(&body(plan_id, task)),
+        body: d.masker.text(&body(plan, task)),
         blocked_by: blocked_by(task, ids),
     };
     let mut problems = Vec::new();
@@ -119,14 +118,14 @@ fn apply_to(
             continue;
         }
         let draft = draft_of(task, &ids);
-        if draft.title.as_str() != task.title || draft.body.as_str() != body(plan_id, task) {
+        if draft.title.as_str() != task.title || draft.body.as_str() != body(plan, task) {
             problems.push(format!("일감 {who}: 글에 비밀값이 들어 있습니다"));
             continue;
         }
         let read = d.tracker.preview(&draft);
         let read = read.map_err(|e| d.failed(&format!("일감 {who}"), &e))?;
         problems.extend(draft_problems(
-            plan_id,
+            plan,
             task,
             &draft.blocked_by,
             &read,
@@ -143,7 +142,7 @@ fn apply_to(
                 id: task.id.clone(),
                 task: there.id.clone(),
                 created: false,
-                differs: differences(task, &blocked_by(task, &ids), there),
+                differs: differences(plan, task, &blocked_by(task, &ids), there),
             });
             continue;
         }
@@ -165,16 +164,24 @@ fn apply_to(
 }
 
 /// 계획의 일감마다의 지금이다. 읽기만 한다. 만들기 기록도 읽으므로 방금 만든 일감도 안다.
+/// `base`는 받은 경로의 지금 내용을 준다. 고정한 계약이 없으면 부르지 않는다.
 pub fn plan_standings(
     cx: &Cancel,
     d: &PlanDeps,
     plan: &Plan,
     runs: &[LastRun],
+    base: &dyn Fn(&BTreeSet<String>) -> Result<Contents, String>,
 ) -> Result<Vec<Standing>, Vec<Masked>> {
     let notes = d.fresh().map_err(|e| d.failed("만들기 기록", &e))?;
     let tasks = d.tasks(cx, &notes);
     let tasks = tasks.map_err(|e| d.failed("창구의 일감 읽기", &e))?;
-    standings(plan, &tasks, runs).map_err(|p| d.masked(p))
+    let paths = pinned_paths(plan, &tasks).map_err(|p| d.masked(p))?;
+    let now = if paths.is_empty() {
+        Contents::new()
+    } else {
+        base(&paths).map_err(|e| d.masked(vec![format!("계약 파일 읽기: {e}")]))?
+    };
+    standings(plan, &tasks, runs, &now).map_err(|p| d.masked(p))
 }
 
 /// 일감 하나를 만든다. 답을 받지 못하면 만들어졌는지 알 수 없으므로 부르기 전에 먼저 적는다.

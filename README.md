@@ -201,6 +201,8 @@ sandbox:
 agent:
   command: ["claude", "-p", "--dangerously-skip-permissions"]  # 권한 확인을 끈다. 컨테이너 안이라서 쓴다
   ask_questions: true     # 선택. 완료 조건만으로 정할 수 없는 선택이 있으면 질문을 남기고 멈추게 한다
+# agents:                 # 선택, Rust factory만. 계획 파일의 일감이 이름으로 고르는 구현 에이전트의 명령. 고르지 않은 일감은 agent가 한다 (docs/design/plan.md)
+#   careful: ["claude", "-p", "--dangerously-skip-permissions", "--model", "<다른 모델>"]
 reviewer:
   command: ["claude", "-p"]
   criteria: true          # 선택. 리뷰어가 완료 조건 항목마다 충족 여부를 답한다
@@ -291,10 +293,11 @@ factory scout       # 대상 레포의 점검을 돌려 실패한 것을 draft �
 factory bump -root "$PWD" osv.json   # osv-scanner의 JSON에서 go.mod의 버전만 올리는 draft 일감을 만든다. 에이전트 없이 고친다 (Rust factory만, SPEC §2-2)
 factory plan check plan.yaml   # 여러 일감으로 나눈 계획 파일의 검사. 빠진 의존, 순환, 겹치는 고쳐도 되는 경로를 한 번에 보인다 (Rust factory만, docs/design/plan.md)
 factory plan apply plan.yaml   # 검사를 통과한 계획의 일감을 창구에 draft로 만든다. 다시 불러도 같은 일감을 또 만들지 않고, ready로는 사람이 바꾼다 (Rust factory만, localmd와 github 창구만)
-factory plan status plan.yaml  # 계획의 일감마다 창구의 상태와 가장 나중 실행의 결과를 보인다. 읽기만 한다 (Rust factory만, localmd와 github 창구만)
+factory plan status plan.yaml  # 계획의 일감마다 창구의 상태와 가장 나중 실행의 결과, 계약 파일이 바뀌어 다시 볼 일감을 보인다. 읽기만 한다 (Rust factory만, localmd와 github 창구만)
 factory clean       # 결말이 난(검토 요청이 병합되거나 닫힌) 일감의 작업 폴더를 지운다
 factory status      # 지금 사람 차례인 일감(멈춘 것), 검토를 기다리는 것, 도는 중인 것. -C로 주면 프로젝트마다 (읽기만)
 factory board -out board.html   # 일감마다 상태, 실행과 단계, 모델, 비용, 멈춘 원인, 검토 요청 주소를 HTML 파일 하나로. -C로 주면 모든 프로젝트를 한 파일에 (저널은 읽기만, Rust factory만, SPEC §2-3)
+factory board -out board.html -plan plan.yaml   # 위 페이지에 계획의 집계를 더한다. 전체, 끝남, 진행 중, 막힘, 대기 수와 일감마다 앞 일감, 바뀐 계약. 창구와 base도 읽는다 (읽기만, 프로젝트 하나만)
 factory stats       # 결과별 실행 수, 평균 시도·시간, 검증 통과율, 리뷰 승인율, 첫 시도에 올라간 비율, 결함 일감과 그 밖의 올라간 비율, 병합률(GitHub PR일 때)
 factory stats -since 7d   # 7일 전부터 시작한 실행만. 날짜(-since 2026-12-01)도 된다. 병합률도 그 실행들의 것이다 (그 주에 결말이 난 것은 digest가 싣는다)
 factory stats -since 4w   # 온 주 넷과 이번 주. 28일 전이 든 주의 월요일 0시부터라 주의 어느 날에 돌려도 같다. 0w는 이번 주 월요일부터

@@ -2,7 +2,7 @@
 //!
 //! 오류 글은 Go와 같다. YAML 문법 오류의 문구만 해석기가 달라 다를 수 있다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ use crate::judge::answer::{DEFAULT_LIMIT_PATTERNS, DEFAULT_TRANSIENT_PATTERNS};
 use crate::judge::mutants::Tool;
 use crate::judge::paths::{check_rule, is_one_file, CONFIG_PATH};
 use crate::judge::prompt::InstructionOptions;
+use crate::judge::taskplan::{is_id, ID_SHAPE};
 
 /// `checks_full_every`를 적지 않았을 때의 날수다.
 const DEFAULT_FULL_EVERY: i64 = 7;
@@ -362,6 +363,15 @@ plain_setting! {
     bool, "bool", boolean;
 }
 
+impl Setting for BTreeMap<String, Vec<String>> {
+    fn go_type() -> String {
+        "map[string][]string".into()
+    }
+    fn read(d: &mut Decoder, n: &Node) -> Option<Self> {
+        Some(d.list_map(n)?.into_iter().collect())
+    }
+}
+
 /// 설정의 한 묶음이다. 필드 이름이 YAML의 열쇠이고, 옆의 글은 Go 구조체의 필드 이름이다.
 /// Go가 이름을 준 형이면 묶음 이름 뒤에 적는다. 이름 없는 형은 `yaml.v3`가 필드를 모두 늘어놓는다.
 /// Go에 없는 필드는 빈 글을 적는다. 오류 글의 형에서 빠져 Go와 같은 글이 된다.
@@ -412,6 +422,8 @@ section! {
         trace: Trace = "",
         sandbox: Sandbox = "Sandbox",
         agent: Agent = "Agent",
+        /// 계획의 일감이 이름으로 고르는 구현 에이전트의 명령. 나머지 설정은 `agent`의 것을 쓴다. Go 구현에는 없는 설정이다
+        agents: BTreeMap<String, Vec<String>> = "",
         reviewer: Reviewer = "Reviewer",
         /// 첫 리뷰어가 승인한 시도를 완료 조건 밖의 결함만 보는 지시로 다시 리뷰한다
         second_reviewer: SecondReviewer = "SecondReviewer",
@@ -829,15 +841,16 @@ impl ProjectConfig {
         self.agent.auth == SUBSCRIPTION
     }
 
-    /// 에이전트, 명세 검사, 리뷰어, 두 번째 리뷰어의 프로그램이다. 겹치지 않는다.
+    /// 에이전트, 명세 검사, 리뷰어, 두 번째 리뷰어, 이름을 붙인 에이전트의 프로그램이다. 겹치지 않는다.
     pub fn programs(&self) -> Vec<&str> {
         let mut found: Vec<&str> = Vec::new();
-        for argv in [
+        let fixed = [
             &self.agent.command,
             &self.spec_check.command,
             &self.reviewer.command,
             &self.second_reviewer.command,
-        ] {
+        ];
+        for argv in fixed.into_iter().chain(self.agents.values()) {
             if let Some(program) = argv.first() {
                 if !found.contains(&program.as_str()) {
                     found.push(program);
@@ -1080,11 +1093,26 @@ impl ProjectConfig {
         Ok(())
     }
 
+    /// 계획의 일감이 고를 수 있는 이름이다. 부를 수 없는 것이 섞여 있으면 오류다.
+    pub fn agent_names(&self) -> Result<BTreeSet<String>, ConfigError> {
+        for (name, argv) in &self.agents {
+            if !is_id(name) {
+                let name = quote(name);
+                return wrong(format!("agents의 이름은 {ID_SHAPE}여야 합니다: {name}"));
+            }
+            if argv.first().is_none_or(String::is_empty) {
+                return wrong(format!("agents.{name}의 명령이 비어 있습니다"));
+            }
+        }
+        Ok(self.agents.keys().cloned().collect())
+    }
+
     fn checked_agent(&self) -> Result<(Vec<Regex>, Vec<Regex>), ConfigError> {
         let a = &self.agent;
         if a.command.is_empty() {
             return wrong("agent.command가 필요합니다");
         }
+        self.agent_names()?;
         let limit = patterns(
             "agent.limit_patterns",
             &a.limit_patterns,

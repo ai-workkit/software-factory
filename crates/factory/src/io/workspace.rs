@@ -12,7 +12,7 @@
 //! 에이전트가 올릴 내용 밖에 남긴 것은 들어가지 않는다.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::{self, DirEntry, OpenOptions, Permissions};
@@ -24,6 +24,7 @@ use std::time::Duration;
 use gocompat::gofmt::{duration, path_error, quote};
 use rustix::fs::OFlags;
 use rustix::io::Errno;
+use sha2::{Digest, Sha256};
 
 use super::git;
 use super::proc::CallError;
@@ -32,6 +33,7 @@ use crate::config::{Check, ConfigError, RepoConfig, WorkspaceCommit};
 use crate::judge::mutants::{self, Tool};
 use crate::judge::outgoing::Masked;
 use crate::judge::paths::{inside, Rules, CONFIG_PATH, DEFAULT_PROTECTED};
+use crate::judge::taskplan::Contents;
 use crate::roles::{Cancel, Phase, Ran, Runner, RunnerError, Stop};
 
 /// 두 번째 리뷰 지시에 넣는 위협 모델 파일의 최대 크기다. 넘으면 설정 오류로 멈춘다(잘라 넣으면 빠진 항목을 모른다).
@@ -520,6 +522,16 @@ impl<'a> Workspace<'a> {
     pub fn counted(&self, cx: &Cancel) -> Result<Vec<String>> {
         let options = ["--name-only", "-z", "--find-renames"];
         Ok(names(&self.staged(cx, &options)?))
+    }
+
+    /// `rev`에 있는 파일의 내용이다.
+    pub fn contents<'p>(
+        &self,
+        cx: &Cancel,
+        rev: &str,
+        paths: impl IntoIterator<Item = &'p String>,
+    ) -> Result<Contents> {
+        contents(cx, &self.clean, rev, paths)
     }
 
     /// 바뀐 파일 가운데 보호 경로에 해당하는 것이다.
@@ -1243,22 +1255,51 @@ pub fn required_sections(cx: &Cancel, repo: &RepoRef, root: &Path) -> Result<Vec
     })
 }
 
-/// 계획을 일감으로 만들기 전에 base에서 보는 것이다: 레포가 정한 필수 절과, `files` 가운데 base에 파일로 없는 것.
-pub fn plan_base(
+/// 계획을 일감으로 만들기 전에 base에서 보는 것이다: 레포가 정한 필수 절과 계약 파일의 지금 내용.
+pub fn plan_base<'p>(
     cx: &Cancel,
     repo: &RepoRef,
     root: &Path,
-    files: &[String],
-) -> Result<(Vec<String>, Vec<String>)> {
+    contracts: impl IntoIterator<Item = &'p String>,
+) -> Result<(Vec<String>, Contents)> {
     at_base(cx, repo, root, |peek| {
-        let mut missing = Vec::new();
-        for file in files {
-            if !is_plain_file(cx, &peek.dir, "HEAD", file)? {
-                missing.push(file.clone());
-            }
-        }
-        Ok((peek.config(cx)?.required_sections, missing))
+        let now = contents(cx, &peek.dir, "HEAD", contracts)?;
+        Ok((peek.config(cx)?.required_sections, now))
     })
+}
+
+/// 지금 base에 있는 파일의 내용이다.
+pub fn base_contents(
+    cx: &Cancel,
+    repo: &RepoRef,
+    root: &Path,
+    paths: &BTreeSet<String>,
+) -> Result<Contents> {
+    at_base(cx, repo, root, |peek| {
+        contents(cx, &peek.dir, "HEAD", paths)
+    })
+}
+
+/// clone의 `rev` 커밋에 있는 파일의 내용이다. 일반 파일이 아니면 없는 것이다.
+fn contents<'p>(
+    cx: &Cancel,
+    clone: &Path,
+    rev: &str,
+    paths: impl IntoIterator<Item = &'p String>,
+) -> Result<Contents> {
+    let mut found = Contents::new();
+    for path in paths {
+        if !is_plain_file(cx, clone, rev, path)? {
+            continue;
+        }
+        // git이 내용을 바꾸지 않고 꺼낸 파일로 센다. 글로 받은 출력은 앞뒤 공백과 UTF-8이 아닌 글자가 달라진다
+        let name = git(cx, clone, &["unpack-file", &format!("{rev}:{path}")])?;
+        let at = clone.join(name);
+        let raw = fs::read(&at).map_err(failed("read", &at));
+        let raw = after_cleanup(raw, remove_all(&at))?;
+        found.insert(path.clone(), format!("{:x}", Sha256::digest(&raw)));
+    }
+    Ok(found)
 }
 
 /// base를 `root` 아래의 임시 폴더에 받아 `see`에 주고 지운다.

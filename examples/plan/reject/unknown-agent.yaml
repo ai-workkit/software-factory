@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../../docs/schema/plan.schema.json
+# 프로젝트 설정의 agents에 없는 이름을 고른 계획: 명령은 설정에만 적으므로 부를 것이 없음
+version: 1
+requirements:
+  - {id: R1, text: 로그인할 수 있다}
+tasks:
+  - id: login-api
+    title: 로그인 API
+    agent: careful
+    requirements: [R1]
+    acceptance_criteria: [맞는 비밀번호로 부르면 200이 온다]
+    allowed_paths: [internal/login/]

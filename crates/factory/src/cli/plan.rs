@@ -1,13 +1,15 @@
 //! `plan check`, `plan apply`, `plan status`. 계획 파일을 읽어 문제를 모두 보이고, 문제가 없는 계획의 일감을 창구에 draft로 만들고, 그 일감들의 지금을 보인다.
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 
 use super::status::read_journal;
 use super::{print, Command, Ended, Failure, Project};
+use crate::config::ProjectConfig;
 use crate::io::host;
 use crate::io::state::PlanNotes;
-use crate::io::workspace::{plan_base, RepoRef};
+use crate::io::workspace::{base_contents, plan_base};
 use crate::judge::outgoing::{Masked, Masker};
 use crate::judge::planned::{tally, LastRun, Standing};
 use crate::judge::taskplan::{self, Plan};
@@ -27,21 +29,38 @@ pub(super) fn read(args: &[String]) -> Result<Command, String> {
     }
 }
 
-/// `plan check`. 프로젝트 설정과 일감 창구에는 닿지 않는다.
-pub(super) fn check(args: &[String], out: &mut dyn Write, masker: &Masker) -> Result<(), Failure> {
+/// `plan check`. 일감 창구에는 닿지 않는다. 프로젝트 설정(`config`)은 일감이 에이전트를 골랐을 때만 읽는다.
+pub(super) fn check(
+    args: &[String],
+    config: &Path,
+    out: &mut dyn Write,
+    masker: &Masker,
+) -> Result<(), Failure> {
     let [path] = args else {
         return Err(Failure::Error(masker.text(USAGE)));
     };
-    let plan = read_plan(Path::new(path), out, masker)?;
+    let agents = || {
+        let text = host::read_config(config).map_err(|e| e.to_string())?;
+        let config = ProjectConfig::parse(&config.to_string_lossy(), &text);
+        config
+            .and_then(|c| c.agent_names())
+            .map_err(|e| e.to_string())
+    };
+    let plan = read_plan(Path::new(path), agents, out, masker)?;
     let (tasks, requirements) = (plan.tasks.len(), plan.requirements.len());
     let line = format!("통과\t{path}\t일감 {tasks}개, 요구사항 {requirements}개");
     print(out, &line, masker)
 }
 
 /// 계획 파일을 읽고 검사한다. 문제가 있으면 모두 찍는다.
-fn read_plan(path: &Path, out: &mut dyn Write, masker: &Masker) -> Result<Plan, Failure> {
+fn read_plan(
+    path: &Path,
+    agents: impl FnOnce() -> Result<BTreeSet<String>, String>,
+    out: &mut dyn Write,
+    masker: &Masker,
+) -> Result<Plan, Failure> {
     let text = host::read_config(path).map_err(|e| Failure::Error(masker.text(&e.to_string())))?;
-    taskplan::check(&text).or_else(|problems| refuse(path, &problems, out, masker))
+    taskplan::check(&text, agents).or_else(|problems| refuse(path, &problems, out, masker))
 }
 
 fn refuse<T>(
@@ -65,13 +84,21 @@ fn named(plan: &Plan) -> Result<&str, String> {
 }
 
 impl Project {
+    fn read_plan(&self, file: &Path, out: &mut dyn Write) -> Result<Plan, Failure> {
+        read_plan(file, || self.agent_names(), out, &self.masker)
+    }
+
+    fn agent_names(&self) -> Result<BTreeSet<String>, String> {
+        self.config.agent_names().map_err(|e| e.to_string())
+    }
+
     pub(super) fn plan_apply(
         &self,
         cx: &Cancel,
         file: &Path,
         out: &mut dyn Write,
     ) -> Result<(), Ended> {
-        let plan = read_plan(file, out, &self.masker)?;
+        let plan = self.read_plan(file, out)?;
         let id = named(&plan)?;
         self.checked()?;
         let tracker = self.tracker()?;
@@ -80,16 +107,14 @@ impl Project {
         host::make_state_dir(&state).map_err(|e| e.to_string())?;
         let _held = host::lock(&state).map_err(|e| e.to_string())?;
 
-        let repo = RepoRef {
-            url: self.config.repo.url.clone(),
-            base: self.config.repo.base.clone(),
-            commit: self.config.workspace_commit.clone(),
-        };
-        let base = plan_base(cx, &repo, &state.join("work"), &plan.contracts);
-        let (required, missing) = base.map_err(|e| e.to_string())?;
-        if !missing.is_empty() {
-            let line = |path| format!("계약 파일이 대상 레포의 {}에 없습니다: {path}", repo.base);
-            let problems: Vec<String> = missing.iter().map(line).collect();
+        let repo = self.repo_ref();
+        let paths = plan.contracts.iter().map(|c| &c.path);
+        let base = plan_base(cx, &repo, &state.join("work"), paths);
+        let (required, now) = base.map_err(|e| e.to_string())?;
+        let contracts = plan.contracts.iter();
+        let problems = contracts.filter_map(|c| c.problem(&now, &repo.base));
+        let problems: Vec<String> = problems.collect();
+        if !problems.is_empty() {
             return Ok(refuse(file, &problems, out, &self.masker)?);
         }
         let deps = self.plan_deps(tracker, id);
@@ -110,20 +135,57 @@ impl Project {
         file: &Path,
         out: &mut dyn Write,
     ) -> Result<(), Ended> {
-        let plan = read_plan(file, out, &self.masker)?;
-        let id = named(&plan)?;
-        self.checked()?;
-        let tracker = self.tracker()?;
-        let deps = self.plan_deps(self.planner(tracker.planner())?, id);
-        let runs = read_journal(&self.journal(), |r| r.latest())?;
-        let runs: Vec<LastRun> = runs.into_iter().map(last_run).collect();
-        match plan_standings(cx, &deps, &plan, &runs) {
+        let plan = self.read_plan(file, out)?;
+        let runs = || {
+            let runs = read_journal(&self.journal(), |r| r.latest())?;
+            Ok(runs.into_iter().map(last_run).collect())
+        };
+        match self.standings(cx, &plan, runs)? {
             Ok(all) => self.print_lines(out, &status_lines(&all)),
             Err(problems) => {
                 self.print_masked(out, &problems)?;
                 Err(format!("{}: 일감의 상태를 알 수 없습니다", file.display()).into())
             }
         }
+    }
+
+    /// 현황 페이지에 넣을 계획과 일감마다의 지금이다. `runs`는 일감마다 가장 나중 실행이다.
+    pub(super) fn plan_now(
+        &self,
+        cx: &Cancel,
+        file: &Path,
+        runs: Vec<LastRun>,
+    ) -> Result<(Plan, Vec<Standing>), String> {
+        let text = host::read_config(file).map_err(|e| e.to_string())?;
+        let plan = taskplan::check(&text, || self.agent_names())
+            .map_err(|problems| problems.join("\n"))?;
+        let all = self.standings(cx, &plan, || Ok(runs))?;
+        let all = all.map_err(|problems| {
+            let problems: Vec<&str> = problems.iter().map(Masked::as_str).collect();
+            problems.join("\n")
+        })?;
+        Ok((plan, all))
+    }
+
+    fn standings(
+        &self,
+        cx: &Cancel,
+        plan: &Plan,
+        runs: impl FnOnce() -> Result<Vec<LastRun>, String>,
+    ) -> Result<Result<Vec<Standing>, Vec<Masked>>, String> {
+        let id = named(plan)?;
+        self.checked()?;
+        let tracker = self.tracker()?;
+        let deps = self.plan_deps(self.planner(tracker.planner())?, id);
+        let runs = runs()?;
+        let repo = self.repo_ref();
+        // 상태 폴더를 만들지 않게 임시 폴더에 받는다
+        let base = |paths: &BTreeSet<String>| {
+            host::in_temp_dir("factory-base-", |dir| {
+                base_contents(cx, &repo, dir, paths).map_err(|e| e.to_string())
+            })
+        };
+        Ok(plan_standings(cx, &deps, plan, &runs, &base))
     }
 
     fn print_masked(&self, out: &mut dyn Write, problems: &[Masked]) -> Result<(), Ended> {
@@ -178,7 +240,12 @@ fn status_lines(all: &[Standing]) -> Vec<String> {
         .iter()
         .map(|(stage, n)| format!("{} {n}", stage.name()))
         .collect();
-    let mut out = vec![format!("일감 {}개: {}", all.len(), counts.join(", "))];
+    let mut first = format!("일감 {}개: {}", all.len(), counts.join(", "));
+    let changed = all.iter().filter(|one| !one.changed.is_empty()).count();
+    if changed > 0 {
+        first += &format!("\t계약이 바뀜 {changed}");
+    }
+    let mut out = vec![first];
     out.extend(all.iter().map(status_line));
     out
 }
@@ -199,6 +266,7 @@ fn status_line(one: &Standing) -> String {
     );
     for (what, list) in [
         ("기다림", one.waits.join(", ")),
+        ("계약이 바뀜", one.changed.join(", ")),
         ("계획과 다름", one.differs.join(", ")),
     ] {
         if !list.is_empty() {

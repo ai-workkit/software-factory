@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used)] // 테스트가 부르는 도움 함수에서도 바로 실패시킨다
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -15,10 +15,11 @@ use factory::io::localmd;
 use factory::io::state::PlanNotes;
 use factory::judge::outgoing::{Masked, Masker, Secrets};
 use factory::judge::planned::{body, standings, tally, LastRun, Stage};
-use factory::judge::taskplan::{check, Plan};
+use factory::judge::taskplan::{check, Contents, Plan};
 use factory::pipeline::{apply, PlanDeps};
 use factory::roles::{Cancel, Created, PlanDraft, PlanTracker, RoleError, Tracker};
 use jiff::SignedDuration;
+use journal::Reader;
 use rusqlite::Connection;
 
 const GIT_ENV: &[(&str, &str)] = &[
@@ -59,6 +60,11 @@ fn write(path: &Path, text: &str) {
 fn login() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plan/login.yaml");
     fs::read_to_string(path).unwrap()
+}
+
+/// 에이전트를 고르지 않은 계획을 읽는다.
+fn read(text: &str) -> Plan {
+    check(text, || Ok(BTreeSet::new())).unwrap()
 }
 
 /// 비밀값과 사용자의 git 설정을 물려받지 않는 명령이다. 종료 코드, 표준 출력, 표준 오류를 준다.
@@ -165,7 +171,9 @@ fn the_login_plan_becomes_draft_tasks_once() {
         tasks["CHK-4.md"],
         "---\ntitle: 화면에서 API까지 이어지는 테스트\nstatus: draft\nblocked_by:\n    - CHK-2\n    - CHK-3\n---\n\
          ## 완료 조건\n\n- 로그인에 성공하는 길과 실패하는 길의 테스트가 하나씩 통과한다\n\n\
-         ## 범위\n\n- 고쳐도 되는 경로: `e2e/login_*.ts`\n\n## 계획\n\n- 계획 `login`의 일감 `login-e2e`\n"
+         ## 범위\n\n- 고쳐도 되는 경로: `e2e/login_*.ts`\n\n## 계획\n\n- 계획 `login`의 일감 `login-e2e`\n\
+         - 계약 `api/login.yaml`의 SHA-256 `f39db8e8ede3dc2457c613e2a304e6d478f6e5ec660e4746464f41e76ac77006`\n\
+         - 계약 `db/schema.sql`의 SHA-256 `afc07ac2749a06495b5d29a95c01e2ef3e510949053633da3f0df96cd93ec630`\n"
     );
     assert!(tasks["CHK-2.md"].contains("---\n`POST /login`을 `api/login.yaml`대로 만든다."));
     for (name, text) in &tasks {
@@ -184,9 +192,10 @@ fn the_login_plan_becomes_draft_tasks_once() {
         "title: 로그인 화면 1차",
     );
     p.edit("tasks/CHK-2.md", "`internal/login/`", "`internal/`");
+    p.edit("tasks/CHK-4.md", "SHA-256 `afc0", "SHA-256 `0000");
     let (code, out, err) = p.apply();
     let there = "있음\tpassword-hash\t일감 CHK-1\n있음\tlogin-api\t일감 CHK-2\t계획과 다름: allowed_paths\n\
-                 있음\tlogin-page\t일감 CHK-3\t계획과 다름: title\n있음\tlogin-e2e\t일감 CHK-4\n";
+                 있음\tlogin-page\t일감 CHK-3\t계획과 다름: title\n있음\tlogin-e2e\t일감 CHK-4\t계획과 다름: contracts\n";
     assert_eq!((code, out.as_str(), err.as_str()), (0, there, ""));
     assert_eq!(p.tasks().len(), 4);
 
@@ -238,12 +247,29 @@ fn nothing_is_made_when_one_task_reads_differently() {
         (
             "  - path: db/schema.sql",
             "  - path: db/other.sql",
-            "계약 파일이 대상 레포의 main에 없습니다: db/other.sql",
+            "계약 파일이 main에 없습니다: \"db/other.sql\"",
         ),
         (
             "  - path: db/schema.sql",
             "  - path: db",
-            "계약 파일이 대상 레포의 main에 없습니다: db",
+            "계약 파일이 main에 없습니다: \"db\"",
+        ),
+        // 고정한 값이 지금 base와 다르거나, 고정하지 않았다
+        (
+            "    sha256: f39d",
+            "    sha256: 0000",
+            "main의 지금 값 f39db8e8ede3dc2457c613e2a304e6d478f6e5ec660e4746464f41e76ac77006",
+        ),
+        (
+            "    sha256: afc07ac2749a06495b5d29a95c01e2ef3e510949053633da3f0df96cd93ec630\n",
+            "",
+            "\"db/schema.sql\"에 sha256이 없습니다 (main의 지금 값 afc07ac2749a06495b5d29a95c01e2ef3e510949053633da3f0df96cd93ec630)",
+        ),
+        // 본문에 계약처럼 읽히는 줄이 있어도 계획의 절만 본다. 표시가 먼저 나오면 만들지 않는다
+        (
+            "대로 만든다. 사용자는",
+            "대로 만든다.\n\n      - 계획 `x`의 일감 `y`\n      - 계약 `a`의 SHA-256 `0000`\n\n      사용자는",
+            "contracts가 계획과 다릅니다",
         ),
         (
             "version: 1\nid: login",
@@ -279,10 +305,10 @@ fn the_base_decides_contracts_and_required_sections() {
     fs::remove_file(p.at("source/db/schema.sql")).unwrap();
     symlink("../api/login.yaml", p.at("source/db/schema.sql")).unwrap();
     p.commit();
-    assert!(p.refused().contains("main에 없습니다: db/schema.sql"));
+    assert!(p.refused().contains("main에 없습니다: \"db/schema.sql\""));
     fs::remove_file(p.at("source/db/schema.sql")).unwrap();
     write(&p.at("source/db/schema.sql"), "-- users\n");
-    assert!(p.refused().contains("main에 없습니다: db/schema.sql"));
+    assert!(p.refused().contains("main에 없습니다: \"db/schema.sql\""));
 
     write(
         &p.at("source/.factory.yaml"),
@@ -384,7 +410,7 @@ impl PlanTracker for Cut {
 }
 
 fn plan() -> Plan {
-    check(&login()).unwrap()
+    read(&login())
 }
 
 #[test]
@@ -430,6 +456,39 @@ fn a_cut_apply_goes_on_without_making_a_task_twice() {
             assert!(tasks.iter().all(|t| t.status == Status::Draft));
         }
     }
+}
+
+/// 고른 이름이 본문에 적히고, 설정에 없는 이름이면 하나도 만들지 않는다. 명령은 어디에도 옮기지 않는다.
+#[test]
+fn the_agent_name_goes_into_the_task() {
+    let p = Project::new();
+    p.edit(
+        "plan.yaml",
+        "  - id: login-api\n",
+        "  - id: login-api\n    agent: careful\n",
+    );
+    let why = "일감 \"login-api\"의 agent가 프로젝트 설정의 agents에 없습니다: \"careful\"";
+    assert!(p.refused().contains(why));
+
+    p.config("agents: {careful: [secret-command, -p]}\ntracker: {kind: localmd}");
+    let (code, out, err) = p.apply();
+    assert_eq!(code, 0, "{out}{err}");
+    let tasks = p.tasks();
+    for (name, text) in &tasks {
+        let named = text.ends_with("\n- 에이전트 `careful`\n");
+        assert_eq!(named, name == "CHK-2.md", "{text}");
+        assert!(!text.contains("secret-command"), "{text}");
+    }
+    let status = || p.factory(&["plan", "status", "plan.yaml"]).1;
+    assert!(!status().contains("계획과 다름"));
+    p.edit("tasks/CHK-2.md", "`careful`", "`quick`");
+    p.edit(
+        "tasks/CHK-3.md",
+        "## 계획\n",
+        "## 계획\n\n- 에이전트 `careful`\n",
+    );
+    let out = status();
+    assert_eq!(out.matches("계획과 다름: agent\t").count(), 1, "{out}");
 }
 
 /// 둘이 함께 만들지 않는다.
@@ -525,15 +584,230 @@ fn status_reads_the_tracker_and_the_journal_and_writes_nothing() {
     assert!(err.contains("상태를 알 수 없습니다"), "{err}");
 }
 
+/// 계획에 고정한 값과 일감에 적힌 값 가운데 어느 것이든 지금 base와 다르면 다시 볼 일감이다.
+#[test]
+fn status_marks_the_tasks_whose_contract_changed() {
+    let p = Project::new();
+    assert_eq!(p.apply().0, 0);
+    p.edit("tasks/CHK-1.md", "status: draft", "status: done");
+    let status = || {
+        let (code, out, err) = p.factory(&["plan", "status", "plan.yaml"]);
+        assert_eq!((code, err.as_str()), (0, ""), "{out}");
+        out
+    };
+    assert!(!status().contains("계약이 바뀜"));
+
+    write(&p.at("source/api/login.yaml"), "openapi: 3.2.0\n");
+    fs::remove_file(p.at("source/db/schema.sql")).unwrap();
+    p.commit();
+    let out = status();
+    let first = out.lines().next().unwrap();
+    assert_eq!(first, "일감 4개: 접수 전 3, 끝남 1\t계약이 바뀜 4");
+    for line in out.lines().skip(1) {
+        let note = "\t계약이 바뀜: api/login.yaml, db/schema.sql\t";
+        assert!(line.contains(note), "{line}");
+    }
+    // 아직 만들지 않은 일감은 계획에 적은 값으로 본다
+    let made = p.tasks();
+    for name in made.keys() {
+        fs::remove_file(p.at("tasks").join(name)).unwrap();
+    }
+    let out = status();
+    assert!(
+        out.starts_with("일감 4개: 없음 4\t계약이 바뀜 4\n"),
+        "{out}"
+    );
+    for (name, text) in &made {
+        write(&p.at("tasks").join(name), text);
+    }
+
+    // 새 계약으로 본 일감만 남은 표시에서 빠진다
+    p.git(&["revert", "--no-edit", "HEAD"]);
+    write(&p.at("source/api/login.yaml"), "openapi: 3.2.0\n");
+    p.commit();
+    let old = "f39db8e8ede3dc2457c613e2a304e6d478f6e5ec660e4746464f41e76ac77006";
+    let new = "5e78bc6b2069bad79703012b5c3b9a1eb353cfab9fdd5e1689bf7d046094d7b1";
+    p.edit("plan.yaml", old, new);
+    p.edit("tasks/CHK-2.md", old, new);
+    let out = status();
+    let changed = |id: &str| {
+        let line = out.lines().find(|l| l.contains(id)).unwrap();
+        (
+            line.contains("\t계약이 바뀜: api/login.yaml\t"),
+            line.contains("\t계획과 다름: contracts\t"),
+        )
+    };
+    assert!(out.contains("\t계약이 바뀜 3\n"), "{out}");
+    assert_eq!(changed("CHK-1"), (true, true));
+    assert_eq!(changed("CHK-2"), (false, false));
+
+    // base를 읽지 못하면 바뀌지 않은 것처럼 보이지 않는다
+    fs::rename(p.at("source"), p.at("gone")).unwrap();
+    let (code, out, err) = p.factory(&["plan", "status", "plan.yaml"]);
+    assert_eq!(code, 1);
+    assert!(out.contains("계약 파일 읽기"), "{out}");
+    assert!(err.contains("상태를 알 수 없습니다"), "{err}");
+}
+
+/// 현황 페이지에서 계획의 일감을 늘어놓은 표의 칸이다. 태그는 지운다.
+fn rows(html: &str) -> Vec<Vec<String>> {
+    let Some((_, plan)) = html.split_once("<h3>계획 ") else {
+        return Vec::new();
+    };
+    let plan = plan.split("</table>").next().unwrap();
+    let text = |cell: &str| {
+        let parts = cell.split('<').map(|p| p.rsplit('>').next().unwrap());
+        parts.collect::<String>()
+    };
+    let cells = |row: &str| row.split("<td>").skip(1).map(text).collect();
+    plan.split("<tr>").skip(2).map(cells).collect()
+}
+
+/// 페이지의 계획 집계는 저널과 창구의 값이고, `plan status`와 같은 답이다.
+#[test]
+fn the_page_counts_the_plan_from_the_journal() {
+    let p = Project::new();
+    p.edit("plan.yaml", "title: 로그인 API", "title: <b>로그인</b> API");
+    assert_eq!(p.apply().0, 0);
+    p.edit("tasks/CHK-1.md", "status: draft", "status: done");
+    p.edit("tasks/CHK-2.md", "status: draft", "status: in_progress");
+    p.edit("tasks/CHK-3.md", "status: draft", "status: review");
+    p.edit("tasks/CHK-4.md", "status: draft", "status: ready");
+    let board = |args: &[&str]| {
+        let _ = fs::remove_file(p.at("board.html"));
+        let said = p.factory(&[&["board", "-out", "board.html"], args].concat());
+        (fs::read_to_string(p.at("board.html")).unwrap(), said)
+    };
+    let with_plan = ["-plan", "plan.yaml"];
+
+    // 저널이 아직 없으면 창구만 보고 센 것이라고 적는다
+    let (html, said) = board(&with_plan);
+    assert_eq!(said.0, 0, "{said:?}");
+    assert!(
+        html.contains("저널이 아직 없어 창구의 상태만으로 셈"),
+        "{html}"
+    );
+
+    let journal = p.at(".factory/journal.db");
+    let db = Connection::open(&journal).unwrap();
+    db.pragma_update(None, "journal_mode", "wal").unwrap();
+    db.execute_batch(include_str!("../../../testdata/journal/go-schema.sql"))
+        .unwrap();
+    let (html, _) = board(&with_plan);
+    assert!(
+        html.contains("저널에 실행이 없어 창구의 상태만으로 셈"),
+        "{html}"
+    );
+
+    db.execute_batch(&format!(
+        "INSERT INTO runs (task_id, title, started_at, ended_at, outcome, cause, url) VALUES
+         ('CHK-1', '하나', 1, 2, 'published', '', 'https://example.com/1'),
+         ('CHK-2', '둘', 3, 4, 'published', '', ''),
+         ('CHK-2', '둘', 5, 6, 'escalated', '<i>{SECRET}', ''),
+         ('CHK-3', '셋', 7, 8, 'published', '', '');"
+    ))
+    .unwrap();
+    write(&p.at("source/api/login.yaml"), "openapi: 3.2.0\n");
+    p.commit();
+    let (html, said) = board(&with_plan);
+    assert_eq!((said.0, said.2.as_str()), (0, ""), "{said:?}");
+    for (name, n) in [
+        ("전체", 4),
+        ("끝남", 1),
+        ("진행 중", 1),
+        ("막힘", 1),
+        ("대기", 1),
+        ("계약이 바뀜", 4),
+    ] {
+        let count = format!("<dt>{name}</dt><dd>{n}</dd>");
+        assert!(html.contains(&count), "{count}: {html}");
+    }
+    let status = p.factory(&["plan", "status", "plan.yaml"]).1;
+    let latest = Reader::open(&journal).unwrap().latest().unwrap();
+    let all = rows(&html);
+    assert_eq!(all.len(), 4, "{html}");
+    for (row, line) in all.iter().zip(status.lines().skip(1)) {
+        let said: Vec<&str> = line.trim().split('\t').collect();
+        // 이름, 자리, 창구의 일감이 `plan status`와 같다
+        let task = said[2].strip_prefix("일감 ").unwrap();
+        assert_eq!([&*row[0], &*row[2], &*row[6]], [said[0], said[1], task]);
+        // 마지막 실행은 저널의 값이다
+        let run = latest.iter().find(|r| r.task_id == task);
+        let run = run.map_or("기록 없음".into(), |r| match r.cause.as_str() {
+            "" => r.outcome.clone(),
+            _ => format!("{}, 원인 &lt;i&gt;***", r.outcome),
+        });
+        assert_eq!(row[7], run, "{row:?}");
+        assert_eq!(row[3], "api/login.yaml", "{row:?}");
+    }
+    assert_eq!(all[1][1], "&lt;b&gt;로그인&lt;/b&gt; API");
+    assert_eq!(
+        all[3][4],
+        "login-api (끝나지 않음), login-page (끝나지 않음)"
+    );
+    assert_eq!(all[1][4], "password-hash");
+    assert!(!html.contains(SECRET) && !html.contains("<b>"));
+
+    // 계획을 주지 않으면 창구와 base를 보지 않는다
+    fs::rename(p.at("source"), p.at("gone")).unwrap();
+    let (html, said) = board(&[]);
+    assert_eq!(said.0, 0, "{said:?}");
+    assert!(
+        rows(&html).is_empty() && !html.contains("계약이 바뀜"),
+        "{html}"
+    );
+
+    // 읽지 못한 것이 있으면 지어낸 수를 보이지 않고 저널의 현황은 그대로 보인다
+    let refused = |why: &str, journal_too: bool| {
+        let (html, said) = board(&with_plan);
+        assert_eq!(said.0, 1, "{said:?}");
+        assert!(html.contains(why), "{why}: {html}");
+        assert!(
+            rows(&html).is_empty() && !html.contains("<dt>전체</dt>"),
+            "{html}"
+        );
+        assert_eq!(html.contains("<h4>"), journal_too, "{html}");
+    };
+    refused("계약 파일 읽기", true);
+    fs::rename(p.at("gone"), p.at("source")).unwrap();
+    let plan = fs::read_to_string(p.at("plan.yaml")).unwrap();
+    write(&p.at("plan.yaml"), "version: 1\n");
+    refused("tasks가 비어 있습니다", true);
+    write(&p.at("plan.yaml"), &plan);
+    fs::rename(p.at("tasks"), p.at("moved")).unwrap();
+    refused("창구의 일감 읽기", true);
+    fs::rename(p.at("moved"), p.at("tasks")).unwrap();
+    db.execute_batch("ALTER TABLE runs DROP COLUMN cause;")
+        .unwrap();
+    refused("저널을 읽지 못해 셈하지 않음", false);
+
+    // 계획은 프로젝트 하나의 것이다
+    for name in ["a", "b"] {
+        write(&p.at(&format!("many/{name}/factory.yaml")), "");
+    }
+    fs::remove_file(p.at("board.html")).unwrap();
+    let said = p.factory(&[
+        "-C",
+        "many",
+        "board",
+        "-out",
+        "board.html",
+        "-plan",
+        "plan.yaml",
+    ]);
+    assert_eq!(said.0, 1, "{said:?}");
+    assert!(said.2.contains("-plan은 프로젝트 하나에만"), "{said:?}");
+    assert!(!p.at("board.html").exists());
+}
+
 /// 창구의 상태와 마지막 실행의 결과마다 자리가 정해진다.
 #[test]
 fn the_stage_follows_the_tracker_and_the_last_run() {
-    let plan = check(
+    let plan = read(
         "version: 1\nid: p\nrequirements: [{id: R, text: r}]\ntasks:\n\
          \x20 - {id: a, title: A, requirements: [R], acceptance_criteria: [x], allowed_paths: [a/]}\n\
          \x20 - {id: b, title: B, blocked_by: [a], acceptance_criteria: [x], allowed_paths: [b/]}\n",
-    )
-    .unwrap();
+    );
     let task = |id: &str, name: &str, status: Status| Task {
         id: id.into(),
         title: name.to_uppercase(),
@@ -570,13 +844,13 @@ fn the_stage_follows_the_tracker_and_the_last_run() {
             ..LastRun::default()
         };
         let runs: Vec<LastRun> = outcome.map(run).into_iter().collect();
-        let all = standings(&plan, &tasks, &runs).unwrap();
+        let all = standings(&plan, &tasks, &runs, &Contents::new()).unwrap();
         assert_eq!(all[1].stage, stage, "{first:?} {second:?} {outcome:?}");
         assert_eq!(all[1].waits.is_empty(), first == Done);
         assert_eq!(all[0].run, None);
         assert_eq!(tally(&all).values().sum::<usize>(), 2);
     }
-    let all = standings(&plan, &[], &[]).unwrap();
+    let all = standings(&plan, &[], &[], &Contents::new()).unwrap();
     assert_eq!(tally(&all), BTreeMap::from([(Stage::Missing, 2)]));
 }
 
@@ -585,7 +859,7 @@ fn the_stage_follows_the_tracker_and_the_last_run() {
 fn a_task_is_read_as_the_factory_reads_it() {
     let plan = plan();
     let hash = &plan.tasks[0];
-    let made = body("login", hash);
+    let made = body(&plan, hash);
     let task = |id: &str, body: String| Task {
         id: id.into(),
         title: hash.title.clone(),
@@ -602,7 +876,7 @@ fn a_task_is_read_as_the_factory_reads_it() {
         task("1", format!("```\n{made}```\n")),
         task("2", made.replace('\n', "\r\n")),
     ];
-    let all = standings(&plan, &tasks, &[]).unwrap();
+    let all = standings(&plan, &tasks, &[], &Contents::new()).unwrap();
     assert_eq!(all[0].task.as_ref().unwrap().id, "2");
     assert_eq!(all[0].differs, Vec::<&str>::new());
 }

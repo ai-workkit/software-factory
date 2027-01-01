@@ -11,10 +11,13 @@ requirements:
   - id: R3
     text: 로그인 화면에서 실패한 까닭을 읽고 다시 시도할 수 있다
 
-# 사람이 먼저 정해 대상 레포에 올려 둔 파일. 어느 일감도 고치지 못한다
+# 사람이 먼저 정해 대상 레포에 올려 둔 파일. 어느 일감도 고치지 못한다.
+# sha256은 계획을 정한 때의 내용이다: git show origin/main:api/login.yaml | shasum -a 256
 contracts:
   - path: api/login.yaml
+    sha256: f39db8e8ede3dc2457c613e2a304e6d478f6e5ec660e4746464f41e76ac77006
   - path: db/schema.sql
+    sha256: afc07ac2749a06495b5d29a95c01e2ef3e510949053633da3f0df96cd93ec630
 
 tasks:
   - id: password-hash
