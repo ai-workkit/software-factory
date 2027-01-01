@@ -78,7 +78,7 @@ const USAGE: &str =
   replay extract [-out 폴더] [-since 7d|4w|2026-12-01]   사람이 수정을 요청했거나 병합 없이 닫은 팩토리 PR을 사례 초안으로 꺼낸다 (저널, PR, 일감은 읽기만)
   plan check <계획 파일>   여러 일감으로 나눈 계획 파일을 검사한다. 문제를 모두 찍고 하나라도 있으면 1로 끝난다 (읽기만, -c, -C와 무관)
   plan apply <계획 파일>   검사를 통과한 계획의 일감을 창구에 draft로 만든다. 이미 있는 것은 건너뛴다. ready로는 사람이 바꾼다 (-c로만, localmd와 github 창구만)
-  plan status <계획 파일>  계획의 일감마다 창구의 상태와 가장 나중 실행의 결과를 보인다. 읽기만 한다 (-c로만, localmd와 github 창구만)
+  plan status <계획 파일>  계획의 일감마다 창구의 상태와 가장 나중 실행의 결과, 계약이 바뀐 일감을 보인다. 읽기만 한다 (-c로만, localmd와 github 창구만)
   trace       끝난 실행의 결과, 단계, 비용을 저널에서 읽어 trace.url(OTLP/HTTP)로 보낸다. 보낸 자리부터 이어 보내고, 주소를 적지 않았으면 보내지 않는다 (저널은 읽기만)
   doctor      일감을 돌리기 전에 갖춰야 할 것(docker, 이미지, 환경변수, 대상 레포, 일감 창구, 에이전트 명령, 작업 폴더 쓰기, 대상 레포의 준비·검증·점검 명령이 부르는 도구)을 확인 (읽기만)
   version          빌드한 커밋 (-c, -C와 무관)
@@ -708,6 +708,14 @@ impl Project {
         self.path(&self.config.work_dir, ".factory")
     }
 
+    fn repo_ref(&self) -> RepoRef {
+        RepoRef {
+            url: self.config.repo.url.clone(),
+            base: self.config.repo.base.clone(),
+            commit: self.config.workspace_commit.clone(),
+        }
+    }
+
     fn journal(&self) -> PathBuf {
         self.state_dir().join("journal.db")
     }
@@ -1101,11 +1109,7 @@ impl Project {
             now: host::now,
             secrets: self.secrets.clone(),
             masker: Arc::clone(&self.masker),
-            repo: RepoRef {
-                url: c.repo.url.clone(),
-                base: c.repo.base.clone(),
-                commit: c.workspace_commit.clone(),
-            },
+            repo: self.repo_ref(),
             work_root: state.join("work"),
             allowed_authors: c.tracker.allowed_authors.clone(),
             max_attempts: checked.max_attempts,

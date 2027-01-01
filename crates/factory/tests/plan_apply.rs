@@ -15,7 +15,7 @@ use factory::io::localmd;
 use factory::io::state::PlanNotes;
 use factory::judge::outgoing::{Masked, Masker, Secrets};
 use factory::judge::planned::{body, standings, tally, LastRun, Stage};
-use factory::judge::taskplan::{check, Plan};
+use factory::judge::taskplan::{check, Contents, Plan};
 use factory::pipeline::{apply, PlanDeps};
 use factory::roles::{Cancel, Created, PlanDraft, PlanTracker, RoleError, Tracker};
 use jiff::SignedDuration;
@@ -545,6 +545,71 @@ fn status_reads_the_tracker_and_the_journal_and_writes_nothing() {
     assert!(err.contains("상태를 알 수 없습니다"), "{err}");
 }
 
+/// 계획에 고정한 값과 일감에 적힌 값 가운데 어느 것이든 지금 base와 다르면 다시 볼 일감이다.
+#[test]
+fn status_marks_the_tasks_whose_contract_changed() {
+    let p = Project::new();
+    assert_eq!(p.apply().0, 0);
+    p.edit("tasks/CHK-1.md", "status: draft", "status: done");
+    let status = || {
+        let (code, out, err) = p.factory(&["plan", "status", "plan.yaml"]);
+        assert_eq!((code, err.as_str()), (0, ""), "{out}");
+        out
+    };
+    assert!(!status().contains("계약이 바뀜"));
+
+    write(&p.at("source/api/login.yaml"), "openapi: 3.2.0\n");
+    fs::remove_file(p.at("source/db/schema.sql")).unwrap();
+    p.commit();
+    let out = status();
+    let first = out.lines().next().unwrap();
+    assert_eq!(first, "일감 4개: 접수 전 3, 끝남 1\t계약이 바뀜 4");
+    for line in out.lines().skip(1) {
+        let note = "\t계약이 바뀜: api/login.yaml, db/schema.sql\t";
+        assert!(line.contains(note), "{line}");
+    }
+    // 아직 만들지 않은 일감은 계획에 적은 값으로 본다
+    let made = p.tasks();
+    for name in made.keys() {
+        fs::remove_file(p.at("tasks").join(name)).unwrap();
+    }
+    let out = status();
+    assert!(
+        out.starts_with("일감 4개: 없음 4\t계약이 바뀜 4\n"),
+        "{out}"
+    );
+    for (name, text) in &made {
+        write(&p.at("tasks").join(name), text);
+    }
+
+    // 새 계약으로 본 일감만 남은 표시에서 빠진다
+    p.git(&["revert", "--no-edit", "HEAD"]);
+    write(&p.at("source/api/login.yaml"), "openapi: 3.2.0\n");
+    p.commit();
+    let old = "f39db8e8ede3dc2457c613e2a304e6d478f6e5ec660e4746464f41e76ac77006";
+    let new = "5e78bc6b2069bad79703012b5c3b9a1eb353cfab9fdd5e1689bf7d046094d7b1";
+    p.edit("plan.yaml", old, new);
+    p.edit("tasks/CHK-2.md", old, new);
+    let out = status();
+    let changed = |id: &str| {
+        let line = out.lines().find(|l| l.contains(id)).unwrap();
+        (
+            line.contains("\t계약이 바뀜: api/login.yaml\t"),
+            line.contains("\t계획과 다름: contracts\t"),
+        )
+    };
+    assert!(out.contains("\t계약이 바뀜 3\n"), "{out}");
+    assert_eq!(changed("CHK-1"), (true, true));
+    assert_eq!(changed("CHK-2"), (false, false));
+
+    // base를 읽지 못하면 바뀌지 않은 것처럼 보이지 않는다
+    fs::rename(p.at("source"), p.at("gone")).unwrap();
+    let (code, out, err) = p.factory(&["plan", "status", "plan.yaml"]);
+    assert_eq!(code, 1);
+    assert!(out.contains("계약 파일 읽기"), "{out}");
+    assert!(err.contains("상태를 알 수 없습니다"), "{err}");
+}
+
 /// 창구의 상태와 마지막 실행의 결과마다 자리가 정해진다.
 #[test]
 fn the_stage_follows_the_tracker_and_the_last_run() {
@@ -590,13 +655,13 @@ fn the_stage_follows_the_tracker_and_the_last_run() {
             ..LastRun::default()
         };
         let runs: Vec<LastRun> = outcome.map(run).into_iter().collect();
-        let all = standings(&plan, &tasks, &runs).unwrap();
+        let all = standings(&plan, &tasks, &runs, &Contents::new()).unwrap();
         assert_eq!(all[1].stage, stage, "{first:?} {second:?} {outcome:?}");
         assert_eq!(all[1].waits.is_empty(), first == Done);
         assert_eq!(all[0].run, None);
         assert_eq!(tally(&all).values().sum::<usize>(), 2);
     }
-    let all = standings(&plan, &[], &[]).unwrap();
+    let all = standings(&plan, &[], &[], &Contents::new()).unwrap();
     assert_eq!(tally(&all), BTreeMap::from([(Stage::Missing, 2)]));
 }
 
@@ -622,7 +687,7 @@ fn a_task_is_read_as_the_factory_reads_it() {
         task("1", format!("```\n{made}```\n")),
         task("2", made.replace('\n', "\r\n")),
     ];
-    let all = standings(&plan, &tasks, &[]).unwrap();
+    let all = standings(&plan, &tasks, &[], &Contents::new()).unwrap();
     assert_eq!(all[0].task.as_ref().unwrap().id, "2");
     assert_eq!(all[0].differs, Vec::<&str>::new());
 }

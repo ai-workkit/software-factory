@@ -12,7 +12,7 @@
 //! 에이전트가 올릴 내용 밖에 남긴 것은 들어가지 않는다.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::{self, DirEntry, OpenOptions, Permissions};
@@ -33,7 +33,7 @@ use crate::config::{Check, ConfigError, RepoConfig, WorkspaceCommit};
 use crate::judge::mutants::{self, Tool};
 use crate::judge::outgoing::Masked;
 use crate::judge::paths::{inside, Rules, CONFIG_PATH, DEFAULT_PROTECTED};
-use crate::judge::taskplan::{Contents, Contract};
+use crate::judge::taskplan::Contents;
 use crate::roles::{Cancel, Phase, Ran, Runner, RunnerError, Stop};
 
 /// 두 번째 리뷰 지시에 넣는 위협 모델 파일의 최대 크기다. 넘으면 설정 오류로 멈춘다(잘라 넣으면 빠진 항목을 모른다).
@@ -524,9 +524,14 @@ impl<'a> Workspace<'a> {
         Ok(names(&self.staged(cx, &options)?))
     }
 
-    /// `rev`에 있는 계약 파일의 지금 내용이다.
-    pub fn contents(&self, cx: &Cancel, rev: &str, contracts: &[Contract]) -> Result<Contents> {
-        contents(cx, &self.clean, rev, contracts)
+    /// `rev`에 있는 파일의 내용이다.
+    pub fn contents<'p>(
+        &self,
+        cx: &Cancel,
+        rev: &str,
+        paths: impl IntoIterator<Item = &'p String>,
+    ) -> Result<Contents> {
+        contents(cx, &self.clean, rev, paths)
     }
 
     /// 바뀐 파일 가운데 보호 경로에 해당하는 것이다.
@@ -1251,11 +1256,11 @@ pub fn required_sections(cx: &Cancel, repo: &RepoRef, root: &Path) -> Result<Vec
 }
 
 /// 계획을 일감으로 만들기 전에 base에서 보는 것이다: 레포가 정한 필수 절과 계약 파일의 지금 내용.
-pub fn plan_base(
+pub fn plan_base<'p>(
     cx: &Cancel,
     repo: &RepoRef,
     root: &Path,
-    contracts: &[Contract],
+    contracts: impl IntoIterator<Item = &'p String>,
 ) -> Result<(Vec<String>, Contents)> {
     at_base(cx, repo, root, |peek| {
         let now = contents(cx, &peek.dir, "HEAD", contracts)?;
@@ -1263,10 +1268,27 @@ pub fn plan_base(
     })
 }
 
-/// clone의 `rev` 커밋에 있는 계약 파일의 지금 내용이다. 일반 파일이 아니면 없는 것이다.
-fn contents(cx: &Cancel, clone: &Path, rev: &str, contracts: &[Contract]) -> Result<Contents> {
+/// 지금 base에 있는 파일의 내용이다.
+pub fn base_contents(
+    cx: &Cancel,
+    repo: &RepoRef,
+    root: &Path,
+    paths: &BTreeSet<String>,
+) -> Result<Contents> {
+    at_base(cx, repo, root, |peek| {
+        contents(cx, &peek.dir, "HEAD", paths)
+    })
+}
+
+/// clone의 `rev` 커밋에 있는 파일의 내용이다. 일반 파일이 아니면 없는 것이다.
+fn contents<'p>(
+    cx: &Cancel,
+    clone: &Path,
+    rev: &str,
+    paths: impl IntoIterator<Item = &'p String>,
+) -> Result<Contents> {
     let mut found = Contents::new();
-    for Contract { path, .. } in contracts {
+    for path in paths {
         if !is_plain_file(cx, clone, rev, path)? {
             continue;
         }

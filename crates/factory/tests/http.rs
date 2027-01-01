@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used)] // 테스트가 부르는 도움 함수에서도 바로 실패시킨다
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
@@ -25,6 +25,7 @@ use factory::judge::hidden::sanitize;
 use factory::judge::markup::to_markdown;
 use factory::judge::outgoing::{Masked, Masker, Secrets};
 use factory::judge::planned::Stage;
+use factory::judge::taskplan::Contents;
 use factory::judge::{spec, taskplan};
 use factory::pipeline::{apply, plan_standings, PlanDeps};
 use factory::roles::{
@@ -898,7 +899,8 @@ fn a_cut_plan_never_opens_an_issue_twice() {
                 notes,
                 now,
             };
-            plan_standings(&Cancel::new(), &deps, &plan, &[]).unwrap()
+            let base = |_: &BTreeSet<String>| Ok(Contents::new());
+            plan_standings(&Cancel::new(), &deps, &plan, &[], &base).unwrap()
         };
         assert!(seen.iter().all(|s| s.stage == Stage::Draft), "{case}");
         assert!(

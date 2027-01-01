@@ -1,6 +1,6 @@
 //! 계획의 일감과 창구의 일감을 잇는 판정. 계획에서 일감 글을 짓고, 창구가 준 일감에서 계획의 것을 찾는다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use gocompat::gofmt::quote;
@@ -10,7 +10,7 @@ use super::blocks::prose_lines;
 use super::paths::is_one_file;
 use super::re;
 use super::spec::{allowed_paths, criteria, spec_problem, visible};
-use super::taskplan::{Contract, Plan, PlannedTask};
+use super::taskplan::{Contents, Contract, Plan, PlannedTask};
 use crate::core::{Status, Task};
 
 /// 본문에서 어느 계획의 어느 일감인지 알리는 줄이다. `mark`가 쓴다.
@@ -235,14 +235,34 @@ pub struct Standing {
     pub waits: Vec<String>,
     /// 창구의 일감이 계획과 다르면 그 키
     pub differs: Vec<&'static str>,
+    /// 고정한 때와 지금 base의 내용이 다른 계약 파일. 있으면 사람이 이 일감을 다시 봐야 한다
+    pub changed: Vec<String>,
     pub run: Option<LastRun>,
 }
 
-/// 창구의 일감과 저널의 실행에서 계획의 일감마다 지금을 셈한다. 계획에 적힌 차례다.
+/// 일감 하나가 지켜야 하는 계약이다. 계획의 것과 일감에 적힌 것이 다르면 둘 다 본다.
+fn pins(plan: &Plan, task: Option<&Task>) -> Vec<Contract> {
+    // 읽지 못하는 계약 줄은 `differences`가 알린다
+    let written = task.and_then(|t| contracts(&visible(t).body).ok());
+    let planned = plan.contracts.iter().cloned();
+    planned.chain(written.unwrap_or_default()).collect()
+}
+
+/// 계획의 일감들이 고정한 계약 파일의 경로다. `standings`에 줄 지금 내용을 읽을 파일이다.
+pub fn pinned_paths(plan: &Plan, tasks: &[Task]) -> Result<BTreeSet<String>, Vec<String>> {
+    let found = find(plan, tasks)?;
+    let tasks = found.into_values().map(Some).chain([None]);
+    let pins = tasks.flat_map(|t| pins(plan, t));
+    let pins = pins.filter(|c| c.sha256.is_some());
+    Ok(pins.map(|c| c.path).collect())
+}
+
+/// 창구의 일감, 저널의 실행, base의 계약 파일에서 계획의 일감마다 지금을 셈한다. 계획에 적힌 차례다.
 pub fn standings(
     plan: &Plan,
     tasks: &[Task],
     runs: &[LastRun],
+    base: &Contents,
 ) -> Result<Vec<Standing>, Vec<String>> {
     let found = find(plan, tasks)?;
     let ids: BTreeMap<&str, String> = found.iter().map(|(id, t)| (*id, t.id.clone())).collect();
@@ -252,6 +272,8 @@ pub fn standings(
         let run = task.and_then(|t| runs.iter().find(|r| r.task == t.id));
         let waits = planned.blocked_by.iter().filter(|id| !done(id));
         let waits: Vec<String> = waits.cloned().collect();
+        let pins = pins(plan, task).into_iter();
+        let changed: BTreeSet<String> = pins.filter(|c| c.changed(base)).map(|c| c.path).collect();
         Standing {
             id: planned.id.clone(),
             title: planned.title.clone(),
@@ -261,6 +283,7 @@ pub fn standings(
             differs: task.map_or_else(Vec::new, |t| {
                 differences(plan, planned, &blocked_by(planned, &ids), t)
             }),
+            changed: changed.into_iter().collect(),
             run: run.cloned(),
         }
     };

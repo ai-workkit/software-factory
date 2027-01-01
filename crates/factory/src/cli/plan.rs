@@ -1,5 +1,6 @@
 //! `plan check`, `plan apply`, `plan status`. 계획 파일을 읽어 문제를 모두 보이고, 문제가 없는 계획의 일감을 창구에 draft로 만들고, 그 일감들의 지금을 보인다.
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 
@@ -7,7 +8,7 @@ use super::status::read_journal;
 use super::{print, Command, Ended, Failure, Project};
 use crate::io::host;
 use crate::io::state::PlanNotes;
-use crate::io::workspace::{plan_base, RepoRef};
+use crate::io::workspace::{base_contents, plan_base};
 use crate::judge::outgoing::{Masked, Masker};
 use crate::judge::planned::{tally, LastRun, Standing};
 use crate::judge::taskplan::{self, Plan};
@@ -80,12 +81,9 @@ impl Project {
         host::make_state_dir(&state).map_err(|e| e.to_string())?;
         let _held = host::lock(&state).map_err(|e| e.to_string())?;
 
-        let repo = RepoRef {
-            url: self.config.repo.url.clone(),
-            base: self.config.repo.base.clone(),
-            commit: self.config.workspace_commit.clone(),
-        };
-        let base = plan_base(cx, &repo, &state.join("work"), &plan.contracts);
+        let repo = self.repo_ref();
+        let paths = plan.contracts.iter().map(|c| &c.path);
+        let base = plan_base(cx, &repo, &state.join("work"), paths);
         let (required, now) = base.map_err(|e| e.to_string())?;
         let contracts = plan.contracts.iter();
         let problems = contracts.filter_map(|c| c.problem(&now, &repo.base));
@@ -118,7 +116,14 @@ impl Project {
         let deps = self.plan_deps(self.planner(tracker.planner())?, id);
         let runs = read_journal(&self.journal(), |r| r.latest())?;
         let runs: Vec<LastRun> = runs.into_iter().map(last_run).collect();
-        match plan_standings(cx, &deps, &plan, &runs) {
+        let repo = self.repo_ref();
+        // 상태 폴더를 만들지 않게 임시 폴더에 받는다
+        let base = |paths: &BTreeSet<String>| {
+            host::in_temp_dir("factory-base-", |dir| {
+                base_contents(cx, &repo, dir, paths).map_err(|e| e.to_string())
+            })
+        };
+        match plan_standings(cx, &deps, &plan, &runs, &base) {
             Ok(all) => self.print_lines(out, &status_lines(&all)),
             Err(problems) => {
                 self.print_masked(out, &problems)?;
@@ -179,7 +184,12 @@ fn status_lines(all: &[Standing]) -> Vec<String> {
         .iter()
         .map(|(stage, n)| format!("{} {n}", stage.name()))
         .collect();
-    let mut out = vec![format!("일감 {}개: {}", all.len(), counts.join(", "))];
+    let mut first = format!("일감 {}개: {}", all.len(), counts.join(", "));
+    let changed = all.iter().filter(|one| !one.changed.is_empty()).count();
+    if changed > 0 {
+        first += &format!("\t계약이 바뀜 {changed}");
+    }
+    let mut out = vec![first];
     out.extend(all.iter().map(status_line));
     out
 }
@@ -200,6 +210,7 @@ fn status_line(one: &Standing) -> String {
     );
     for (what, list) in [
         ("기다림", one.waits.join(", ")),
+        ("계약이 바뀜", one.changed.join(", ")),
         ("계획과 다름", one.differs.join(", ")),
     ] {
         if !list.is_empty() {

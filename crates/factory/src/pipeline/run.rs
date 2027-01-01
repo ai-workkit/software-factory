@@ -711,7 +711,7 @@ impl<'a> Making<'a> {
     /// 계획이 고정한 계약이 base에서 달라졌으면 멈춘다. 에이전트가 보는 것은 작업 브랜치의 파일이라 그것도 본다.
     fn check_contracts(&self, ws: &Workspace, contracts: &[Contract]) -> Result<(), Exit> {
         for (rev, name) in [(&*ws.base_sha, &ws.base), ("HEAD", &ws.branch)] {
-            let now = ws.contents(self.cx, rev, contracts)?;
+            let now = ws.contents(self.cx, rev, contracts.iter().map(|c| &c.path))?;
             let changed = contracts.iter().filter_map(|c| c.problem(&now, name));
             let changed: Vec<String> = changed.collect();
             if !changed.is_empty() {
