@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../../docs/schema/plan.schema.json
+# 어느 일감도 맡지 않은 요구사항: R2
+version: 1
+requirements:
+  - {id: R1, text: 로그인할 수 있다}
+  - {id: R2, text: 다섯 번 틀리면 잠긴다}
+tasks:
+  - id: login-api
+    title: 로그인 API
+    requirements: [R1]
+    acceptance_criteria: [맞는 비밀번호로 부르면 200이 온다]
+    allowed_paths: [internal/login/]

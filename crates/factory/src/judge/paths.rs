@@ -112,6 +112,57 @@ pub fn check_rule(rule: &str) -> Result<(), RuleError> {
     Rule::parse(rule).map(|_| ())
 }
 
+/// 저장소 안 파일 하나의 상대 경로인지다. glob 글자, `.`과 `..` 단계, 끝의 `/`, git의 `rev:path` 꼴을 받지 않는다.
+pub fn is_one_file(path: &str) -> bool {
+    let odd = ['\n', ':', '*', '?', '[', ']', '\\'];
+    !path.contains(odd) && !path.ends_with('/') && check_rule(path).is_ok()
+}
+
+/// 고쳐도 되는 경로의 규칙 둘이 함께 허용하는 파일이 있을 수 있는지다. 허용하는 뜻은 `outside`와 같다.
+/// 없는 것이 확실할 때만 거짓이다.
+pub fn overlap(a: &str, b: &str) -> Result<bool, RuleError> {
+    let steps = |rule: &str| {
+        let Rule { mut steps, folder } = Rule::parse(rule)?;
+        if folder {
+            steps.push("**".to_string());
+        }
+        Ok(steps)
+    };
+    let (a, b) = (steps(a)?, steps(b)?);
+    // `meet[i][j]`는 `a`의 i번째와 `b`의 j번째 단계부터 끝까지가 만날 수 있는지다
+    let mut meet = vec![vec![false; b.len() + 1]; a.len() + 1];
+    for i in (0..=a.len()).rev() {
+        for j in (0..=b.len()).rev() {
+            let (x, y) = (a.get(i), b.get(j));
+            let any = |step: Option<&String>| step.is_some_and(|s| s == "**");
+            meet[i][j] = match (x, y) {
+                (None, None) => true,
+                _ if any(x) => meet[i + 1][j] || (y.is_some() && meet[i][j + 1]),
+                _ if any(y) => meet[i][j + 1] || (x.is_some() && meet[i + 1][j]),
+                (Some(x), Some(y)) => meet[i + 1][j + 1] && steps_may_meet(x, y),
+                _ => false,
+            };
+        }
+    }
+    Ok(meet[0][0])
+}
+
+/// 단계 둘이 같은 이름에 맞을 수 있는지다. 둘 다 glob이면 양 끝의 글자가 어긋날 때만 아니라고 답한다.
+fn steps_may_meet(a: &str, b: &str) -> bool {
+    const GLOB: [char; 5] = ['*', '?', '[', ']', '\\'];
+    match (a.contains(GLOB), b.contains(GLOB)) {
+        (false, _) => glob::matches(b, a) == Ok(true),
+        (_, false) => glob::matches(a, b) == Ok(true),
+        _ => {
+            let head = |s: &str| s.split(GLOB).next().unwrap_or_default().to_string();
+            let tail = |s: &str| s.rsplit(GLOB).next().unwrap_or_default().to_string();
+            let (heads, tails) = ((head(a), head(b)), (tail(a), tail(b)));
+            (heads.0.starts_with(&heads.1) || heads.1.starts_with(&heads.0))
+                && (tails.0.ends_with(&tails.1) || tails.1.ends_with(&tails.0))
+        }
+    }
+}
+
 /// `files` 가운데 어느 규칙에든 맞는 것. 보호 경로, 테스트를 요구하는 경로, 점검의 경로가 이 판정을 쓴다.
 /// 규칙이 파일을 담은 폴더에 맞으면 그 아래 파일도 맞는다(`app`은 `app/z.go`에도 맞는다).
 /// `/`로 끝나는 규칙은 그 이름 자체(폴더 자리에 놓은 심볼릭 링크나 파일)에도 맞는다.

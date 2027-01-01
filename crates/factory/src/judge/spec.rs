@@ -100,7 +100,7 @@ pub fn spec_problem(body: &str, required: &[String]) -> Option<String> {
     if criteria.items.is_empty() {
         return Some("`## 완료 조건` 절에 항목이 없습니다.".to_string());
     }
-    if let Some(item) = criteria.items.iter().find(|c| UNDECIDED.is_match(c)) {
+    if let Some(item) = criteria.items.iter().find(|c| undecided(c)) {
         return Some(format!("완료 조건에 미정 표시가 남아 있습니다: {item}"));
     }
     if let Some(problem) = allowed_path_problem(body) {
@@ -111,6 +111,11 @@ pub fn spec_problem(body: &str, required: &[String]) -> Option<String> {
         !criteria.titles.iter().any(|t| t.contains(&want))
     })?;
     Some(format!("설명에 `## {missing}` 절이 없습니다."))
+}
+
+/// 완료 조건 항목에 미정 표시가 남아 있는지다.
+pub(super) fn undecided(item: &str) -> bool {
+    UNDECIDED.is_match(item)
 }
 
 /// 일감 설명의 완료 조건 항목이다. `spec_problem`이 보는 항목과 같다. 절이 없으면 비어 있다.
@@ -214,7 +219,7 @@ pub(super) fn scope_of<S: AsRef<str>>(
 }
 
 /// 값이 경로 패턴일 수 없는 까닭이다. 패턴의 문법은 보지 않는다. 문법이 틀린 패턴은 아무것도 허용하지 않는다.
-fn pattern_problem(value: &str) -> Option<String> {
+pub(super) fn pattern_problem(value: &str) -> Option<String> {
     if value.is_empty() {
         Some("빈 값".to_string())
     } else if value.contains(char::is_control) {

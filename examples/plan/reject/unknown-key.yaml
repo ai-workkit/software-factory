@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../../docs/schema/plan.schema.json
+# 모르는 키: blocked_by를 depends_on으로 적음
+version: 1
+requirements:
+  - {id: R1, text: 로그인할 수 있다}
+tasks:
+  - id: password-hash
+    title: 비밀번호 해시
+    acceptance_criteria: [틀린 비밀번호는 맞지 않는다]
+    allowed_paths: [internal/password/]
+  - id: login-api
+    title: 로그인 API
+    depends_on: [password-hash]
+    requirements: [R1]
+    acceptance_criteria: [맞는 비밀번호로 부르면 200이 온다]
+    allowed_paths: [internal/login/]

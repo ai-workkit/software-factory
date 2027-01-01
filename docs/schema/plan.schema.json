@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "software-factory 계획 파일",
+  "description": "factory plan check가 읽는 파일의 모양, 판 1. 일감 사이의 규칙(의존, 순환, 겹치는 범위)은 여기에 없고 명령이 본다. 설명은 docs/design/plan.md",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "requirements", "tasks"],
+  "properties": {
+    "version": {
+      "description": "이 형식의 판",
+      "const": 1
+    },
+    "requirements": {
+      "description": "계획이 채워야 하는 것. 하나마다 맡은 일감이 있어야 한다",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "text"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "text": { "$ref": "#/$defs/line" }
+        }
+      }
+    },
+    "contracts": {
+      "description": "일감들이 함께 보고 아무도 고치지 않는 파일(OpenAPI, DB 스키마). 사람이 먼저 정한다",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path"],
+        "properties": {
+          "path": {
+            "description": "대상 레포 맨 위에서부터의 파일 하나. glob과 폴더는 안 된다",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "tasks": {
+      "description": "일감 하나는 따로 검증할 수 있는 가장 작은 것이다",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "acceptance_criteria", "allowed_paths"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "title": { "$ref": "#/$defs/line" },
+          "body": {
+            "description": "일감 설명(Markdown). 완료 조건과 고쳐도 되는 경로는 여기가 아니라 아래 키에 적는다",
+            "type": "string"
+          },
+          "blocked_by": {
+            "description": "먼저 끝나야 하는 일감의 id. 이 계획 안의 것만 적는다",
+            "type": "array",
+            "items": { "$ref": "#/$defs/id" }
+          },
+          "requirements": {
+            "description": "이 일감이 맡는 요구사항의 id",
+            "type": "array",
+            "items": { "$ref": "#/$defs/id" }
+          },
+          "acceptance_criteria": {
+            "description": "완료 조건. 미정, TBD, TODO가 남아 있으면 안 된다",
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/line" }
+          },
+          "allowed_paths": {
+            "description": "고쳐도 되는 경로. 규칙은 SPEC.md 2절의 「범위 검사의 패턴」과 같다",
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$"
+    },
+    "line": {
+      "description": "비어 있지 않은 한 줄",
+      "type": "string",
+      "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
+    }
+  }
+}

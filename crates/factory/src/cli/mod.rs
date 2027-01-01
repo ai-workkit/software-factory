@@ -9,6 +9,7 @@ mod doctor;
 mod extract;
 mod findings;
 mod init;
+mod plan;
 mod replay;
 mod status;
 
@@ -71,6 +72,7 @@ const USAGE: &str =
   replay run -label <이름> [-cases 폴더] [-n 횟수] [-split dev|test] [-only 이름,이름] [-control] [-out CSV] [-work 폴더]   고정해 둔 일감(사례)을 -c의 설정으로 다시 돌려 결과를 CSV에 덧붙인다. 끝난 칸은 건너뛴다 (실제 일감 창구에는 닿지 않는다)
   replay compare -a <기준> -b <후보> [-split dev|test] [-alpha 유의 수준] <결과 CSV>      두 설정(이름표나 정체의 앞부분)의 성공 수, 거짓 성공, 시도 수, 비용, Fisher 정확 검정. 후보가 유의하게 나쁘면 3으로 끝난다
   replay extract [-out 폴더] [-since 7d|4w|2026-12-01]   사람이 수정을 요청했거나 병합 없이 닫은 팩토리 PR을 사례 초안으로 꺼낸다 (저널, PR, 일감은 읽기만)
+  plan check <계획 파일>   여러 일감으로 나눈 계획 파일을 검사한다. 문제를 모두 찍고 하나라도 있으면 1로 끝난다 (읽기만, -c, -C와 무관)
   doctor      일감을 돌리기 전에 갖춰야 할 것(docker, 이미지, 환경변수, 대상 레포, 일감 창구, 에이전트 명령, 작업 폴더 쓰기, 대상 레포의 준비·검증·점검 명령이 부르는 도구)을 확인 (읽기만)
   version          빌드한 커밋 (-c, -C와 무관)
 
@@ -229,6 +231,9 @@ fn run_command() -> Result<(), Failure> {
     if parsed.arg(0) == "init" {
         listen()?;
         return init::command(&cx, &parsed.args[1..], &mut io::stdout(), &masker);
+    }
+    if parsed.arg(0) == "plan" {
+        return plan::command(&parsed.args[1..], &mut io::stdout(), &masker);
     }
     if parsed.arg(0) == "replay" {
         if !folder.is_empty() {

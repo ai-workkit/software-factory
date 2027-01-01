@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../../docs/schema/plan.schema.json
+# 겹치는 쓰기 범위: 서로 기다리지 않는 두 일감이 internal/login/limit.go를 모두 고칠 수 있음
+version: 1
+requirements:
+  - {id: R1, text: 로그인할 수 있다}
+  - {id: R2, text: 다섯 번 틀리면 잠긴다}
+tasks:
+  - id: login-api
+    title: 로그인 API
+    requirements: [R1]
+    acceptance_criteria: [맞는 비밀번호로 부르면 200이 온다]
+    allowed_paths: [internal/login/]
+  - id: login-limit
+    title: 로그인 시도 제한
+    requirements: [R2]
+    acceptance_criteria: [여섯 번째 시도는 비밀번호가 맞아도 429를 받는다]
+    allowed_paths: ["internal/*/limit.go"]
