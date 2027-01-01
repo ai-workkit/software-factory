@@ -19,6 +19,7 @@ const VERSION: i64 = 1;
 
 /// 창구의 일감과 잇는 표시에 그대로 들어갈 수 있는 글자만 받는다.
 static ID: LazyLock<Regex> = LazyLock::new(|| re("^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$"));
+static SHA256: LazyLock<Regex> = LazyLock::new(|| re("^[0-9a-f]{64}$"));
 
 const ID_SHAPE: &str = "영어, 숫자, -, _로 60자까지이고 첫 글자는 영어나 숫자";
 
@@ -27,9 +28,54 @@ pub struct Plan {
     /// 창구의 일감이 어느 계획의 것인지 가르는 이름. 일감으로 만들 때는 있어야 한다
     pub id: Option<String>,
     pub requirements: Vec<Requirement>,
-    /// 일감들이 함께 보고 아무도 고치지 않는 파일의 경로
-    pub contracts: Vec<String>,
+    pub contracts: Vec<Contract>,
     pub tasks: Vec<PlannedTask>,
+}
+
+/// 일감들이 함께 보고 아무도 고치지 않는 파일이다.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contract {
+    /// 저장소 맨 위에서부터의 파일 하나
+    pub path: String,
+    /// 계획을 정한 때의 내용. 일감으로 만들 때는 있어야 한다
+    pub sha256: Option<String>,
+}
+
+/// 파일의 경로마다 지금 내용의 SHA-256이다. 파일이 없으면 빠진다.
+pub type Contents = BTreeMap<String, String>;
+
+impl Contract {
+    /// 지금 내용이 고정한 값과 다른지다. 고정하지 않은 계약은 견줄 값이 없다.
+    pub fn changed(&self, now: &Contents) -> bool {
+        let pin = self.sha256.as_ref();
+        pin.is_some_and(|pin| now.get(&self.path) != Some(pin))
+    }
+
+    /// 이 계약으로 일감을 만들거나 돌리면 안 되는 까닭이다. `at`은 `now`를 읽은 브랜치다.
+    pub fn problem(&self, now: &Contents, at: &str) -> Option<String> {
+        let path = quote(&self.path);
+        let Some(found) = now.get(&self.path) else {
+            return Some(format!("계약 파일이 {at}에 없습니다: {path}"));
+        };
+        let Some(pin) = &self.sha256 else {
+            return Some(format!(
+                "계약 파일 {path}에 sha256이 없습니다 ({at}의 지금 값 {found})"
+            ));
+        };
+        self.changed(now).then(|| {
+            format!(
+                "계약 파일 {path}이 고정한 값과 다릅니다 (고정한 값 {pin}, {at}의 지금 값 {found})"
+            )
+        })
+    }
+
+    fn decode(d: &mut Decoder, n: &Node) -> Option<Contract> {
+        let set = |c: &mut Contract, d: &mut Decoder, key: &str, v: &Node| match key {
+            "path" => c.path = d.string(v).unwrap_or_default(),
+            _ => c.sha256 = d.string(v),
+        };
+        item(d, n, "plan.contract", &["path", "sha256"], set)
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -106,11 +152,7 @@ impl Plan {
                 plan.requirements = list.unwrap_or_default();
             }
             "contracts" => {
-                let list = d.struct_list(v, "[]plan.contract", |d, n| {
-                    item(d, n, "plan.contract", &["path"], |path, d, _, v| {
-                        *path = d.string(v).unwrap_or_default();
-                    })
-                });
+                let list = d.struct_list(v, "[]plan.contract", Contract::decode);
                 plan.contracts = list.unwrap_or_default();
             }
             _ => {
@@ -159,9 +201,16 @@ impl Plan {
             }
         }
         let requirements = ids("요구사항", self.requirements.iter().map(|r| &r.id), out);
-        for path in self.contracts.iter().filter(|p| !is_one_file(p)) {
-            let path = quote(path);
-            out.push(format!("계약 파일은 저장소 안 파일 하나의 상대 경로여야 합니다 (glob 글자, . .. 단계 없이): {path}"));
+        for Contract { path, sha256 } in &self.contracts {
+            let shown = quote(path);
+            if !is_one_file(path) {
+                out.push(format!("계약 파일은 저장소 안 파일 하나의 상대 경로여야 합니다 (glob 글자, . .. 단계 없이): {shown}"));
+            }
+            if sha256.as_ref().is_some_and(|pin| !SHA256.is_match(pin)) {
+                out.push(format!(
+                    "계약 파일의 sha256은 소문자 16진수 64자여야 합니다: {shown}"
+                ));
+            }
         }
         let tasks = ids("일감", self.tasks.iter().map(|t| &t.id), out);
         for (i, task) in self.tasks.iter().enumerate() {
@@ -186,7 +235,8 @@ impl Plan {
                     ));
                 }
             }
-            for path in self.contracts.iter().filter(|p| task.may_write(p)) {
+            let paths = self.contracts.iter().map(|c| &c.path);
+            for path in paths.filter(|p| task.may_write(p)) {
                 let path = quote(path);
                 out.push(format!(
                     "{who}의 고쳐도 되는 경로에 계약 파일이 들어 있습니다: {path}"

@@ -13,7 +13,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 
 /// 거절하는 예제와 그 까닭. 예제 하나는 한 가지만 틀리다. 셋째는 JSON Schema도 거절하는지다.
-const REJECTED: [(&str, &str, bool); 8] = [
+const REJECTED: [(&str, &str, bool); 9] = [
     (
         "unknown-key",
         "line 13: field depends_on not found in type plan.task",
@@ -53,6 +53,11 @@ const REJECTED: [(&str, &str, bool); 8] = [
         "contract-in-scope",
         "일감 \"login-api\"의 고쳐도 되는 경로에 계약 파일이 들어 있습니다: \"api/login.yaml\"",
         false,
+    ),
+    (
+        "bad-contract-hash",
+        "계약 파일의 sha256은 소문자 16진수 64자여야 합니다: \"api/login.yaml\"",
+        true,
     ),
 ];
 
@@ -355,6 +360,8 @@ fn the_schema_and_the_command_agree_on_values() {
         ("/tasks", json!([])),
         ("/requirements/0/text", json!("  ")),
         ("/contracts/0/path", json!("")),
+        ("/contracts/0/sha256", json!("")),
+        ("/contracts/0/sha256", json!("F".repeat(64))),
         ("/tasks/3/id", json!(long)),
         ("/tasks/3/id", json!("-a")),
         ("/tasks/3/title", json!("두\n줄")),

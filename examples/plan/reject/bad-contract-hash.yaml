@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../../../docs/schema/plan.schema.json
+# 계약 파일의 sha256을 줄여 적은 계획: 64자가 아니면 어느 내용과도 견줄 수 없음
+version: 1
+requirements:
+  - {id: R1, text: 로그인할 수 있다}
+contracts:
+  - {path: api/login.yaml, sha256: f39db8e8}
+tasks:
+  - id: login-api
+    title: 로그인 API
+    requirements: [R1]
+    acceptance_criteria: [맞는 비밀번호로 부르면 200이 온다]
+    allowed_paths: [internal/login/]

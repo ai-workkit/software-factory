@@ -40,6 +40,11 @@
             "description": "대상 레포 맨 위에서부터의 파일 하나. glob과 폴더는 안 된다",
             "type": "string",
             "minLength": 1
+          },
+          "sha256": {
+            "description": "계획을 정한 때의 파일 내용(shasum -a 256). 일감으로 만들 때(plan apply) 있어야 한다",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           }
         }
       }

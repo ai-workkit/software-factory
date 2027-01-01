@@ -40,6 +40,7 @@ use factory::roles::{
 use gocompat::gofmt::duration;
 use jiff::Timestamp;
 use serde_json::{json, Value as Json};
+use sha2::{Digest, Sha256};
 
 // --- 틀 ---
 
@@ -1561,6 +1562,178 @@ fn a_bad_allowed_path_stops_before_the_agent() {
     let r = polled(&d).remove("T-1").unwrap();
     assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
     assert_eq!(lab.end(), ["published||1", "blocked|blocked|0"]);
+}
+
+// --- 계획의 일감 ---
+
+const CONTRACT: &[u8] = b"openapi: 3.1.0\n";
+
+fn sha(raw: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(raw))
+}
+
+/// 계약 `api.yaml`을 `pin`으로 고정한 계획의 일감이다.
+fn pinned(pin: &str) -> String {
+    format!("{BODY}\n## 계획\n\n- 계획 `login`의 일감 `api`\n- 계약 `api.yaml`의 SHA-256 `{pin}`\n")
+}
+
+/// 계약 파일이 base에 있는 레포다.
+fn contract_lab() -> Lab {
+    let text = std::str::from_utf8(CONTRACT).unwrap();
+    Lab::new(&[(".factory.yaml", VERIFY), ("api.yaml", text)])
+}
+
+/// base의 계약을 바꾼다. `None`이면 지운다.
+fn change_contract(lab: &Lab, raw: Option<&[u8]>) {
+    let source = lab.dir.0.join("source");
+    match raw {
+        Some(raw) => fs::write(source.join("api.yaml"), raw).unwrap(),
+        None => fs::remove_file(source.join("api.yaml")).unwrap(),
+    }
+    git(&source, &["add", "-A"]);
+    git(&source, &["commit", "--quiet", "-m", "계약"]);
+    git(&source, &["push", "--quiet", &lab.remote, "main"]);
+}
+
+/// 고정한 값은 파일의 바이트로 견준다. 끝의 줄바꿈 하나나 UTF-8이 아닌 글자도 다른 내용이다.
+#[test]
+fn a_changed_contract_stops_before_any_agent() {
+    let korean: &[u8] = b"-- \xc8\xb8\xbf\xf8\n";
+    for (base, pin, runs) in [
+        (Some(CONTRACT), CONTRACT, true),
+        (Some(korean), korean, true),
+        (Some(b"-- \xff\xff\xff\xff\n"), korean, false),
+        (Some(b"openapi: 3.1.0"), CONTRACT, false),
+        (Some(b"openapi: 3.1.0\n\n"), CONTRACT, false),
+        (None, CONTRACT, false),
+    ] {
+        let case = format!("{base:?} {pin:?}");
+        let lab = contract_lab();
+        if base != Some(CONTRACT) {
+            change_contract(&lab, base);
+        }
+        lab.edit(|t| t.body = pinned(&sha(pin)));
+        let agent = if runs { writes("ok\n") } else { no_agent() };
+        let mut d = lab.deps(&agent, &[]);
+        if runs {
+            ended(&d, Outcome::Published);
+            let prompt = &agent.prompts()[0];
+            assert!(prompt.contains(".gitattributes, api.yaml"), "{prompt}");
+            continue;
+        }
+        d.spec_checker = Some(no_agent());
+        let why = ended(&d, Outcome::Blocked);
+        let now = base.map_or("main에 없습니다".into(), sha);
+        assert!(why.contains(&now), "{case}: {why}");
+        assert!(why.contains("\"api.yaml\""), "{case}: {why}");
+        // 까닭이 저널에 남고 일감은 사람 차례가 된다
+        let told = lab.journal("SELECT outcome, cause, attempts, detail FROM runs");
+        assert_eq!(told, [format!("blocked|blocked|0|{why}")], "{case}");
+        assert_eq!(lab.steps(), ["accept 1"], "{case}");
+        assert_eq!(lab.status(), Status::InProgress, "{case}");
+    }
+}
+
+/// 재작업과 처음부터 다시 하는 실행도 지금 base의 계약을 본다.
+#[test]
+fn a_contract_changed_after_publishing_stops_the_rework() {
+    let lab = contract_lab();
+    lab.edit(|t| t.body = pinned(&sha(CONTRACT)));
+    let mut d = lab.deps(&writes("ok\n"), &[]);
+    published_then(&lab, &mut d, no_agent());
+    change_contract(&lab, Some(b"openapi: 3.2.0\n"));
+    let r = polled(&d).remove("T-1").unwrap();
+    assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
+
+    // 새 값으로 고정해도 올려 둔 브랜치에는 옛 계약이 있다. 에이전트가 그것을 보게 된다
+    lab.edit(|t| t.body = pinned(&sha(b"openapi: 3.2.0\n")));
+    lab.ask("고쳐 주세요");
+    let r = polled(&d).remove("T-1").unwrap();
+    assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
+    assert!(r.detail.as_str().contains("factory/T-1"), "{r:?}");
+
+    left_open(&lab, "");
+    lab.edit(|t| {
+        t.status = Status::InProgress;
+        t.body = pinned(&sha(CONTRACT));
+    });
+    let r = polled(&d).remove("T-1").unwrap();
+    assert_eq!(r.outcome, Some(Outcome::Blocked), "{r:?}");
+}
+
+/// 계약 파일은 그 일감의 보호 경로다. 고쳐도 되는 경로에 들어 있어도 막는다.
+#[test]
+fn a_task_cannot_change_its_contract() {
+    for scope in ["", "\n## 범위\n\n- 고쳐도 되는 경로: `**`\n"] {
+        for deleted in [false, true] {
+            let lab = contract_lab();
+            let mut body = pinned(&sha(CONTRACT));
+            body.insert_str(0, scope);
+            lab.edit(|t| t.body = body);
+            let d = lab.deps(
+                &Bot::new(move |_, dir, _, _| {
+                    write(dir.join("hello.txt"), "ok\n");
+                    match deleted {
+                        true => fs::remove_file(dir.join("api.yaml")).unwrap(),
+                        false => write(dir.join("api.yaml"), "openapi: 3.2.0\n"),
+                    }
+                    says("완료")
+                }),
+                &[],
+            );
+            let why = ended(&d, Outcome::Escalated);
+            assert!(why.contains("보호 경로를 바꿔서"), "{why}");
+            assert!(why.contains("`api.yaml`"), "{why}");
+            assert_eq!(lab.end(), ["escalated|protected_path|1"]);
+            assert!(!lab.pushed());
+        }
+    }
+}
+
+/// 고치다 만 줄을 없는 것으로 읽으면 고정이 풀린 채 돈다.
+#[test]
+fn a_contract_line_that_cannot_be_read_stops_before_the_agent() {
+    let pin = sha(CONTRACT);
+    let good = pinned(&pin);
+    for (from, to) in [
+        (pin.as_str(), "f39db8e8"),
+        ("의 SHA-256", ""),
+        ("- 계약 `api.yaml`", "* 계약 `api.yaml`"),
+        ("- 계약 `api.yaml`", "- 계약 api.yaml"),
+        ("`api.yaml`", "`../api.yaml`"),
+        ("`api.yaml`", "`*.yaml`"),
+    ] {
+        let bad = good.replace(from, to);
+        assert_ne!(bad, good, "{from}");
+        let lab = contract_lab();
+        lab.edit(|t| t.body.clone_from(&bad));
+        let mut d = lab.deps(&no_agent(), &[]);
+        let why = ended(&d, Outcome::Skipped);
+        assert!(why.contains("`## 계획` 절의 줄"), "{to}: {why}");
+        assert!(lab.end().is_empty(), "{to}");
+
+        // 관문을 지나지 않는 재작업
+        lab.edit(|t| t.body.clone_from(&good));
+        d.agent = writes("ok\n");
+        published_then(&lab, &mut d, no_agent());
+        lab.edit(|t| t.body.clone_from(&bad));
+        let r = polled(&d).remove("T-1").unwrap();
+        assert_eq!(r.outcome, Some(Outcome::Blocked), "{to}: {r:?}");
+    }
+}
+
+/// 계획의 표시가 없는 일감에서는 같은 모양의 글이 아무 뜻도 없다.
+#[test]
+fn a_task_without_a_plan_ignores_contract_lines() {
+    let lab = contract_lab();
+    let body = pinned("f39db8e8").replace("- 계획 `login`의 일감 `api`\n", "");
+    lab.edit(|t| t.body = body);
+    let agent = Bot::new(|_, dir, _, _| {
+        write(dir.join("hello.txt"), "ok\n");
+        write(dir.join("api.yaml"), "openapi: 3.2.0\n");
+        says("완료")
+    });
+    ended(&lab.deps(&agent, &[]), Outcome::Published);
 }
 
 /// 화면에 보이는 범위 절이 숨은 글과 함께 지워지면 범위 검사가 꺼진 채 돌지 않게 새 일감과 재작업을 모두 멈춘다.

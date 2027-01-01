@@ -7,14 +7,46 @@ use gocompat::gofmt::quote;
 use regex::Regex;
 
 use super::blocks::prose_lines;
+use super::paths::is_one_file;
 use super::re;
 use super::spec::{allowed_paths, criteria, spec_problem, visible};
-use super::taskplan::{Plan, PlannedTask};
+use super::taskplan::{Contract, Plan, PlannedTask};
 use crate::core::{Status, Task};
 
 /// 본문에서 어느 계획의 어느 일감인지 알리는 줄이다. `mark`가 쓴다.
 static MARK: LazyLock<Regex> =
     LazyLock::new(|| re("^- 계획 `([A-Za-z0-9_-]+)`의 일감 `([A-Za-z0-9_-]+)`$"));
+
+/// 그 아래에서 일감이 지킬 계약 파일을 알리는 줄이다. `contract_line`이 쓴다.
+static CONTRACT: LazyLock<Regex> =
+    LazyLock::new(|| re("^- 계약 `([^`]+)`의 SHA-256 `([0-9a-f]{64})`$"));
+/// 계약을 적으려던 줄이다.
+static CONTRACT_LIKE: LazyLock<Regex> = LazyLock::new(|| re("^[\t ]*[-*+][\t ]+계약[\t ]"));
+
+/// 고정하지 않은 계약은 적을 값이 없어 없음이다.
+fn contract_line(c: &Contract) -> Option<String> {
+    let pin = c.sha256.as_ref()?;
+    Some(format!("- 계약 `{}`의 SHA-256 `{pin}`\n", c.path))
+}
+
+/// 본문의 계획 표시 아래에 적힌 계약이다. 표시가 없으면 계획의 일감이 아니라서 비어 있다.
+/// 고치다 만 줄을 없는 것으로 읽으면 고정이 풀리므로 오류다.
+pub fn contracts(body: &str) -> Result<Vec<Contract>, String> {
+    let lines = prose_lines(body).map(str::trim_end);
+    let lines = lines.skip_while(|l| !MARK.is_match(l)).skip(1);
+    let read = |line: &str| {
+        let found = CONTRACT.captures(line)?;
+        let (path, pin) = (found.get(1)?.as_str(), found.get(2)?.as_str());
+        is_one_file(path).then(|| Contract {
+            path: path.into(),
+            sha256: Some(pin.into()),
+        })
+    };
+    let read = lines.filter(|l| CONTRACT_LIKE.is_match(l)).map(|line| {
+        read(line).ok_or_else(|| format!("일감의 `## 계획` 절의 줄을 읽지 못합니다: {line}"))
+    });
+    read.collect()
+}
 
 fn mark(plan: &str, task: &str) -> String {
     format!("- 계획 `{plan}`의 일감 `{task}`")
@@ -32,16 +64,17 @@ fn marks(body: &str) -> Vec<(&str, &str)> {
 }
 
 /// 만들 일감의 본문이다. 선행 일감은 창구마다 적는 법이 달라 넣지 않는다.
-pub fn body(plan: &str, task: &PlannedTask) -> String {
+pub fn body(plan: &Plan, task: &PlannedTask) -> String {
     let criteria: String = task
         .acceptance_criteria
         .iter()
         .map(|c| format!("- {c}\n"))
         .collect();
     let (head, paths) = (task.body.trim(), task.allowed_paths.join("`, `"));
-    let mark = mark(plan, &task.id);
+    let mark = mark(plan.id.as_deref().unwrap_or_default(), &task.id);
+    let contracts: String = plan.contracts.iter().filter_map(contract_line).collect();
     let sections = format!(
-        "## 완료 조건\n\n{criteria}\n## 범위\n\n- 고쳐도 되는 경로: `{paths}`\n\n## 계획\n\n{mark}\n"
+        "## 완료 조건\n\n{criteria}\n## 범위\n\n- 고쳐도 되는 경로: `{paths}`\n\n## 계획\n\n{mark}\n{contracts}"
     );
     if head.is_empty() {
         sections
@@ -52,18 +85,27 @@ pub fn body(plan: &str, task: &PlannedTask) -> String {
 
 /// 창구의 일감을 팩토리가 읽는 대로 읽었을 때 계획과 다른 것의 키다. `blocked_by`는 계획의 선행 일감의 창구 ID다.
 /// 사람이 고칠 수 있는 설명(`body`)은 견주지 않는다.
-pub fn differences(plan: &PlannedTask, blocked_by: &[String], task: &Task) -> Vec<&'static str> {
+pub fn differences(
+    plan: &Plan,
+    planned: &PlannedTask,
+    blocked_by: &[String],
+    task: &Task,
+) -> Vec<&'static str> {
     let read = visible(task);
     let checks = [
-        ("title", read.title == plan.title),
+        ("title", read.title == planned.title),
         ("blocked_by", read.blocked_by == blocked_by),
         (
             "acceptance_criteria",
-            criteria(&read.body) == plan.acceptance_criteria,
+            criteria(&read.body) == planned.acceptance_criteria,
         ),
         (
             "allowed_paths",
-            allowed_paths(&read.body) == plan.allowed_paths,
+            allowed_paths(&read.body) == planned.allowed_paths,
+        ),
+        (
+            "contracts",
+            contracts(&read.body).is_ok_and(|c| c == plan.contracts),
         ),
     ];
     let wrong = checks.into_iter().filter(|(_, same)| !same);
@@ -79,25 +121,26 @@ pub fn blocked_by(task: &PlannedTask, ids: &BTreeMap<&str, String>) -> Vec<Strin
 /// 만들 일감(`draft`)을 창구가 읽을 모양으로 받아, 만들면 안 되는 까닭을 모두 찾는다.
 /// `required`는 대상 레포가 정한 절 제목이다.
 pub fn draft_problems(
-    id: &str,
-    plan: &PlannedTask,
+    plan: &Plan,
+    planned: &PlannedTask,
     blocked_by: &[String],
     draft: &Task,
     required: &[String],
 ) -> Vec<String> {
-    let who = format!("일감 {}", quote(&plan.id));
+    let who = format!("일감 {}", quote(&planned.id));
     let mut out = Vec::new();
     if draft.status != Status::Draft {
         let status = draft.status.as_str();
         out.push(format!("{who}: 만들면 draft가 아니라 {status}가 됩니다"));
     }
-    for key in differences(plan, blocked_by, draft) {
+    for key in differences(plan, planned, blocked_by, draft) {
         out.push(format!(
             "{who}: 만든 일감을 다시 읽으면 {key}가 계획과 다릅니다"
         ));
     }
     let read = visible(draft);
-    if marks(&read.body) != [(id, plan.id.as_str())] {
+    let id = plan.id.as_deref().unwrap_or_default();
+    if marks(&read.body) != [(id, planned.id.as_str())] {
         out.push(format!("{who}: 만든 일감에서 계획의 표시를 읽지 못합니다"));
     }
     if let Some(why) = spec_problem(&read.body, required) {
@@ -216,7 +259,7 @@ pub fn standings(
             task: task.cloned(),
             waits,
             differs: task.map_or_else(Vec::new, |t| {
-                differences(planned, &blocked_by(planned, &ids), t)
+                differences(plan, planned, &blocked_by(planned, &ids), t)
             }),
             run: run.cloned(),
         }

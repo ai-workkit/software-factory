@@ -33,11 +33,13 @@ use crate::judge::mutants::Tool;
 use crate::judge::outgoing::{context_note, Masked};
 use crate::judge::paths::{inside, outside, Rules, CONFIG_PATH};
 use crate::judge::plan::{judge_shadow, ShadowInput, ShadowVerdict};
+use crate::judge::planned::contracts;
 use crate::judge::prompt::{self, Implement, ReviewInput, SECURITY_MARK};
 use crate::judge::spec::{
     allowed_path_problem, allowed_paths, allows_test_deletion, criteria, spec_problem,
     stops_before_agent, visible,
 };
+use crate::judge::taskplan::Contract;
 use crate::roles::{Agent, AgentError, Cancel, Context, Phase, Stop};
 
 /// 사람과 지시에 보이는 명령 출력의 끝. 바이트
@@ -89,6 +91,9 @@ pub fn run(cx: &Cancel, d: &Deps, id: &str) -> Result<RunResult, RunError> {
         if let Some(problem) = spec_problem(&task.body, &d.required_sections(cx, &task)) {
             return refuse(Outcome::Skipped, HEAD_SKIPPED, problem);
         }
+    }
+    if let Err(problem) = contracts(&task.body) {
+        return refuse(Outcome::Skipped, HEAD_SKIPPED, problem);
     }
     let waiting = d.unfinished_blockers(cx, &task)?;
     if !waiting.is_empty() {
@@ -607,7 +612,9 @@ impl<'a> Making<'a> {
             let why = "버전 올리기 일감은 수정 요청과 CI 실패를 스스로 반영하지 않습니다. 검토 요청의 브랜치를 사람이 고치거나 닫아 주세요.";
             return Err(Exit::blocked(why.into()));
         }
-        self.prepare()?;
+        // 새 일감은 앞의 관문이 먼저 거른다. 재작업과 처음부터 다시 하는 실행은 그 관문을 지나지 않는다
+        let contracts = contracts(&self.task.body).map_err(Exit::blocked)?;
+        self.prepare(&contracts)?;
         let context = self.context()?;
         let mut last: Option<Retry> = None;
         // 고치는 내용이 정해져 있어 다시 해도 같다
@@ -631,8 +638,8 @@ impl<'a> Making<'a> {
         Err(Exit::escalated(cause, detail))
     }
 
-    /// 작업 폴더를 만들고 명세 검사, 준비 명령, 기준선 검증을 지난다.
-    fn prepare(&mut self) -> Result<(), Exit> {
+    /// 작업 폴더를 만들고 계약 파일, 명세 검사, 준비 명령, 기준선 검증을 지난다.
+    fn prepare(&mut self, contracts: &[Contract]) -> Result<(), Exit> {
         let d = self.d;
         let runner = d.runner.as_ref();
         let id = &self.task.id;
@@ -667,6 +674,9 @@ impl<'a> Making<'a> {
         if let Err(e) = wrote {
             d.log.line(&format!("저널에 버전을 적지 못함: {e}"));
         }
+        self.check_contracts(&ws, contracts)?;
+        ws.protected
+            .extend(contracts.iter().map(|c| c.path.clone()));
         // 빈 명세에 준비와 기준선 검증 시간을 쓰지 않게 준비 전에 본다
         // 처음부터 다시 하는 실행은 관문을 지나지 않으므로 읽지 못한 허용 경로는 명세 검사 세션 앞에서 본다
         let unchecked = self.human.is_some() || stops_before_agent(&self.task.body);
@@ -694,6 +704,21 @@ impl<'a> Making<'a> {
         // 점검 일감은 base 실패가 전제다
         if baseline && self.human.is_none() && !self.task.title.starts_with(CHECK_TITLE) {
             self.baseline()?;
+        }
+        Ok(())
+    }
+
+    /// 계획이 고정한 계약이 base에서 달라졌으면 멈춘다. 에이전트가 보는 것은 작업 브랜치의 파일이라 그것도 본다.
+    fn check_contracts(&self, ws: &Workspace, contracts: &[Contract]) -> Result<(), Exit> {
+        for (rev, name) in [(&*ws.base_sha, &ws.base), ("HEAD", &ws.branch)] {
+            let now = ws.contents(self.cx, rev, contracts)?;
+            let changed = contracts.iter().filter_map(|c| c.problem(&now, name));
+            let changed: Vec<String> = changed.collect();
+            if !changed.is_empty() {
+                let changed = changed.join("\n- ");
+                let detail = format!("계획이 고정한 계약이 달라져 에이전트를 부르지 않았습니다. 바뀐 계약으로 일감을 다시 보고, 계획 파일과 이 일감의 `## 계획` 절에 새 값을 적은 뒤 ready로 되돌려 주세요.\n- {changed}");
+                return Err(Exit::blocked(detail));
+            }
         }
         Ok(())
     }

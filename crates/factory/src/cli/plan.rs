@@ -86,10 +86,11 @@ impl Project {
             commit: self.config.workspace_commit.clone(),
         };
         let base = plan_base(cx, &repo, &state.join("work"), &plan.contracts);
-        let (required, missing) = base.map_err(|e| e.to_string())?;
-        if !missing.is_empty() {
-            let line = |path| format!("계약 파일이 대상 레포의 {}에 없습니다: {path}", repo.base);
-            let problems: Vec<String> = missing.iter().map(line).collect();
+        let (required, now) = base.map_err(|e| e.to_string())?;
+        let contracts = plan.contracts.iter();
+        let problems = contracts.filter_map(|c| c.problem(&now, &repo.base));
+        let problems: Vec<String> = problems.collect();
+        if !problems.is_empty() {
             return Ok(refuse(file, &problems, out, &self.masker)?);
         }
         let deps = self.plan_deps(tracker, id);

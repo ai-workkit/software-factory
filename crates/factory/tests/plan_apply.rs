@@ -165,7 +165,9 @@ fn the_login_plan_becomes_draft_tasks_once() {
         tasks["CHK-4.md"],
         "---\ntitle: 화면에서 API까지 이어지는 테스트\nstatus: draft\nblocked_by:\n    - CHK-2\n    - CHK-3\n---\n\
          ## 완료 조건\n\n- 로그인에 성공하는 길과 실패하는 길의 테스트가 하나씩 통과한다\n\n\
-         ## 범위\n\n- 고쳐도 되는 경로: `e2e/login_*.ts`\n\n## 계획\n\n- 계획 `login`의 일감 `login-e2e`\n"
+         ## 범위\n\n- 고쳐도 되는 경로: `e2e/login_*.ts`\n\n## 계획\n\n- 계획 `login`의 일감 `login-e2e`\n\
+         - 계약 `api/login.yaml`의 SHA-256 `f39db8e8ede3dc2457c613e2a304e6d478f6e5ec660e4746464f41e76ac77006`\n\
+         - 계약 `db/schema.sql`의 SHA-256 `afc07ac2749a06495b5d29a95c01e2ef3e510949053633da3f0df96cd93ec630`\n"
     );
     assert!(tasks["CHK-2.md"].contains("---\n`POST /login`을 `api/login.yaml`대로 만든다."));
     for (name, text) in &tasks {
@@ -184,9 +186,10 @@ fn the_login_plan_becomes_draft_tasks_once() {
         "title: 로그인 화면 1차",
     );
     p.edit("tasks/CHK-2.md", "`internal/login/`", "`internal/`");
+    p.edit("tasks/CHK-4.md", "SHA-256 `afc0", "SHA-256 `0000");
     let (code, out, err) = p.apply();
     let there = "있음\tpassword-hash\t일감 CHK-1\n있음\tlogin-api\t일감 CHK-2\t계획과 다름: allowed_paths\n\
-                 있음\tlogin-page\t일감 CHK-3\t계획과 다름: title\n있음\tlogin-e2e\t일감 CHK-4\n";
+                 있음\tlogin-page\t일감 CHK-3\t계획과 다름: title\n있음\tlogin-e2e\t일감 CHK-4\t계획과 다름: contracts\n";
     assert_eq!((code, out.as_str(), err.as_str()), (0, there, ""));
     assert_eq!(p.tasks().len(), 4);
 
@@ -238,12 +241,29 @@ fn nothing_is_made_when_one_task_reads_differently() {
         (
             "  - path: db/schema.sql",
             "  - path: db/other.sql",
-            "계약 파일이 대상 레포의 main에 없습니다: db/other.sql",
+            "계약 파일이 main에 없습니다: \"db/other.sql\"",
         ),
         (
             "  - path: db/schema.sql",
             "  - path: db",
-            "계약 파일이 대상 레포의 main에 없습니다: db",
+            "계약 파일이 main에 없습니다: \"db\"",
+        ),
+        // 고정한 값이 지금 base와 다르거나, 고정하지 않았다
+        (
+            "    sha256: f39d",
+            "    sha256: 0000",
+            "main의 지금 값 f39db8e8ede3dc2457c613e2a304e6d478f6e5ec660e4746464f41e76ac77006",
+        ),
+        (
+            "    sha256: afc07ac2749a06495b5d29a95c01e2ef3e510949053633da3f0df96cd93ec630\n",
+            "",
+            "\"db/schema.sql\"에 sha256이 없습니다 (main의 지금 값 afc07ac2749a06495b5d29a95c01e2ef3e510949053633da3f0df96cd93ec630)",
+        ),
+        // 본문에 계약처럼 읽히는 줄이 있어도 계획의 절만 본다. 표시가 먼저 나오면 만들지 않는다
+        (
+            "대로 만든다. 사용자는",
+            "대로 만든다.\n\n      - 계획 `x`의 일감 `y`\n      - 계약 `a`의 SHA-256 `0000`\n\n      사용자는",
+            "contracts가 계획과 다릅니다",
         ),
         (
             "version: 1\nid: login",
@@ -279,10 +299,10 @@ fn the_base_decides_contracts_and_required_sections() {
     fs::remove_file(p.at("source/db/schema.sql")).unwrap();
     symlink("../api/login.yaml", p.at("source/db/schema.sql")).unwrap();
     p.commit();
-    assert!(p.refused().contains("main에 없습니다: db/schema.sql"));
+    assert!(p.refused().contains("main에 없습니다: \"db/schema.sql\""));
     fs::remove_file(p.at("source/db/schema.sql")).unwrap();
     write(&p.at("source/db/schema.sql"), "-- users\n");
-    assert!(p.refused().contains("main에 없습니다: db/schema.sql"));
+    assert!(p.refused().contains("main에 없습니다: \"db/schema.sql\""));
 
     write(
         &p.at("source/.factory.yaml"),
@@ -585,7 +605,7 @@ fn the_stage_follows_the_tracker_and_the_last_run() {
 fn a_task_is_read_as_the_factory_reads_it() {
     let plan = plan();
     let hash = &plan.tasks[0];
-    let made = body("login", hash);
+    let made = body(&plan, hash);
     let task = |id: &str, body: String| Task {
         id: id.into(),
         title: hash.title.clone(),

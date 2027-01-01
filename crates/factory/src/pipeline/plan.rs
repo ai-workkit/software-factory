@@ -90,7 +90,6 @@ fn apply_to(
     required: &[String],
     done: &mut Vec<Applied>,
 ) -> Result<(), Vec<Masked>> {
-    let plan_id = plan.id.as_deref().unwrap_or_default();
     let mut notes = d.fresh().map_err(|e| d.failed("만들기 기록", &e))?;
     let tasks = d.tasks(cx, &notes);
     let tasks = tasks.map_err(|e| d.failed("창구의 일감 읽기", &e))?;
@@ -104,7 +103,7 @@ fn apply_to(
     }
     let draft_of = |task: &PlannedTask, ids: &BTreeMap<&str, String>| PlanDraft {
         title: d.masker.text(&task.title),
-        body: d.masker.text(&body(plan_id, task)),
+        body: d.masker.text(&body(plan, task)),
         blocked_by: blocked_by(task, ids),
     };
     let mut problems = Vec::new();
@@ -119,14 +118,14 @@ fn apply_to(
             continue;
         }
         let draft = draft_of(task, &ids);
-        if draft.title.as_str() != task.title || draft.body.as_str() != body(plan_id, task) {
+        if draft.title.as_str() != task.title || draft.body.as_str() != body(plan, task) {
             problems.push(format!("일감 {who}: 글에 비밀값이 들어 있습니다"));
             continue;
         }
         let read = d.tracker.preview(&draft);
         let read = read.map_err(|e| d.failed(&format!("일감 {who}"), &e))?;
         problems.extend(draft_problems(
-            plan_id,
+            plan,
             task,
             &draft.blocked_by,
             &read,
@@ -143,7 +142,7 @@ fn apply_to(
                 id: task.id.clone(),
                 task: there.id.clone(),
                 created: false,
-                differs: differences(task, &blocked_by(task, &ids), there),
+                differs: differences(plan, task, &blocked_by(task, &ids), there),
             });
             continue;
         }
