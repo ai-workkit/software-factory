@@ -45,6 +45,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("judge/overlap.rs", Layer::Judge),
     ("judge/paths.rs", Layer::Judge),
     ("judge/plan.rs", Layer::Judge),
+    ("judge/planned.rs", Layer::Judge),
     ("judge/prompt.rs", Layer::Judge),
     ("judge/replay.rs", Layer::Judge),
     ("judge/scopetrace.rs", Layer::Judge),
@@ -74,6 +75,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("pipeline/mod.rs", Layer::Pipeline),
     ("pipeline/bump.rs", Layer::Pipeline),
     ("pipeline/overlap.rs", Layer::Pipeline),
+    ("pipeline/plan.rs", Layer::Pipeline),
     ("pipeline/poll.rs", Layer::Pipeline),
     ("pipeline/publish.rs", Layer::Pipeline),
     ("pipeline/recorder.rs", Layer::Pipeline),
@@ -313,12 +315,12 @@ fn upper_layers_touch_the_outside_only_through_io() {
         ["std::io", "Instant::now", "crate::io"]
     );
     assert_eq!(forbidden_names(&read("cli/status.rs")), ["crate::pipeline"]);
-    for file in ["bump", "findings"] {
+    for file in ["bump", "findings", "plan"] {
         let found = forbidden_names(&read(&format!("cli/{file}.rs")));
         let known = ["std::io", "crate::io", "crate::pipeline"];
         assert_eq!(found, known, "cli/{file}.rs");
     }
-    for file in ["digest", "doctor", "extract", "init", "plan", "trace"] {
+    for file in ["digest", "doctor", "extract", "init", "trace"] {
         let found = forbidden_names(&read(&format!("cli/{file}.rs")));
         assert_eq!(found, ["std::io", "crate::io"], "cli/{file}.rs");
     }

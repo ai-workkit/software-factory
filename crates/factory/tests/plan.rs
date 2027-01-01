@@ -204,6 +204,7 @@ fn every_rejection_has_an_example_that_fails_for_that_reason_only() {
 #[test]
 fn every_problem_is_shown_at_once() {
     let plan = r###"
+id: 로그인
 requirements:
   - {id: R1, text: " "}
   - {id: R1, text: 잠긴다}
@@ -228,8 +229,9 @@ tasks:
     allowed_paths: [db/, "x`, `y"]
 "###;
     let want = [
-        "line 8: field owner not found in type plan",
+        "line 9: field owner not found in type plan",
         "version: 1이 없습니다",
+        "계획의 id는 영어, 숫자, -, _로 60자까지이고 첫 글자는 영어나 숫자여야 합니다: \"로그인\"",
         "1번째 요구사항의 text가 비어 있지 않은 한 줄이어야 합니다",
         "요구사항 id가 겹칩니다: \"R1\" (1번째와 2번째)",
         "계약 파일은 저장소 안 파일 하나의 상대 경로여야 합니다 (glob 글자, . .. 단계 없이): \"api/\"",
@@ -267,9 +269,9 @@ fn a_file_that_is_not_this_version_stops_at_that() {
     let said = factory(&["plan", "check", "없음.yaml"]);
     assert_eq!(said.status.code(), Some(1));
     assert!(text(&said.stderr).contains("없음.yaml"));
-    for args in [&["plan"][..], &["plan", "apply", "a"], &["plan", "check"]] {
+    for args in [&["plan"][..], &["plan", "ready", "a"], &["plan", "check"]] {
         let said = factory(args);
-        let why = "오류: 쓰는 법: factory plan check <계획 파일>\n";
+        let why = "오류: 쓰는 법: factory plan check|apply <계획 파일>\n";
         assert_eq!(
             (text(&said.stderr), said.status.code()),
             (why, Some(1)),
@@ -347,6 +349,8 @@ fn the_schema_and_the_command_agree_on_values() {
     let path = format!("{}/", "a".repeat(256));
     for (at, bad) in [
         ("/version", json!(2)),
+        ("/id", json!("")),
+        ("/id", json!("a/b")),
         ("/requirements", json!([])),
         ("/tasks", json!([])),
         ("/requirements/0/text", json!("  ")),

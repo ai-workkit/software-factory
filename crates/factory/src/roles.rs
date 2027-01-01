@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::core::{Feedback, Outcome, Status, Task};
 use crate::judge::answer::AgentOutput;
@@ -160,6 +160,32 @@ pub trait Tracker: Send + Sync {
     fn create(&self, cx: &Cancel, title: &Masked, body: &Masked) -> Result<Created, RoleError>;
     fn set_status(&self, cx: &Cancel, id: &str, s: Status) -> Result<(), RoleError>;
     fn comment(&self, cx: &Cancel, id: &str, body: &Masked) -> Result<(), RoleError>;
+
+    /// 계획의 일감을 만들 수 있는 어댑터만 `Some`을 돌려준다.
+    fn planner(&self) -> Option<&dyn PlanTracker> {
+        None
+    }
+}
+
+/// 계획에서 만들 일감 하나다. 상태는 고르지 않는다. 늘 draft다.
+#[derive(Clone, Debug)]
+pub struct PlanDraft {
+    pub title: Masked,
+    pub body: Masked,
+    /// 먼저 끝나야 하는 일감의 창구 ID
+    pub blocked_by: Vec<String>,
+}
+
+/// 계획의 일감을 만들고 다시 찾는 창구.
+pub trait PlanTracker: Tracker {
+    /// 계획에서 만든 것일 수 있는 일감이다. 끝난 것도 있다. 계획의 표시는 부르는 쪽이 본다.
+    fn planned(&self, cx: &Cancel) -> Result<Vec<Task>, RoleError>;
+    /// 만들고 나서 이 창구가 읽을 일감이다. 바깥에 닿지 않는다.
+    fn preview(&self, draft: &PlanDraft) -> Result<Task, RoleError>;
+    /// 만들고 ID를 준다. 같은 것이 있는지는 부르는 쪽이 먼저 본다.
+    fn create_planned(&self, cx: &Cancel, draft: &PlanDraft) -> Result<String, RoleError>;
+    /// 방금 만든 일감이 `planned`에 빠질 수 있는 시간이다.
+    fn lag(&self) -> SignedDuration;
 }
 
 /// 올린 브랜치를 검토 요청으로 여는 데 필요한 값이다.

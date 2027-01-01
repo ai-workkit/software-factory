@@ -63,6 +63,25 @@ fn write_file(path: &Path, raw: &[u8]) -> Result<(), RoleError> {
     put(how, path, raw)
 }
 
+/// 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꾼다. 중간에 끊겨도 반쯤 쓰인 파일이 그 이름으로 남지 않는다.
+/// 임시 파일의 이름은 `.`으로 시작한다.
+fn replace_file(path: &Path, raw: &[u8], mode: u32) -> Result<(), RoleError> {
+    let tmp = path.with_file_name(format!(".tmp-{}", runner::unique()));
+    let mut how = OpenOptions::new();
+    how.write(true).create_new(true).mode(mode);
+    let wrote = how
+        .open(&tmp)
+        .and_then(|mut file| file.write_all(raw))
+        .map_err(|e| failed("write", &tmp, &e))
+        .and_then(|()| std::fs::rename(&tmp, path).map_err(|e| failed("rename", path, &e)));
+    wrote.map_err(|e| match std::fs::remove_file(&tmp) {
+        Err(left) if left.kind() != io::ErrorKind::NotFound => {
+            RoleError::Local(format!("{e}\n{}", failed("remove", &tmp, &left)))
+        }
+        _ => e,
+    })
+}
+
 /// 파일 끝에 한 번에 덧붙인다. 없으면 0644로 만든다.
 fn append_file(path: &Path, text: &str) -> Result<(), RoleError> {
     let how = OpenOptions::new().append(true).create(true).clone();

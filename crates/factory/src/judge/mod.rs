@@ -18,6 +18,7 @@ pub mod outgoing;
 pub mod overlap;
 pub mod paths;
 pub mod plan;
+pub mod planned;
 pub mod prompt;
 pub mod replay;
 mod scopetrace;

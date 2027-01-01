@@ -1208,6 +1208,12 @@ fn read_config(cx: &Cancel, clone: &Path, rev: &str) -> Result<RepoConfig> {
     RepoConfig::parse(&raw).map_err(WorkspaceError::Config)
 }
 
+/// `rev`에 그 이름의 일반 파일이 있는지다.
+/// 폴더나 심볼릭 링크는 아니다. 그런 것에도 git show는 글(목록, 링크 경로)을 내놓는다.
+fn is_plain_file(cx: &Cancel, dir: &Path, rev: &str, path: &str) -> Result<bool> {
+    Ok(git(cx, dir, &["ls-tree", rev, "--", path])?.starts_with("100"))
+}
+
 fn read_threat_model(cx: &Cancel, clone: &Path, rev: &str, path: &str) -> Result<String> {
     if path.is_empty() {
         return Ok(String::new());
@@ -1216,9 +1222,7 @@ fn read_threat_model(cx: &Cancel, clone: &Path, rev: &str, path: &str) -> Result
         let why = format!("{CONFIG_PATH}의 threat_model {path}{why}");
         Err(WorkspaceError::Config(ConfigError::repo(why)))
     };
-    // 폴더나 심볼릭 링크도 git show가 글(목록, 링크 경로)을 내놓으므로 일반 파일인지 먼저 본다
-    let entry = git(cx, clone, &["ls-tree", rev, "--", path])?;
-    if !entry.starts_with("100") {
+    if !is_plain_file(cx, clone, rev, path)? {
         return wrong(format!("가 {rev}에 일반 파일로 없습니다"));
     }
     let text = git(cx, clone, &["show", &format!("{rev}:{path}")])?;
@@ -1234,11 +1238,40 @@ fn read_threat_model(cx: &Cancel, clone: &Path, rev: &str, path: &str) -> Result
 /// 레포 base 브랜치의 설정에 적힌 `required_sections`다.
 /// 일감 상태를 바꾸기 전에 거르려고 작업 폴더 없이 읽는다. `root` 아래에 레포를 얕게 받았다가 지운다.
 pub fn required_sections(cx: &Cancel, repo: &RepoRef, root: &Path) -> Result<Vec<String>> {
+    at_base(cx, repo, root, |peek| {
+        Ok(peek.config(cx)?.required_sections)
+    })
+}
+
+/// 계획을 일감으로 만들기 전에 base에서 보는 것이다: 레포가 정한 필수 절과, `files` 가운데 base에 파일로 없는 것.
+pub fn plan_base(
+    cx: &Cancel,
+    repo: &RepoRef,
+    root: &Path,
+    files: &[String],
+) -> Result<(Vec<String>, Vec<String>)> {
+    at_base(cx, repo, root, |peek| {
+        let mut missing = Vec::new();
+        for file in files {
+            if !is_plain_file(cx, &peek.dir, "HEAD", file)? {
+                missing.push(file.clone());
+            }
+        }
+        Ok((peek.config(cx)?.required_sections, missing))
+    })
+}
+
+/// base를 `root` 아래의 임시 폴더에 받아 `see`에 주고 지운다.
+fn at_base<T>(
+    cx: &Cancel,
+    repo: &RepoRef,
+    root: &Path,
+    see: impl FnOnce(&Peek) -> Result<T>,
+) -> Result<T> {
     let tmp = root.join(format!("base-config-{}", unique()));
     make_dir(&tmp)?;
-    let config = Peek::look(cx, &repo.url, Some(&repo.base), &tmp.join("repo"))
-        .and_then(|peek| peek.config(cx));
-    after_cleanup(config.map(|c| c.required_sections), remove_all(&tmp))
+    let seen = Peek::look(cx, &repo.url, Some(&repo.base), &tmp.join("repo"));
+    after_cleanup(seen.and_then(|peek| see(&peek)), remove_all(&tmp))
 }
 
 /// 레포의 브랜치 하나를 내용 없이 얕게 받아 온 것이다. 일감을 돌리기 전에 레포를 살펴볼 때 쓴다.
