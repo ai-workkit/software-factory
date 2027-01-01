@@ -185,6 +185,7 @@ tracker:
 publisher: {kind: github} # local | github. local이면 dir(안 적으면 changes)에 검토 요청을 md로 남긴다
 notifier: {kind: webhook, url_env: DISCORD_WEBHOOK, format: discord}  # log | webhook. log면 path(안 적으면 .factory/notify.log)에 쌓는다
 heartbeat: {url_env: FACTORY_HEARTBEAT}  # 선택. poll 1회가 끝날 때마다 이 주소(Healthchecks식)로 성공, 오류면 <주소>/fail
+# trace: {url: "https://<Langfuse 주소>/api/public/otel/v1/traces", public_key_env: LANGFUSE_PUBLIC_KEY, secret_key_env: LANGFUSE_SECRET_KEY}  # 선택, Rust factory만. factory trace가 끝난 실행을 보낼 곳. 안 적으면 보내지 않는다 (SPEC §3)
 
 sandbox:
   kind: docker            # docker | host (host는 격리 없음)
@@ -295,6 +296,7 @@ factory stats       # 결과별 실행 수, 평균 시도·시간, 검증 통과
 factory stats -since 7d   # 7일 전부터 시작한 실행만. 날짜(-since 2026-12-01)도 된다. 병합률도 그 실행들의 것이다 (그 주에 결말이 난 것은 digest가 싣는다)
 factory stats -since 4w   # 온 주 넷과 이번 주. 28일 전이 든 주의 월요일 0시부터라 주의 어느 날에 돌려도 같다. 0w는 이번 주 월요일부터
 factory -C projects digest -since 7d   # 프로젝트들의 지난 7일을 메시지 하나로 모아 보낸다 (아래 「레포 여러 개」)
+factory trace       # 끝난 실행의 결과, 단계, 비용을 저널에서 읽어 trace.url로 보낸다. 지시 글, 답, 출력, 일감의 글은 보내지 않는다 (Rust factory만)
 factory doctor      # 돌리기 전 확인: docker, 이미지, 환경변수, 대상 레포, 일감 창구, 에이전트 명령, 작업 폴더 쓰기, 대상 레포의 준비·검증·점검 명령이 부르는 도구
 ```
 
@@ -1038,6 +1040,7 @@ kind: bug          # 선택. 결함을 고치는 일감
 
 - `factory.yaml` 옆 `.factory/`에 저널(`journal.db`), 잠금, 작업 폴더가 생김
 - `scout`는 점검마다 지난 결과를 `checks-baseline.json`에 둠. 지우면 처음부터 다시 봄
+- `trace`는 어디까지 보냈는지를 `trace-sent.json`에 둠. 지우면 처음부터 다시 보내고, 받는 쪽에서 늘지는 않음
 - 저널은 SQLite 파일이라 `sqlite3 .factory/journal.db 'select * from steps'`로 볼 수 있음
 
 - 작업 폴더(`.factory/work/<일감>/`)에는 일감마다 clone 하나, 사본 둘, 의존성 폴더가 남음

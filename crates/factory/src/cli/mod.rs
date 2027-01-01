@@ -12,6 +12,7 @@ mod init;
 mod plan;
 mod replay;
 mod status;
+mod trace;
 
 use std::fmt;
 use std::io::{self, Write};
@@ -73,6 +74,7 @@ const USAGE: &str =
   replay compare -a <기준> -b <후보> [-split dev|test] [-alpha 유의 수준] <결과 CSV>      두 설정(이름표나 정체의 앞부분)의 성공 수, 거짓 성공, 시도 수, 비용, Fisher 정확 검정. 후보가 유의하게 나쁘면 3으로 끝난다
   replay extract [-out 폴더] [-since 7d|4w|2026-12-01]   사람이 수정을 요청했거나 병합 없이 닫은 팩토리 PR을 사례 초안으로 꺼낸다 (저널, PR, 일감은 읽기만)
   plan check <계획 파일>   여러 일감으로 나눈 계획 파일을 검사한다. 문제를 모두 찍고 하나라도 있으면 1로 끝난다 (읽기만, -c, -C와 무관)
+  trace       끝난 실행의 결과, 단계, 비용을 저널에서 읽어 trace.url(OTLP/HTTP)로 보낸다. 보낸 자리부터 이어 보내고, 주소를 적지 않았으면 보내지 않는다 (저널은 읽기만)
   doctor      일감을 돌리기 전에 갖춰야 할 것(docker, 이미지, 환경변수, 대상 레포, 일감 창구, 에이전트 명령, 작업 폴더 쓰기, 대상 레포의 준비·검증·점검 명령이 부르는 도구)을 확인 (읽기만)
   version          빌드한 커밋 (-c, -C와 무관)
 
@@ -359,6 +361,7 @@ enum Command {
         since: String,
     },
     Doctor,
+    Trace,
     Adopt,
     Release,
     Findings {
@@ -403,6 +406,8 @@ impl Command {
             "clean" => Ok(Command::Clean),
             "status" => Ok(Command::Status),
             "doctor" => Ok(Command::Doctor),
+            "trace" if rest.is_empty() => Ok(Command::Trace),
+            "trace" => Err(bad("trace에는 인자가 없습니다", false)),
             "stats" => {
                 let since = since_arg("stats", rest).map_err(|e| bad(&e, false))?;
                 read_since(&since, &host::now()).map_err(|e| bad(&e, false))?;
@@ -577,6 +582,7 @@ fn run_project(
         Command::Status => project.status(out),
         Command::Stats { since } => project.stats(since, out),
         Command::Doctor => project.doctor(cx, out),
+        Command::Trace => project.trace(cx, out),
         Command::Adopt => project.hand_over(Recorder::adopt, "넘겨받음", out),
         Command::Release => project.hand_over(Recorder::release, "돌려줌", out),
         Command::Findings { key } => project.findings(key, out),

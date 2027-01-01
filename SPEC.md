@@ -760,6 +760,42 @@ Rust `factory`에만 있는 명령임. 리뷰 지적의 지문(§3 표 `findings
   - Go와 같이 `lock`을 쥐려고 해 본 뒤에 보고, 쥐지 못했어도 위와 같이 함
 - 이 검사가 생기기 전에 빌드한 Go 바이너리는 `core` 줄을 보지 않음. 넘기기 전에 Go 바이너리를 새로 깔아야 함
 
+### 끝난 실행 보내기
+
+`factory trace`의 동작. Rust `factory`에만 있음. 설정 `trace.url`을 적은 프로젝트만 보내고, 안 적으면 아무 곳에도 접속하지 않고 성공으로 끝남. Go는 `trace` 절을 몰라 설정 오류를 냄
+
+- 저널이 원본임. 읽기 전용으로 열고 상태 폴더의 `lock`을 쥐지 않음. Go가 쓰는 저널도 읽음
+- `run`과 `poll`은 이 절을 읽지 않음. 받는 쪽이 멈추거나 설정이 틀려도 실행의 결과는 같음
+- 형식은 OTLP/HTTP JSON. 요청 하나에 실행 하나, 상한 10초. 다시 보내지 않음
+- 끝난 실행만 번호 차례로 보냄. 연결 실패, 2xx가 아닌 답(3xx 포함. 리다이렉트를 따라가지 않음), 일부를 거절한 답이면 그 실행에서 멈추고 종료 코드 1. 다음에 그 실행부터 보냄
+- `보냄\t<수>\t남음\t<수>` 한 줄을 표준 출력에 냄
+- 보낸 자리는 상태 폴더의 `trace-sent.json`에 실행마다 적음. 저널의 표는 더하지 않음. 지우면 처음부터 다시 보냄
+  - 먼저 끝난 뒤의 실행을 보냈어도 그때 열려 있던 실행은 적어 두었다가 끝나면 보냄
+  - 저널이 새로 만들어졌으면(적어 둔 실행의 시작한 때가 다르면) 처음부터 보냄
+  - 읽을 수 없으면 덮어쓰지 않고 오류
+- id는 `software-factory`, 저장소(`tracker.owner/repo`. 없으면 프로젝트 폴더 이름), 일감, 시작한 때에서 만듦. 다시 보내도 같아 받는 쪽에서 늘지 않음. bot-record `otelrecord`의 `StableTraceID`와 같은 규칙임
+- 실행이 trace이자 루트 span, 시도가 그 아래, 단계가 시도 아래임. 시도 0의 단계는 루트 바로 아래
+- 보내는 속성은 아래가 전부임. 모두 비밀값을 가린 뒤 보냄
+
+  | 자리 | 속성 |
+  |---|---|
+  | 리소스 | `service.name`, `service.version`, `langfuse.environment`(적었을 때) |
+  | 모든 span | `langfuse.version`, `langfuse.observation.type` |
+  | 실행 | `langfuse.trace.name`, `bot.id`, `bot.version`, `bot.task_key`, `bot.repository`(알 때), `bot.data_scope`, `bot.latency_ms`, `bot.execution_status`, `bot.factory.run`, `bot.factory.outcome`, `bot.factory.cause`, `error.type` |
+  | 시도 | `bot.attempt` |
+  | 단계 | `bot.attempt`, `bot.step.name`, `bot.execution_status`, `bot.factory.turns`, `bot.cost_usd`, `langfuse.observation.cost_details`. 모델을 알면 `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model` |
+
+  - 비용은 단계에만 적음. 실행에도 적으면 받는 쪽에서 두 번 더해짐. 저널의 0은 모르는 비용이라 비움
+  - 결과, 원인, 단계 이름은 아는 이름만 보냄. 모델 이름은 영문자, 숫자, `._:/@,-[]` 200자까지일 때만 보냄
+  - `bot.execution_status`: 원인이 `timeout`이면 `timeout`, `failed`·`interrupted`는 `failure`, `blocked`·`escalated`는 `undecidable`, 나머지는 `success`
+  - bot-record의 필수 속성 `bot.trigger`는 저널에 없어 보내지 않음
+- 보내지 않는 것: 지시 글과 그 해시, 에이전트의 답, 검증 출력, 일감의 제목과 본문, 사유의 글, 리뷰 지적, 문맥 페이지, 검토 요청 주소, 커밋 SHA
+- 설정
+  - `trace.url`은 `/v1/traces` 같은 경로까지 적음. 평문 `http`는 `localhost`, `127.0.0.1`, `[::1]`에만 됨. 사용자 이름과 비밀번호는 적을 수 없음
+  - `trace.public_key_env`, `trace.secret_key_env`는 Basic 인증에 쓸 환경변수의 이름. 둘 다 적거나 둘 다 비움. 값은 다른 비밀값과 같이 다룸(§4)
+  - `trace.environment`는 소문자, 숫자, `-`, `_` 40자까지이고 `langfuse`로 시작할 수 없음
+  - 재생(§2의 `replay`)의 정체에 들지 않고 재생용 설정에서 빠짐
+
 ### 멈춘 원인
 
 - 실행을 닫을 때 멈춘 원인을 `runs.cause`(TEXT)에 적음.

@@ -679,12 +679,13 @@ fn map_yaml(map: &AnyMap) -> yaml_out::Value {
 }
 
 /// 재생 결과에 닿지 않아 정체에서 빼는 설정 키다. 점으로 단계를 나눈다.
-const DROP_KEYS: [&str; 18] = [
+const DROP_KEYS: [&str; 19] = [
     "repo",
     "tracker",
     "publisher",
     "notifier",
     "heartbeat",
+    "trace",
     "work_dir",
     "record",
     "memory.dir",
@@ -783,6 +784,7 @@ pub fn project_config(mut config: AnyMap, origin: &str, memory: &str) -> String 
     ];
     config.extend(own.map(|(key, value)| (key.to_string(), value)));
     config.remove("heartbeat");
+    config.remove("trace");
     // 절대 경로면 운영 저널에 재생한 실행이 섞인다. 상태 폴더는 프로젝트 폴더의 .factory다
     config.remove("work_dir");
     if let Some(Any::Map(limits)) = config.get_mut("limits") {

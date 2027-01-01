@@ -109,11 +109,23 @@ pub struct Client {
 
 impl Client {
     pub fn new(limit: Duration) -> Result<Client, RoleError> {
+        Client::with(limit, MAX_REQUESTS)
+    }
+
+    /// 리다이렉트를 따라가지 않는다. 적은 주소가 아닌 곳으로 본문이 가면 안 될 때 쓴다. 3xx는 그대로 답이다.
+    pub fn direct(limit: Duration) -> Result<Client, RoleError> {
+        Client::with(limit, 1)
+    }
+
+    fn with(limit: Duration, requests: usize) -> Result<Client, RoleError> {
         let http = blocking::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(None) // 상한은 요청마다 건다
-            .redirect(Policy::custom(|next| {
-                if next.previous().len() >= MAX_REQUESTS {
+            .redirect(Policy::custom(move |next| {
+                if requests == 1 {
+                    return next.stop();
+                }
+                if next.previous().len() >= requests {
                     return next.error("리다이렉트가 너무 많음");
                 }
                 next.follow()

@@ -148,6 +148,41 @@ pub struct ExtractRow {
     pub base_sha: String,
 }
 
+/// 실행 하나가 어디까지 왔는지. 무엇을 밖으로 보낼지 고를 때 쓴다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunMark {
+    pub id: i64,
+    pub started_at: i64,
+    pub ended: bool,
+}
+
+/// 밖으로 내보낼 실행 하나. 제목, 사유, 주소처럼 글이 든 열은 자리를 두지 않는다. 시각은 유닉스 밀리초다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TracedRun {
+    pub id: i64,
+    pub task_id: String,
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub outcome: String,
+    pub cause: String,
+    pub factory_version: String,
+    /// 적은 차례다
+    pub steps: Vec<TracedStep>,
+}
+
+/// 내보낼 단계 하나. 모르는 비용과 턴 수는 0, 모르는 모델은 빈 값이다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TracedStep {
+    pub attempt: i64,
+    pub name: String,
+    pub ok: bool,
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub cost_micros: i64,
+    pub turns: i64,
+    pub model: String,
+}
+
 /// 표의 칸 하나. SQLite에 적힌 형 그대로다.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cell {
@@ -445,6 +480,67 @@ impl Reader {
             },
         )
         .map_err(|e| JournalError::at(&self.path, e))
+    }
+
+    /// 모든 실행의 번호와 시작한 때, 끝났는지를 번호 차례로 돌려준다.
+    pub fn run_marks(&self) -> Result<Vec<RunMark>, JournalError> {
+        let sql = "SELECT id, started_at, ended_at IS NOT NULL FROM runs ORDER BY id";
+        let mark = |r: &Row<'_>| {
+            Ok(RunMark {
+                id: r.get(0)?,
+                started_at: r.get(1)?,
+                ended: r.get(2)?,
+            })
+        };
+        self.all(sql, &[], mark)
+            .map_err(|e| JournalError::at(&self.path, e))
+    }
+
+    /// 끝난 실행 하나와 그 단계다. 없거나 끝나지 않았으면 `None`이다.
+    pub fn traced_run(&self, id: i64) -> Result<Option<TracedRun>, JournalError> {
+        self.read_traced(id)
+            .map_err(|e| JournalError::at(&self.path, e))
+    }
+
+    fn read_traced(&self, id: i64) -> rusqlite::Result<Option<TracedRun>> {
+        let run = self.conn.query_row(
+            "SELECT task_id, started_at, ended_at, outcome, cause, factory_version
+             FROM runs WHERE id = ?1 AND ended_at IS NOT NULL",
+            [id],
+            |r| {
+                Ok(TracedRun {
+                    id,
+                    task_id: text(r, 0)?,
+                    started_at: r.get(1)?,
+                    ended_at: r.get(2)?,
+                    outcome: text(r, 3)?,
+                    cause: text(r, 4)?,
+                    factory_version: text(r, 5)?,
+                    steps: Vec::new(),
+                })
+            },
+        );
+        let Some(mut run) = run.optional()? else {
+            return Ok(None);
+        };
+        run.steps = self.all(
+            "SELECT attempt, name, ok, started_at, ended_at, cost_micros, turns, model
+             FROM steps WHERE run_id = ?1 ORDER BY id",
+            &[&id],
+            |r| {
+                Ok(TracedStep {
+                    attempt: r.get(0)?,
+                    name: text(r, 1)?,
+                    ok: r.get(2)?,
+                    started_at: r.get(3)?,
+                    ended_at: r.get(4)?,
+                    cost_micros: r.get(5)?,
+                    turns: r.get(6)?,
+                    model: text(r, 7)?,
+                })
+            },
+        )?;
+        Ok(Some(run))
     }
 
     /// 표의 모든 열과 줄이다. 두 구현의 저널을 견줄 때 쓴다. 없는 표면 오류다.

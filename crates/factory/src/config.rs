@@ -408,6 +408,8 @@ section! {
         publisher: Publisher = "Publisher",
         notifier: Notifier = "Notifier",
         heartbeat: Heartbeat = "Heartbeat",
+        /// 끝난 실행을 보낼 곳. Go 구현에는 없는 설정이다
+        trace: Trace = "",
         sandbox: Sandbox = "Sandbox",
         agent: Agent = "Agent",
         reviewer: Reviewer = "Reviewer",
@@ -503,6 +505,19 @@ section! {
     /// `poll` 한 바퀴가 끝날 때마다 성공이나 실패를 알리는 주소.
     Heartbeat {
         url_env: String = "URLEnv",
+    }
+}
+
+section! {
+    /// `factory trace`가 끝난 실행을 보낼 곳. 다른 명령은 읽지 않는다.
+    Trace {
+        /// OTLP/HTTP의 traces 주소. 비면 보내지 않는다
+        url: String = "",
+        /// Langfuse 공개 키와 비밀 키가 든 환경변수의 이름. 둘 다 적거나 둘 다 비운다
+        public_key_env: String = "",
+        secret_key_env: String = "",
+        /// Langfuse의 환경 이름. 비면 보내지 않는다
+        environment: String = "",
     }
 }
 
@@ -718,6 +733,33 @@ impl Notifier {
     }
 }
 
+/// Langfuse 환경 이름의 글자 수 상한. 넘거나 틀린 이름은 Langfuse가 말없이 `default`로 바꾼다.
+const MAX_ENVIRONMENT: usize = 40;
+
+impl Trace {
+    /// 키와 환경 이름을 본다. 주소는 요청을 만드는 쪽이 본다.
+    pub fn checked(&self, env: &Env) -> Result<(), ConfigError> {
+        let (public, secret) = (&self.public_key_env, &self.secret_key_env);
+        if public.is_empty() != secret.is_empty() {
+            return wrong(
+                "trace.public_key_env와 trace.secret_key_env는 둘 다 적거나 둘 다 비워야 합니다",
+            );
+        }
+        for name in [public, secret] {
+            if !name.is_empty() && !has(env, name) {
+                return wrong(format!("trace에 적은 환경변수 {name}가 비어 있습니다"));
+            }
+        }
+        let name = self.environment.as_str();
+        let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b);
+        if name.len() > MAX_ENVIRONMENT || name.starts_with("langfuse") || !name.bytes().all(known)
+        {
+            return wrong(format!("trace.environment {}는 소문자, 숫자, -, _ {MAX_ENVIRONMENT}자까지이고 langfuse로 시작할 수 없습니다", quote(name)));
+        }
+        Ok(())
+    }
+}
+
 impl DigestConfig {
     /// `path`는 오류 글에 적을 파일 이름이다.
     pub fn parse(path: &str, text: &str) -> Result<DigestConfig, ConfigError> {
@@ -749,12 +791,17 @@ impl ProjectConfig {
 
     /// 비밀값으로 다루는 환경변수의 이름이다. 가림, 올릴 내용 검사, host 방식이 자식에게서 지우는 이름이 이 목록 하나를 쓴다.
     pub fn secret_names(&self) -> Vec<String> {
-        let urls = [&self.notifier.url_env, &self.heartbeat.url_env];
-        let urls = urls.into_iter().filter(|name| !name.is_empty());
+        let named = [
+            &self.notifier.url_env,
+            &self.heartbeat.url_env,
+            &self.trace.public_key_env,
+            &self.trace.secret_key_env,
+        ];
+        let named = named.into_iter().filter(|name| !name.is_empty());
         redact::base_env_names()
             .map(str::to_string)
             .chain(self.sandbox.agent_env.iter().cloned())
-            .chain(urls.cloned())
+            .chain(named.cloned())
             .collect()
     }
 
