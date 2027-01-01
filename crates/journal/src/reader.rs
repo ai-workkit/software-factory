@@ -198,6 +198,80 @@ pub struct TracedStep {
     pub model: String,
 }
 
+/// 일감이 지금 어디에 있는지. 가장 나중 실행 하나로 정하고 뜻은 `SPEC.md` §2-3 「지금 상태」에 있다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskState {
+    /// 사람 차례
+    Blocked,
+    /// 검토 대기
+    Waiting,
+    /// 도는 중
+    Running,
+    Merged,
+    /// 병합 없이 닫힘
+    Closed,
+    /// `no_change`, `skipped`, `waiting`, `interrupted`와 모르는 결과
+    Other,
+}
+
+impl TaskState {
+    fn of(outcome: &str, settled: &str) -> TaskState {
+        match (outcome, settled) {
+            ("", _) => TaskState::Running,
+            ("escalated" | "blocked" | "failed", _) => TaskState::Blocked,
+            ("published", "") => TaskState::Waiting,
+            ("published", "merged") => TaskState::Merged,
+            ("published", "closed") => TaskState::Closed,
+            _ => TaskState::Other,
+        }
+    }
+}
+
+/// 실행 하나와 그 단계. 시각은 유닉스 밀리초, 비용은 미국 달러 × 1,000,000이고, 모르는 값은 0이나 빈 글이다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunRow {
+    pub id: i64,
+    pub task_id: String,
+    pub title: String,
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
+    pub outcome: String,
+    pub cause: String,
+    pub detail: String,
+    /// 실행을 닫을 때 적는다
+    pub attempts: i64,
+    pub url: String,
+    pub settled: String,
+    /// 실행을 닫을 때 적는다
+    pub cost_micros: i64,
+    pub agent_version: String,
+    /// 적은 차례다
+    pub steps: Vec<StepRow>,
+}
+
+impl RunRow {
+    /// 이 실행이 일감의 가장 나중 실행일 때 그 일감의 상태다.
+    pub fn state(&self) -> TaskState {
+        TaskState::of(&self.outcome, &self.settled)
+    }
+}
+
+/// 단계 하나. 내용(`detail`)은 읽지 않는다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StepRow {
+    pub attempt: i64,
+    pub name: String,
+    pub ok: bool,
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub cost_micros: i64,
+    pub model: String,
+}
+
+/// [`Reader::runs`]가 읽는 열이다.
+const RUN_COLUMNS: &str = "id, task_id, title, started_at, ended_at, outcome, cause, detail, attempts, url, settled, cost_micros, agent_version";
+const STEP_COLUMNS: &str = "run_id, attempt, name, ok, started_at, ended_at, cost_micros, model";
+
 /// 표의 칸 하나. SQLite에 적힌 형 그대로다.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cell {
@@ -256,14 +330,14 @@ impl Reader {
                 url: run.url,
                 since: run.ended_at.unwrap_or_default(),
             };
-            match row.outcome.as_str() {
-                "" => board.running.push(BoardRow {
+            match TaskState::of(&row.outcome, &run.settled) {
+                TaskState::Running => board.running.push(BoardRow {
                     since: run.started_at,
                     ..row
                 }),
-                "published" if run.settled.is_empty() => board.waiting.push(row),
-                "escalated" | "blocked" | "failed" => board.blocked.push(row),
-                _ => {}
+                TaskState::Waiting => board.waiting.push(row),
+                TaskState::Blocked => board.blocked.push(row),
+                TaskState::Merged | TaskState::Closed | TaskState::Other => {}
             }
         }
         Ok(board)
@@ -579,6 +653,76 @@ impl Reader {
         Ok(Some(run))
     }
 
+    /// 모든 실행과 그 단계를 실행이 열린 차례로 돌려준다. 읽는 동안 다른 쪽이 적어도 한 시점의 값이다.
+    /// 읽을 열이 없는 저널이면 [`JournalError::Outdated`]다.
+    pub fn runs(&self) -> Result<Vec<RunRow>, JournalError> {
+        let sqlite = |e| JournalError::at(&self.path, e);
+        let _snapshot = self.conn.unchecked_transaction().map_err(sqlite)?;
+        let missing = self.missing_columns().map_err(sqlite)?;
+        if !missing.is_empty() {
+            return Err(JournalError::Outdated {
+                path: self.path.clone(),
+                missing,
+            });
+        }
+        self.read_runs().map_err(sqlite)
+    }
+
+    /// `표.열` 꼴이다. 표가 없으면 그 표의 열이 모두 나온다.
+    fn missing_columns(&self) -> rusqlite::Result<Vec<String>> {
+        let mut missing = Vec::new();
+        for (table, columns) in [("runs", RUN_COLUMNS), ("steps", STEP_COLUMNS)] {
+            let sql = "SELECT name FROM pragma_table_info(?1)";
+            let found = self.all(sql, &[&table], |r| text(r, 0))?;
+            let absent = columns
+                .split(", ")
+                .filter(|c| !found.iter().any(|f| f == c));
+            missing.extend(absent.map(|c| format!("{table}.{c}")));
+        }
+        Ok(missing)
+    }
+
+    fn read_runs(&self) -> rusqlite::Result<Vec<RunRow>> {
+        let sql = format!("SELECT {RUN_COLUMNS} FROM runs ORDER BY id");
+        let mut runs = self.all(&sql, &[], |r| {
+            Ok(RunRow {
+                id: r.get(0)?,
+                task_id: text(r, 1)?,
+                title: text(r, 2)?,
+                started_at: r.get(3)?,
+                ended_at: r.get(4)?,
+                outcome: text(r, 5)?,
+                cause: text(r, 6)?,
+                detail: text(r, 7)?,
+                attempts: r.get(8)?,
+                url: text(r, 9)?,
+                settled: text(r, 10)?,
+                cost_micros: r.get(11)?,
+                agent_version: text(r, 12)?,
+                steps: Vec::new(),
+            })
+        })?;
+        let sql = format!("SELECT {STEP_COLUMNS} FROM steps ORDER BY id");
+        let steps = self.all(&sql, &[], |r| {
+            let step = StepRow {
+                attempt: r.get(1)?,
+                name: text(r, 2)?,
+                ok: r.get(3)?,
+                started_at: r.get(4)?,
+                ended_at: r.get(5)?,
+                cost_micros: r.get(6)?,
+                model: text(r, 7)?,
+            };
+            Ok((r.get::<_, i64>(0)?, step))
+        })?;
+        for (run, step) in steps {
+            if let Ok(i) = runs.binary_search_by_key(&run, |r| r.id) {
+                runs[i].steps.push(step);
+            }
+        }
+        Ok(runs)
+    }
+
     /// 표의 모든 열과 줄이다. 두 구현의 저널을 견줄 때 쓴다. 없는 표면 오류다.
     pub fn table(&self, name: &str) -> Result<Table, JournalError> {
         self.read_table(name)
@@ -739,6 +883,53 @@ mod tests {
         assert_eq!(runs.rows[0][..5], start);
         assert!(reader.table("없는 표").is_err());
         assert!(reader.table("runs\" WHERE 0 --").is_err());
+    }
+
+    /// `status`와 현황 페이지가 같은 저널에서 다른 상태를 말하지 않게 한다.
+    #[test]
+    fn runs_agree_with_the_board() {
+        let dir = TempDir::new("runs");
+        let fixture = include_str!("../../../testdata/journal/fixture.sql");
+        let reader = Reader::open(&journal(&dir, fixture)).unwrap();
+        let runs = reader.runs().unwrap();
+        assert!(runs.is_sorted_by_key(|r| r.id) && runs.len() == 16);
+        let in_state = |state| {
+            let last = |r: &&RunRow| !runs.iter().any(|o| o.task_id == r.task_id && o.id > r.id);
+            let found = runs.iter().filter(last).filter(|r| r.state() == state);
+            found.map(|r| r.task_id.as_str()).collect::<Vec<_>>()
+        };
+        let board = reader.board().unwrap();
+        for (state, rows) in [
+            (TaskState::Blocked, &board.blocked),
+            (TaskState::Waiting, &board.waiting),
+            (TaskState::Running, &board.running),
+        ] {
+            let ids: Vec<&str> = rows.iter().map(|r| r.task_id.as_str()).collect();
+            assert!(!ids.is_empty());
+            assert_eq!(in_state(state), ids, "{state:?}");
+        }
+        assert_eq!(in_state(TaskState::Merged), ["T-5"]);
+        assert_eq!(in_state(TaskState::Closed), ["T-6"]);
+        assert_eq!(in_state(TaskState::Other), ["T-7", "T-8", "T-9", "T-10"]);
+
+        let run = runs.iter().find(|r| r.id == 11).unwrap();
+        let steps: Vec<_> = run.steps.iter().map(|s| (s.name.as_str(), s.ok)).collect();
+        assert_eq!(steps, [("agent", true), ("verify", true)]);
+        assert_eq!(run.steps[0].cost_micros, 125_000);
+        assert_eq!(run.steps[0].model, "model-a");
+        assert_eq!(runs.iter().map(|r| r.steps.len()).sum::<usize>(), 2);
+    }
+
+    #[test]
+    fn an_old_journal_names_the_missing_columns() {
+        let dir = TempDir::new("old");
+        let old = "ALTER TABLE runs DROP COLUMN agent_version; DROP TABLE steps;";
+        let reader = Reader::open(&journal(&dir, old)).unwrap();
+        let Err(JournalError::Outdated { missing, .. }) = reader.runs() else {
+            panic!("낡은 저널을 읽음");
+        };
+        assert_eq!(missing[..2], ["runs.agent_version", "steps.run_id"]);
+        assert_eq!(missing.len(), 1 + STEP_COLUMNS.split(", ").count());
     }
 
     #[test]

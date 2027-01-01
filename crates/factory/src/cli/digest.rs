@@ -89,7 +89,7 @@ pub(super) fn command(
 
 /// 설정에서 읽을 수 있는 비밀값과, 목록을 다 만들었는지다.
 /// 설정을 읽지 못하면 값이 없고, 환경변수 하나를 읽지 못하면 나머지 값만 있다.
-fn known_secrets(path: &Path) -> (Vec<String>, bool) {
+pub(super) fn known_secrets(path: &Path) -> (Vec<String>, bool) {
     let text = host::read_config(path).ok();
     let config = text.and_then(|t| ProjectConfig::parse(&path.to_string_lossy(), &t).ok());
     let Some(config) = config else {

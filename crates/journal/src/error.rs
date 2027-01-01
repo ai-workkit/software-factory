@@ -26,6 +26,11 @@ pub enum JournalError {
         found: i64,
         known: i64,
     },
+    /// 읽을 열이 없는 옛 형식이다. `missing`은 `표.열` 꼴이다.
+    Outdated {
+        path: PathBuf,
+        missing: Vec<String>,
+    },
     /// 5초를 기다려도 잠금을 얻지 못했다.
     Busy,
     Sqlite(rusqlite::Error),
@@ -69,6 +74,12 @@ impl fmt::Display for JournalError {
             JournalError::TooNew { part, found, known } => write!(
                 f,
                 "저널의 {part} 표 버전 {found}이 이 바이너리가 아는 {known}보다 새것임"
+            ),
+            JournalError::Outdated { path, missing } => write!(
+                f,
+                "저널 {}의 형식이 낡아 읽지 못함. 없는 열: {} (Go factory의 poll이나 Rust factory의 journal adopt가 채움)",
+                path.display(),
+                missing.join(", ")
             ),
             JournalError::Busy => write!(f, "저널의 잠금을 5초 안에 얻지 못함"),
             JournalError::Sqlite(e) => write!(f, "저널 오류: {e}"),
