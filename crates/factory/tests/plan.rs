@@ -271,7 +271,7 @@ fn a_file_that_is_not_this_version_stops_at_that() {
     assert!(text(&said.stderr).contains("없음.yaml"));
     for args in [&["plan"][..], &["plan", "ready", "a"], &["plan", "check"]] {
         let said = factory(args);
-        let why = "오류: 쓰는 법: factory plan check|apply <계획 파일>\n";
+        let why = "오류: 쓰는 법: factory plan check|apply|status <계획 파일>\n";
         assert_eq!(
             (text(&said.stderr), said.status.code()),
             (why, Some(1)),

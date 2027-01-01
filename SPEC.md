@@ -202,7 +202,7 @@ Rust `factory`에만 있음. 설정 `publisher.notify_overlaps: true`를 적은 
 
 ### 계획 파일
 
-`factory plan check <계획 파일>`과 `factory plan apply <계획 파일>`의 동작. Rust `factory`에만 있음. 형식과 예제는 `docs/design/plan.md`와 `examples/plan/`, 모양은 `docs/schema/plan.schema.json`
+`factory plan check|apply|status <계획 파일>`의 동작. Rust `factory`에만 있음. 형식과 예제는 `docs/design/plan.md`와 `examples/plan/`, 모양은 `docs/schema/plan.schema.json`
 
 - `plan check`는 파일 하나만 읽음. 프로젝트 설정, 저널, 일감 창구에 닿지 않고 에이전트를 부르지 않음
 - 아래가 하나라도 있으면 찾은 문제를 모두 표준 출력에 한 줄씩 적고 1로 끝남
@@ -233,6 +233,23 @@ Rust `factory`에만 있음. 설정 `publisher.notify_overlaps: true`를 적은 
 - 기다리는 일감부터 만들고, 선행 일감에는 창구의 ID를 적음
 - 도중에 실패하면 만든 것과 까닭을 적고 1로 끝남. 다시 부르면 남은 것만 만듦
   - GitHub에서는 만들기를 부르기 전에 `<상태 폴더>/plans/<계획 id>.json`에 적음. 답을 받지 못한 일감이 목록에 없으면 부른 지 10분이 지날 때까지 아무것도 만들지 않음. GitHub가 4xx로 거절한 것은 만들어지지 않은 것으로 봄
+
+`plan status`는 계획의 일감마다 창구의 상태와 저널의 가장 나중 실행을 보임.
+
+- 읽기만 함. 상태 폴더의 `lock`을 쥐지 않아 `poll`이 도는 중에도 부를 수 있음. 저널이 없으면 만들지 않고 실행이 없는 것으로 봄
+- 받는 창구와 일감을 찾는 법은 `plan apply`와 같음. 같은 표시의 일감이 둘 이상이면 1로 끝남
+- 첫 줄은 자리마다의 일감 수, 그 아래는 계획에 적힌 차례의 일감임. 끝나지 않은 앞 일감, 계획과 다른 키, 일감과 검토 요청의 주소를 함께 적음
+
+| 자리 | 고르는 기준 |
+|---|---|
+| 없음 | 창구에 없음 |
+| 접수 전 | `draft` |
+| 앞 일감 대기 | `ready`이고 계획의 앞 일감 가운데 `done`이 아닌 것이 있음 |
+| 준비됨 | `ready`이고 앞 일감이 모두 `done` |
+| 도는 중 | `in_progress`이고 아래 「사람 차례」가 아님 |
+| 사람 차례 | `in_progress`이고 마지막 실행이 `escalated`·`blocked`·`failed`·`no_change`이거나, `ready`이고 마지막 실행이 `blocked` |
+| 검토 대기 | `review` |
+| 끝남 | `done` |
 
 ## 2-1. 재작업
 

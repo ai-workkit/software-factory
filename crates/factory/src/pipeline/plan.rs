@@ -8,7 +8,9 @@ use crate::core::Task;
 use crate::io::host::Clock;
 use crate::io::state::{PlanNote, PlanNotes};
 use crate::judge::outgoing::{Masked, Masker};
-use crate::judge::planned::{body, differences, draft_problems, find};
+use crate::judge::planned::{
+    blocked_by, body, differences, draft_problems, find, standings, LastRun, Standing,
+};
 use crate::judge::taskplan::{Plan, PlannedTask};
 use crate::roles::{Cancel, PlanDraft, PlanTracker, RoleError};
 
@@ -162,10 +164,17 @@ fn apply_to(
     Ok(())
 }
 
-/// 선행 일감의 창구 ID다.
-fn blocked_by(task: &PlannedTask, ids: &BTreeMap<&str, String>) -> Vec<String> {
-    let known = task.blocked_by.iter().filter_map(|id| ids.get(id.as_str()));
-    known.cloned().collect()
+/// 계획의 일감마다의 지금이다. 읽기만 한다. 만들기 기록도 읽으므로 방금 만든 일감도 안다.
+pub fn plan_standings(
+    cx: &Cancel,
+    d: &PlanDeps,
+    plan: &Plan,
+    runs: &[LastRun],
+) -> Result<Vec<Standing>, Vec<Masked>> {
+    let notes = d.fresh().map_err(|e| d.failed("만들기 기록", &e))?;
+    let tasks = d.tasks(cx, &notes);
+    let tasks = tasks.map_err(|e| d.failed("창구의 일감 읽기", &e))?;
+    standings(plan, &tasks, runs).map_err(|p| d.masked(p))
 }
 
 /// 일감 하나를 만든다. 답을 받지 못하면 만들어졌는지 알 수 없으므로 부르기 전에 먼저 적는다.

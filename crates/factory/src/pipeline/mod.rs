@@ -24,7 +24,7 @@ use gocompat::gofmt::quote;
 use jiff::Zoned;
 
 pub use bump::propose;
-pub use plan::{apply, Applied, PlanDeps};
+pub use plan::{apply, plan_standings, Applied, PlanDeps};
 pub use poll::{poll, Results};
 pub use recorder::{Log, Recorder, Sink, Spent, Step};
 pub use run::run;

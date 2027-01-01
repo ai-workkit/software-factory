@@ -24,11 +24,12 @@ use factory::io::{github, jira};
 use factory::judge::hidden::sanitize;
 use factory::judge::markup::to_markdown;
 use factory::judge::outgoing::{Masked, Masker, Secrets};
+use factory::judge::planned::Stage;
 use factory::judge::{spec, taskplan};
-use factory::pipeline::{apply, PlanDeps};
+use factory::pipeline::{apply, plan_standings, PlanDeps};
 use factory::roles::{
-    Cancel, ChangeRequest, CheckReader, Notifier, Publisher, RequestHead, ReviewEnd, RoleError,
-    Stop, Tracker,
+    Cancel, ChangeRequest, CheckReader, Notifier, PlanDraft, PlanTracker, Publisher, RequestHead,
+    ReviewEnd, RoleError, Stop, Tracker,
 };
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
@@ -886,6 +887,20 @@ fn a_cut_plan_never_opens_an_issue_twice() {
         }
         let (done, why) = run(if known { now } else { later });
         assert_eq!(why, "", "{case}");
+        let seen = {
+            let now = if known { now } else { later };
+            let path = dir.join("login.json");
+            let notes = PlanNotes { path };
+            let (tracker, masker) = (&tracker, &masker);
+            let deps = PlanDeps {
+                tracker,
+                masker,
+                notes,
+                now,
+            };
+            plan_standings(&Cancel::new(), &deps, &plan, &[]).unwrap()
+        };
+        assert!(seen.iter().all(|s| s.stage == Stage::Draft), "{case}");
         assert!(
             done.iter().all(|d| !d.created && d.differs.is_empty()),
             "{case}: {done:?}"
@@ -908,6 +923,24 @@ fn a_cut_plan_never_opens_an_issue_twice() {
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+/// 번호가 없는 답을 만든 일감으로 적지 않는다.
+#[test]
+fn a_created_issue_without_a_number_is_an_error() {
+    let server = Server::answers(vec![answer(201, &[], "{}")]);
+    let tracker = github::Tracker {
+        client: github("tok", &server.url("")),
+        ready_label: "ready".into(),
+        milestone: String::new(),
+    };
+    let draft = PlanDraft {
+        title: masked("제목"),
+        body: masked("본문"),
+        blocked_by: Vec::new(),
+    };
+    let made = tracker.create_planned(&Cancel::new(), &draft);
+    assert!(made.unwrap_err().to_string().contains("번호가 없습니다"));
 }
 
 /// 만들 이슈를 GitHub 창구가 읽는 대로 읽어 계획과 다르면 하나도 만들지 않는다.

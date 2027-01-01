@@ -1,23 +1,28 @@
-//! `plan check`, `plan apply`. 계획 파일을 읽어 문제를 모두 보이고, 문제가 없는 계획의 일감을 창구에 draft로 만든다.
+//! `plan check`, `plan apply`, `plan status`. 계획 파일을 읽어 문제를 모두 보이고, 문제가 없는 계획의 일감을 창구에 draft로 만들고, 그 일감들의 지금을 보인다.
 
 use std::io::Write;
 use std::path::Path;
 
+use super::status::read_journal;
 use super::{print, Command, Ended, Failure, Project};
 use crate::io::host;
 use crate::io::state::PlanNotes;
 use crate::io::workspace::{plan_base, RepoRef};
-use crate::judge::outgoing::Masker;
+use crate::judge::outgoing::{Masked, Masker};
+use crate::judge::planned::{tally, LastRun, Standing};
 use crate::judge::taskplan::{self, Plan};
-use crate::pipeline::{apply, Applied, PlanDeps};
+use crate::pipeline::{apply, plan_standings, Applied, PlanDeps};
 use crate::roles::{Cancel, PlanTracker};
 
-const USAGE: &str = "쓰는 법: factory plan check|apply <계획 파일>";
+const USAGE: &str = "쓰는 법: factory plan check|apply|status <계획 파일>";
 
 /// 프로젝트가 있어야 하는 하위 명령이다.
 pub(super) fn read(args: &[String]) -> Result<Command, String> {
     match args {
         [what, file] if what == "apply" && !file.is_empty() => Ok(Command::PlanApply(file.into())),
+        [what, file] if what == "status" && !file.is_empty() => {
+            Ok(Command::PlanStatus(file.into()))
+        }
         _ => Err(USAGE.into()),
     }
 }
@@ -87,28 +92,53 @@ impl Project {
             let problems: Vec<String> = missing.iter().map(line).collect();
             return Ok(refuse(file, &problems, out, &self.masker)?);
         }
-        let deps = PlanDeps {
-            tracker,
-            masker: &self.masker,
-            notes: self.plan_notes(id),
-            now: host::now,
-        };
+        let deps = self.plan_deps(tracker, id);
         let (done, ended) = apply(cx, &deps, &plan, &required);
         let lines: Vec<String> = done.iter().map(applied_line).collect();
         self.print_lines(out, &lines)?;
         let Err(problems) = ended else { return Ok(()) };
-        // 이미 가린 글이다
-        for problem in &problems {
-            print(out, problem.as_str(), &self.masker)?;
-        }
+        self.print_masked(out, &problems)?;
         let (made, all) = (done.len(), plan.tasks.len());
         let why = format!("계획의 일감 {all}개 가운데 {made}개까지 되었습니다. 까닭을 고치고 다시 부르면 남은 것만 만듭니다");
         Err(why.into())
     }
 
-    fn plan_notes(&self, plan: &str) -> PlanNotes {
-        PlanNotes {
-            path: self.state_dir().join("plans").join(format!("{plan}.json")),
+    /// `plan status`. 읽기만 하고 잠금을 쥐지 않아 `poll`이 도는 중에도 된다.
+    pub(super) fn plan_status(
+        &self,
+        cx: &Cancel,
+        file: &Path,
+        out: &mut dyn Write,
+    ) -> Result<(), Ended> {
+        let plan = read_plan(file, out, &self.masker)?;
+        let id = named(&plan)?;
+        self.checked()?;
+        let tracker = self.tracker()?;
+        let deps = self.plan_deps(self.planner(tracker.planner())?, id);
+        let runs = read_journal(&self.journal(), |r| r.latest())?;
+        let runs: Vec<LastRun> = runs.into_iter().map(last_run).collect();
+        match plan_standings(cx, &deps, &plan, &runs) {
+            Ok(all) => self.print_lines(out, &status_lines(&all)),
+            Err(problems) => {
+                self.print_masked(out, &problems)?;
+                Err(format!("{}: 일감의 상태를 알 수 없습니다", file.display()).into())
+            }
+        }
+    }
+
+    fn print_masked(&self, out: &mut dyn Write, problems: &[Masked]) -> Result<(), Ended> {
+        let lines: Vec<String> = problems.iter().map(|p| p.as_str().into()).collect();
+        self.print_lines(out, &lines)
+    }
+
+    fn plan_deps<'a>(&'a self, tracker: &'a dyn PlanTracker, plan: &str) -> PlanDeps<'a> {
+        PlanDeps {
+            tracker,
+            masker: &self.masker,
+            notes: PlanNotes {
+                path: self.state_dir().join("plans").join(format!("{plan}.json")),
+            },
+            now: host::now,
         }
     }
 
@@ -130,4 +160,53 @@ fn applied_line(one: &Applied) -> String {
         keys => format!("\t계획과 다름: {}", keys.join(", ")),
     };
     format!("{what}\t{}\t일감 {}{differs}", one.id, one.task)
+}
+
+fn last_run(run: journal::Latest) -> LastRun {
+    LastRun {
+        task: run.task_id,
+        outcome: run.outcome,
+        cause: run.cause,
+        url: run.url,
+    }
+}
+
+/// 첫 줄은 자리마다의 수이고, 그 아래가 계획에 적힌 차례의 일감이다.
+fn status_lines(all: &[Standing]) -> Vec<String> {
+    let counts = tally(all);
+    let counts: Vec<String> = counts
+        .iter()
+        .map(|(stage, n)| format!("{} {n}", stage.name()))
+        .collect();
+    let mut out = vec![format!("일감 {}개: {}", all.len(), counts.join(", "))];
+    out.extend(all.iter().map(status_line));
+    out
+}
+
+fn status_line(one: &Standing) -> String {
+    let (task, url) = one.task.as_ref().map_or(("-", ""), |t| (&t.id, &t.url));
+    let (run, pull) = match &one.run {
+        None => ("-".to_string(), ""),
+        Some(r) if r.outcome.is_empty() => ("실행 중".to_string(), r.url.as_str()),
+        Some(r) if r.cause.is_empty() => (r.outcome.clone(), r.url.as_str()),
+        Some(r) => (format!("{}({})", r.outcome, r.cause), r.url.as_str()),
+    };
+    let mut line = format!(
+        "  {}\t{}\t일감 {task}\t{run}\t{}",
+        one.id,
+        one.stage.name(),
+        one.title
+    );
+    for (what, list) in [
+        ("기다림", one.waits.join(", ")),
+        ("계획과 다름", one.differs.join(", ")),
+    ] {
+        if !list.is_empty() {
+            line += &format!("\t{what}: {list}");
+        }
+    }
+    for address in [url, pull].iter().filter(|a| !a.is_empty()) {
+        line += &format!("\t{address}");
+    }
+    line
 }

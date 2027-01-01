@@ -291,6 +291,7 @@ factory scout       # 대상 레포의 점검을 돌려 실패한 것을 draft �
 factory bump -root "$PWD" osv.json   # osv-scanner의 JSON에서 go.mod의 버전만 올리는 draft 일감을 만든다. 에이전트 없이 고친다 (Rust factory만, SPEC §2-2)
 factory plan check plan.yaml   # 여러 일감으로 나눈 계획 파일의 검사. 빠진 의존, 순환, 겹치는 고쳐도 되는 경로를 한 번에 보인다 (Rust factory만, docs/design/plan.md)
 factory plan apply plan.yaml   # 검사를 통과한 계획의 일감을 창구에 draft로 만든다. 다시 불러도 같은 일감을 또 만들지 않고, ready로는 사람이 바꾼다 (Rust factory만, localmd와 github 창구만)
+factory plan status plan.yaml  # 계획의 일감마다 창구의 상태와 가장 나중 실행의 결과를 보인다. 읽기만 한다 (Rust factory만, localmd와 github 창구만)
 factory clean       # 결말이 난(검토 요청이 병합되거나 닫힌) 일감의 작업 폴더를 지운다
 factory status      # 지금 사람 차례인 일감(멈춘 것), 검토를 기다리는 것, 도는 중인 것. -C로 주면 프로젝트마다 (읽기만)
 factory stats       # 결과별 실행 수, 평균 시도·시간, 검증 통과율, 리뷰 승인율, 첫 시도에 올라간 비율, 결함 일감과 그 밖의 올라간 비율, 병합률(GitHub PR일 때)

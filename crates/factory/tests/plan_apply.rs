@@ -1,4 +1,4 @@
-//! 계획의 일감을 만드는 길. 빌드한 `factory`를 로컬 일감 창구로 돌린다. GitHub 창구는 `tests/http.rs`가 가짜 서버로 본다.
+//! 계획의 일감을 만들고 지금을 보는 길. 빌드한 `factory`를 로컬 일감 창구로 돌린다. GitHub 창구는 `tests/http.rs`가 가짜 서버로 본다.
 
 #![allow(clippy::unwrap_used)] // 테스트가 부르는 도움 함수에서도 바로 실패시킨다
 
@@ -10,14 +10,16 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use factory::core::{Status, Task};
-use factory::io::host::now;
+use factory::io::host::{self, now};
 use factory::io::localmd;
 use factory::io::state::PlanNotes;
 use factory::judge::outgoing::{Masked, Masker, Secrets};
+use factory::judge::planned::{body, standings, tally, LastRun, Stage};
 use factory::judge::taskplan::{check, Plan};
 use factory::pipeline::{apply, PlanDeps};
 use factory::roles::{Cancel, Created, PlanDraft, PlanTracker, RoleError, Tracker};
 use jiff::SignedDuration;
+use rusqlite::Connection;
 
 const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
@@ -430,6 +432,17 @@ fn a_cut_apply_goes_on_without_making_a_task_twice() {
     }
 }
 
+/// 둘이 함께 만들지 않는다.
+#[test]
+fn apply_waits_for_the_state_folder() {
+    let p = Project::new();
+    fs::create_dir(p.at(".factory")).unwrap();
+    let held = host::lock(&p.at(".factory")).unwrap();
+    p.refused();
+    drop(held);
+    assert_eq!(p.apply().0, 0);
+}
+
 /// 신호를 받으면 다음 일감을 만들지 않는다.
 #[test]
 fn a_stopped_apply_makes_nothing_more() {
@@ -452,4 +465,144 @@ fn a_stopped_apply_makes_nothing_more() {
     let (done, ended) = apply(&cx, &deps, &plan(), &[]);
     assert!(done.is_empty() && ended.is_err());
     assert!(p.tasks().is_empty());
+}
+
+// --- 지금 ---
+
+#[test]
+fn status_reads_the_tracker_and_the_journal_and_writes_nothing() {
+    let p = Project::new();
+    let status = || p.factory(&["plan", "status", "plan.yaml"]);
+    let (code, out, err) = status();
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(
+        out.starts_with("일감 4개: 없음 4\n  password-hash\t없음\t일감 -\t-\t비밀번호 해시를 만들고 견주는 함수\n"),
+        "{out}"
+    );
+    assert!(!p.at(".factory").exists());
+    assert!(p.tasks().is_empty());
+
+    assert_eq!(p.apply().0, 0);
+    p.edit("tasks/CHK-1.md", "status: draft", "status: done");
+    p.edit("tasks/CHK-2.md", "status: draft", "status: in_progress");
+    p.edit("tasks/CHK-4.md", "status: draft", "status: ready");
+    p.edit(
+        "tasks/CHK-4.md",
+        "title: 화면에서",
+        "title: 바꾼 제목, 화면에서",
+    );
+    let db = Connection::open(p.at(".factory/journal.db")).unwrap();
+    db.pragma_update(None, "journal_mode", "wal").unwrap();
+    db.execute_batch(include_str!("../../../testdata/journal/go-schema.sql"))
+        .unwrap();
+    db.execute_batch(
+        "INSERT INTO runs (task_id, title, started_at, ended_at, outcome, cause, url) VALUES
+         ('CHK-1', '하나', 1, 2, 'escalated', 'verify', ''),
+         ('CHK-1', '하나', 3, 4, 'published', '', 'https://example.com/1'),
+         ('CHK-2', '둘', 5, 6, 'escalated', 'secret_leak', 'planted-token-value'),
+         ('T-9', '계획 밖', 7, 8, 'failed', '', '');",
+    )
+    .unwrap();
+    drop(db);
+    let before = p.tasks();
+    // 다른 명령이 도는 중에도 읽는다
+    let _held = host::lock(&p.at(".factory")).unwrap();
+    let (code, out, err) = status();
+    assert_eq!((code, err.as_str()), (0, ""));
+    let want = "일감 4개: 접수 전 1, 앞 일감 대기 1, 사람 차례 1, 끝남 1\n\
+        \x20 password-hash\t끝남\t일감 CHK-1\tpublished\t비밀번호 해시를 만들고 견주는 함수\t<tasks>/CHK-1.md\thttps://example.com/1\n\
+        \x20 login-api\t사람 차례\t일감 CHK-2\tescalated(secret_leak)\t로그인 API\t<tasks>/CHK-2.md\t***\n\
+        \x20 login-page\t접수 전\t일감 CHK-3\t-\t로그인 화면\t<tasks>/CHK-3.md\n\
+        \x20 login-e2e\t앞 일감 대기\t일감 CHK-4\t-\t화면에서 API까지 이어지는 테스트\t기다림: login-api, login-page\t계획과 다름: title\t<tasks>/CHK-4.md\n";
+    let tasks = p.at("tasks").display().to_string();
+    assert_eq!(out.replace(&tasks, "<tasks>"), want);
+    assert_eq!(p.tasks(), before);
+
+    write(&p.at("tasks/CHK-9.md"), &before["CHK-2.md"]);
+    let (code, out, err) = status();
+    assert_eq!(code, 1);
+    assert!(out.contains("여럿에 있습니다: CHK-2, CHK-9"), "{out}");
+    assert!(err.contains("상태를 알 수 없습니다"), "{err}");
+}
+
+/// 창구의 상태와 마지막 실행의 결과마다 자리가 정해진다.
+#[test]
+fn the_stage_follows_the_tracker_and_the_last_run() {
+    let plan = check(
+        "version: 1\nid: p\nrequirements: [{id: R, text: r}]\ntasks:\n\
+         \x20 - {id: a, title: A, requirements: [R], acceptance_criteria: [x], allowed_paths: [a/]}\n\
+         \x20 - {id: b, title: B, blocked_by: [a], acceptance_criteria: [x], allowed_paths: [b/]}\n",
+    )
+    .unwrap();
+    let task = |id: &str, name: &str, status: Status| Task {
+        id: id.into(),
+        title: name.to_uppercase(),
+        body: format!("- 계획 `p`의 일감 `{name}`"),
+        status,
+        priority: 3,
+        milestone: String::new(),
+        blocked_by: Vec::new(),
+        url: String::new(),
+        author: String::new(),
+        bug: false,
+    };
+    use Status::{Done, Draft, InProgress, Ready, Review};
+    for (first, second, outcome, stage) in [
+        (Done, Draft, None, Stage::Draft),
+        (Done, Ready, None, Stage::Ready),
+        (Review, Ready, None, Stage::Waiting),
+        (Draft, Ready, None, Stage::Waiting),
+        (Done, Ready, Some("blocked"), Stage::Handed),
+        (Done, Ready, Some("escalated"), Stage::Ready),
+        (Done, InProgress, None, Stage::Running),
+        (Done, InProgress, Some(""), Stage::Running),
+        (Done, InProgress, Some("interrupted"), Stage::Running),
+        (Done, InProgress, Some("escalated"), Stage::Handed),
+        (Done, InProgress, Some("failed"), Stage::Handed),
+        (Done, InProgress, Some("no_change"), Stage::Handed),
+        (Done, Review, Some("published"), Stage::Review),
+        (Done, Done, Some("escalated"), Stage::Done),
+    ] {
+        let tasks = [task("1", "a", first), task("2", "b", second)];
+        let run = |outcome: &str| LastRun {
+            task: "2".into(),
+            outcome: outcome.into(),
+            ..LastRun::default()
+        };
+        let runs: Vec<LastRun> = outcome.map(run).into_iter().collect();
+        let all = standings(&plan, &tasks, &runs).unwrap();
+        assert_eq!(all[1].stage, stage, "{first:?} {second:?} {outcome:?}");
+        assert_eq!(all[1].waits.is_empty(), first == Done);
+        assert_eq!(all[0].run, None);
+        assert_eq!(tally(&all).values().sum::<usize>(), 2);
+    }
+    let all = standings(&plan, &[], &[]).unwrap();
+    assert_eq!(tally(&all), BTreeMap::from([(Stage::Missing, 2)]));
+}
+
+/// GitHub에서 본문을 고치면 줄 끝이 CRLF가 된다. 코드 블록에 옮겨 적은 표시는 계획의 일감이 아니다.
+#[test]
+fn a_task_is_read_as_the_factory_reads_it() {
+    let plan = plan();
+    let hash = &plan.tasks[0];
+    let made = body("login", hash);
+    let task = |id: &str, body: String| Task {
+        id: id.into(),
+        title: hash.title.clone(),
+        body,
+        status: Status::Draft,
+        priority: 3,
+        milestone: String::new(),
+        blocked_by: Vec::new(),
+        url: String::new(),
+        author: String::new(),
+        bug: false,
+    };
+    let tasks = [
+        task("1", format!("```\n{made}```\n")),
+        task("2", made.replace('\n', "\r\n")),
+    ];
+    let all = standings(&plan, &tasks, &[]).unwrap();
+    assert_eq!(all[0].task.as_ref().unwrap().id, "2");
+    assert_eq!(all[0].differs, Vec::<&str>::new());
 }

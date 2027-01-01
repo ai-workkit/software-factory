@@ -70,6 +70,12 @@ pub fn differences(plan: &PlannedTask, blocked_by: &[String], task: &Task) -> Ve
     wrong.map(|(key, _)| key).collect()
 }
 
+/// 선행 일감의 창구 ID다. `ids`는 계획의 일감 `id`마다의 창구 ID다.
+pub fn blocked_by(task: &PlannedTask, ids: &BTreeMap<&str, String>) -> Vec<String> {
+    let known = task.blocked_by.iter().filter_map(|id| ids.get(id.as_str()));
+    known.cloned().collect()
+}
+
 /// 만들 일감(`draft`)을 창구가 읽을 모양으로 받아, 만들면 안 되는 까닭을 모두 찾는다.
 /// `required`는 대상 레포가 정한 절 제목이다.
 pub fn draft_problems(
@@ -126,4 +132,123 @@ pub fn find<'a>(
     } else {
         Err(problems)
     }
+}
+
+/// 계획의 일감이 지금 있는 자리다. 차례는 앞으로 나아가는 차례다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    /// 창구에 없음
+    Missing,
+    /// 사람이 아직 접수로 바꾸지 않음
+    Draft,
+    /// 접수됐지만 앞 일감이 끝나지 않음
+    Waiting,
+    /// 접수돼 차례를 기다림
+    Ready,
+    Running,
+    /// 마지막 실행이 사람에게 넘어감
+    Handed,
+    Review,
+    Done,
+}
+
+impl Stage {
+    pub fn name(self) -> &'static str {
+        match self {
+            Stage::Missing => "없음",
+            Stage::Draft => "접수 전",
+            Stage::Waiting => "앞 일감 대기",
+            Stage::Ready => "준비됨",
+            Stage::Running => "도는 중",
+            Stage::Handed => "사람 차례",
+            Stage::Review => "검토 대기",
+            Stage::Done => "끝남",
+        }
+    }
+}
+
+/// 저널에 있는 일감 하나의 가장 나중 실행이다.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastRun {
+    /// 창구 ID
+    pub task: String,
+    /// 도는 중이면 빈 값
+    pub outcome: String,
+    pub cause: String,
+    /// 검토 요청의 주소
+    pub url: String,
+}
+
+/// 계획의 일감 하나의 지금이다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    /// 계획 안의 이름
+    pub id: String,
+    pub title: String,
+    pub stage: Stage,
+    /// 창구의 일감. 없으면 `None`
+    pub task: Option<Task>,
+    /// 아직 끝나지 않은 앞 일감의 계획 안 이름
+    pub waits: Vec<String>,
+    /// 창구의 일감이 계획과 다르면 그 키
+    pub differs: Vec<&'static str>,
+    pub run: Option<LastRun>,
+}
+
+/// 창구의 일감과 저널의 실행에서 계획의 일감마다 지금을 셈한다. 계획에 적힌 차례다.
+pub fn standings(
+    plan: &Plan,
+    tasks: &[Task],
+    runs: &[LastRun],
+) -> Result<Vec<Standing>, Vec<String>> {
+    let found = find(plan, tasks)?;
+    let ids: BTreeMap<&str, String> = found.iter().map(|(id, t)| (*id, t.id.clone())).collect();
+    let done = |id: &str| found.get(id).is_some_and(|t| t.status == Status::Done);
+    let standing = |planned: &PlannedTask| {
+        let task = found.get(planned.id.as_str()).copied();
+        let run = task.and_then(|t| runs.iter().find(|r| r.task == t.id));
+        let waits = planned.blocked_by.iter().filter(|id| !done(id));
+        let waits: Vec<String> = waits.cloned().collect();
+        Standing {
+            id: planned.id.clone(),
+            title: planned.title.clone(),
+            stage: stage(task.map(|t| t.status), !waits.is_empty(), run),
+            task: task.cloned(),
+            waits,
+            differs: task.map_or_else(Vec::new, |t| {
+                differences(planned, &blocked_by(planned, &ids), t)
+            }),
+            run: run.cloned(),
+        }
+    };
+    Ok(plan.tasks.iter().map(standing).collect())
+}
+
+fn stage(status: Option<Status>, waits: bool, run: Option<&LastRun>) -> Stage {
+    let outcome = run.map_or("", |r| r.outcome.as_str());
+    match status {
+        None => Stage::Missing,
+        Some(Status::Draft) => Stage::Draft,
+        // 관문에서 막힌 일감은 준비 상태로 남는다. 그 밖의 결과는 사람이 다시 준비로 바꾼 것이다
+        Some(Status::Ready) if outcome == "blocked" => Stage::Handed,
+        Some(Status::Ready) if waits => Stage::Waiting,
+        Some(Status::Ready) => Stage::Ready,
+        Some(Status::InProgress)
+            if matches!(outcome, "escalated" | "blocked" | "failed" | "no_change") =>
+        {
+            Stage::Handed
+        }
+        Some(Status::InProgress) => Stage::Running,
+        Some(Status::Review) => Stage::Review,
+        Some(Status::Done) => Stage::Done,
+    }
+}
+
+/// 자리마다의 일감 수다. 하나도 없는 자리는 없다.
+pub fn tally(all: &[Standing]) -> BTreeMap<Stage, usize> {
+    let mut counts = BTreeMap::new();
+    for one in all {
+        *counts.entry(one.stage).or_default() += 1;
+    }
+    counts
 }
