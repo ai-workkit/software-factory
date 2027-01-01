@@ -19,6 +19,63 @@
 - 세 저장소가 어떻게 이어지는지는 [docs/지도.md](docs/지도.md), 왜 이렇게 만들었는지는 [docs/결정.md](docs/결정.md)에 있음
 - 멈춘 일감과 장애를 다루는 법은 [docs/운영.md](docs/운영.md), 무엇을 믿고 무엇이 막는지는 [docs/위협.md](docs/위협.md)에 있음
 
+## 구조와 기술
+
+<!-- archdeck:figure -->
+<a href="README-diagrams/software-factory-tech.svg#gh-light-mode-only"><img alt="software-factory의 구조와 기술" src="README-diagrams/software-factory-tech.svg"></a><a href="README-diagrams/software-factory-tech.dark.svg#gh-dark-mode-only" style="display:none"><img alt="software-factory의 구조와 기술" src="README-diagrams/software-factory-tech.dark.svg"></a>
+
+<details><summary>dg</summary>
+
+```dg
+fig software-factory-tech "software-factory의 구조와 기술" box=row
+cols in core run out
+rows a b c d
+zone box "Docker 방식의 격리" : agent verify proxy
+node tasks   "일감 창구"       "GitHub, Jira, 로컬 md"    icon=contract col=in   row=a
+node wiki    "문맥, 실행 기록" "Markdown"                 icon=standard col=in   row=b
+node human   "사람의 세션"     "Claude Code"              icon=person   col=in   row=d
+node factory "팩토리 본체"     "Go (기본)"                icon=server   col=core row=b
+node rust    "새 본체"         "Rust"                     icon=server   col=core row=a
+node journal "저널"            "SQLite"                   icon=storage  col=core row=c
+node daemon  "상시 데몬"       "Rust, axum"               icon=server   col=core row=d
+node agent   "코딩 에이전트"   "Claude Code, Codex CLI"   icon=agent    col=run  row=b
+node verify  "검증"            "대상 레포의 명령"         icon=quality  col=run  row=c
+node proxy   "나가는 길 제한"  "tinyproxy"                icon=gateway  col=out  row=b
+node pr      "검토 요청"       "git, GitHub REST API"     icon=approve  col=out  row=a
+tasks -> factory "HTTP, 파일"
+wiki -> factory "파일"
+factory -> agent "CLI" k=sync
+factory -> verify "셸" k=sync
+agent -> proxy "HTTPS" k=sync
+factory -> pr "HTTP"
+factory -> journal "SQL"
+factory -> rust "프로젝트마다" k=ctrl
+daemon -> journal "SQL"
+human -> daemon "MCP, 훅" k=sync
+legend line data "데이터"
+legend line sync "실행, 요청"
+legend line ctrl "Rust로 옮기는 중"
+```
+
+</details>
+<!-- /archdeck:figure -->
+
+- 기본 본체는 Go이고, 점선은 Rust로 옮기는 중인 길임. `journal adopt`로 넘긴 프로젝트와 Rust가 저널을 처음 만든 프로젝트만 Rust가 맡음
+- 두 본체는 같은 형식의 저널을 씀. 프로젝트마다 실행 표를 쓰는 쪽은 하나임
+- 격리 없는 방식(`sandbox: host`)에서는 컨테이너와 프록시를 쓰지 않음
+
+| 무엇 | 기술 | 쓰는 곳 |
+|---|---|---|
+| 팩토리 본체(기본) | Go, 표준 라이브러리의 `net/http`와 `os/exec` | `cmd/factory`, `internal/` |
+| 팩토리 본체(옮기는 중) | Rust, `reqwest`, `rusqlite` | `crates/factory`, `crates/journal` |
+| 상시 데몬 | Rust, `axum`, `tokio`, MCP SDK `rmcp` | `crates/factoryd` |
+| 저널 | SQLite. Go는 `modernc.org/sqlite`, Rust는 `rusqlite` | `internal/journal`, `crates/journal` |
+| 격리 | Docker, 나가는 길은 tinyproxy의 허용 목록 | `internal/runner`, `images/` |
+| 코딩 에이전트 | Claude Code, Codex CLI를 명령으로 실행 | `internal/agent`, `images/agent` |
+| 일감과 검토 요청 | GitHub REST API, Jira REST API, 로컬 Markdown, `git` | `internal/github`, `internal/jira`, `internal/localmd`, `internal/gitx` |
+| 설정 | YAML, 데몬은 TOML | `.factory.yaml`, `crates/factoryd` |
+| CI | GitHub Actions, golangci-lint, clippy | `.github/workflows/ci.yml` |
+
 ## 빌드와 검사
 
 <!-- doccheck:run -->
