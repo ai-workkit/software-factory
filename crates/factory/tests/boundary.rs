@@ -49,6 +49,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("judge/replay.rs", Layer::Judge),
     ("judge/scopetrace.rs", Layer::Judge),
     ("judge/spec.rs", Layer::Judge),
+    ("judge/taskplan.rs", Layer::Judge),
     ("judge/unseen.rs", Layer::Judge),
     ("roles.rs", Layer::Roles),
     ("io/mod.rs", Layer::Io),
@@ -86,6 +87,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("cli/extract.rs", Layer::Cli),
     ("cli/findings.rs", Layer::Cli),
     ("cli/init.rs", Layer::Cli),
+    ("cli/plan.rs", Layer::Cli),
     ("cli/replay.rs", Layer::Cli),
     ("cli/status.rs", Layer::Cli),
     ("main.rs", Layer::Cli),
@@ -313,7 +315,7 @@ fn upper_layers_touch_the_outside_only_through_io() {
         let known = ["std::io", "crate::io", "crate::pipeline"];
         assert_eq!(found, known, "cli/{file}.rs");
     }
-    for file in ["digest", "doctor", "extract", "init"] {
+    for file in ["digest", "doctor", "extract", "init", "plan"] {
         let found = forbidden_names(&read(&format!("cli/{file}.rs")));
         assert_eq!(found, ["std::io", "crate::io"], "cli/{file}.rs");
     }

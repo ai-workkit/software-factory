@@ -14,7 +14,7 @@ use regex::Regex;
 use crate::judge::address::credentials;
 use crate::judge::answer::{DEFAULT_LIMIT_PATTERNS, DEFAULT_TRANSIENT_PATTERNS};
 use crate::judge::mutants::Tool;
-use crate::judge::paths::{check_rule, CONFIG_PATH};
+use crate::judge::paths::{check_rule, is_one_file, CONFIG_PATH};
 use crate::judge::prompt::InstructionOptions;
 
 /// `checks_full_every`를 적지 않았을 때의 날수다.
@@ -255,10 +255,9 @@ impl RepoConfig {
             }
         }
         // threat_model 경로는 그대로 보호 경로 규칙이 된다. git이 읽는 파일과 규칙이 맞추는 파일이 같아야 하므로
-        // glob 글자, ./.. 단계, 끝의 /, git의 rev:path 꼴을 받지 않는다. 다르면 위협 모델을 고친 변경이 멈추지 않는다.
+        // 파일 하나의 경로만 받는다(`is_one_file`). 다르면 위협 모델을 고친 변경이 멈추지 않는다.
         let t = &self.threat_model;
-        let odd = ['\n', ':', '*', '?', '[', ']', '\\'];
-        if !t.is_empty() && (t.contains(odd) || t.ends_with('/') || check_rule(t).is_err()) {
+        if !t.is_empty() && !is_one_file(t) {
             return wrong(format!(
                 "threat_model {}는 저장소 안 파일 하나의 상대 경로여야 합니다 (glob 글자, . .. 단계 없이)",
                 quote(t)

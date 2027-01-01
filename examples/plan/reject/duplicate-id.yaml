@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../../docs/schema/plan.schema.json
+# 겹치는 id: 일감 둘이 login
+version: 1
+requirements:
+  - {id: R1, text: 로그인할 수 있다}
+tasks:
+  - id: login
+    title: 로그인 API
+    requirements: [R1]
+    acceptance_criteria: [맞는 비밀번호로 부르면 200이 온다]
+    allowed_paths: [internal/login/]
+  - id: login
+    title: 로그인 화면
+    requirements: [R1]
+    acceptance_criteria: [401을 받으면 실패 문구가 보인다]
+    allowed_paths: [web/login/]

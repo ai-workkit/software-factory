@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../../../docs/schema/plan.schema.json
+# 계약 파일을 쓰기 범위에 넣은 일감: api/가 api/login.yaml을 담음
+version: 1
+requirements:
+  - {id: R1, text: 로그인할 수 있다}
+contracts:
+  - path: api/login.yaml
+tasks:
+  - id: login-api
+    title: 로그인 API
+    requirements: [R1]
+    acceptance_criteria: [맞는 비밀번호로 부르면 200이 온다]
+    allowed_paths: [internal/login/, api/]
