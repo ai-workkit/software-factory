@@ -23,6 +23,7 @@ pub mod replay;
 mod scopetrace;
 pub mod spec;
 pub mod taskplan;
+pub mod trace;
 mod unseen;
 
 use regex::Regex;

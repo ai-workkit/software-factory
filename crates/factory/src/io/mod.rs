@@ -15,6 +15,7 @@ pub mod proc;
 pub mod replay;
 pub mod runner;
 pub mod state;
+pub mod trace;
 pub mod workspace;
 
 use std::fs::{DirBuilder, File, OpenOptions};
