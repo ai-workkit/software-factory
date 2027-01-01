@@ -142,7 +142,9 @@ impl Page<'_> {
         } = match now {
             Err(why) => {
                 let why = self.text(why);
-                return format!("<h3>계획</h3>\n<p class=\"reason\">{why}</p>\n");
+                return format!(
+                    "<h3>계획</h3>\n<p class=\"reason\">{why}</p>\n<h3>저널의 일감</h3>\n"
+                );
             }
             Ok(now) => now,
         };
@@ -167,9 +169,9 @@ impl Page<'_> {
         format!(
             "<h3>계획 {}</h3>\n{note}<dl class=\"counts\">{counts}</dl>\n\
              <p class=\"dim\">진행 중은 도는 중과 검토 대기, 막힘은 사람 차례, 대기는 그 앞의 자리임. 계약이 바뀐 일감은 사람이 다시 봐야 함</p>\n\
-             <div class=\"scroll\"><table>\n<thead><tr><th>일감</th><th>제목</th><th>자리</th><th>선행 일감</th>\
-             <th>에이전트</th><th>창구의 일감</th><th>마지막 실행</th><th>바뀐 계약</th><th>계획과 다름</th></tr></thead>\n\
-             <tbody>\n{rows}</tbody>\n</table></div>\n",
+             <div class=\"scroll\"><table>\n<thead><tr><th>일감</th><th>제목</th><th>자리</th><th>바뀐 계약</th>\
+             <th>선행 일감</th><th>에이전트</th><th>창구의 일감</th><th>마지막 실행</th><th>계획과 다름</th></tr></thead>\n\
+             <tbody>\n{rows}</tbody>\n</table></div>\n<h3>저널의 일감</h3>\n",
             self.known(plan.id.as_deref().unwrap_or_default()),
         )
     }
@@ -201,11 +203,11 @@ impl Page<'_> {
             self.known(&task.id),
             self.known(&task.title),
             stage,
+            listed(now.changed.iter().map(known).collect()),
             listed(before.collect()),
             task.agent.as_ref().map_or("기본".into(), known),
             there.unwrap_or("없음".into()),
             run.unwrap_or(NONE.into()),
-            listed(now.changed.iter().map(known).collect()),
             listed(now.differs.iter().map(|k| k.to_string()).collect()),
         ];
         format!("<tr><td>{}</td></tr>\n", cells.join("</td><td>"))

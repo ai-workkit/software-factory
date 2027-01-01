@@ -651,7 +651,7 @@ fn status_marks_the_tasks_whose_contract_changed() {
 
 /// 현황 페이지에서 계획의 일감을 늘어놓은 표의 칸이다. 태그는 지운다.
 fn rows(html: &str) -> Vec<Vec<String>> {
-    let Some((_, plan)) = html.split_once("<th>선행 일감</th>") else {
+    let Some((_, plan)) = html.split_once("<h3>계획 ") else {
         return Vec::new();
     };
     let plan = plan.split("</table>").next().unwrap();
@@ -660,7 +660,7 @@ fn rows(html: &str) -> Vec<Vec<String>> {
         parts.collect::<String>()
     };
     let cells = |row: &str| row.split("<td>").skip(1).map(text).collect();
-    plan.split("<tr>").skip(1).map(cells).collect()
+    plan.split("<tr>").skip(2).map(cells).collect()
 }
 
 /// 페이지의 계획 집계는 저널과 창구의 값이고, `plan status`와 같은 답이다.
@@ -730,22 +730,22 @@ fn the_page_counts_the_plan_from_the_journal() {
         let said: Vec<&str> = line.trim().split('\t').collect();
         // 이름, 자리, 창구의 일감이 `plan status`와 같다
         let task = said[2].strip_prefix("일감 ").unwrap();
-        assert_eq!([&*row[0], &*row[2], &*row[5]], [said[0], said[1], task]);
+        assert_eq!([&*row[0], &*row[2], &*row[6]], [said[0], said[1], task]);
         // 마지막 실행은 저널의 값이다
         let run = latest.iter().find(|r| r.task_id == task);
         let run = run.map_or("기록 없음".into(), |r| match r.cause.as_str() {
             "" => r.outcome.clone(),
             _ => format!("{}, 원인 &lt;i&gt;***", r.outcome),
         });
-        assert_eq!(row[6], run, "{row:?}");
-        assert_eq!(row[7], "api/login.yaml", "{row:?}");
+        assert_eq!(row[7], run, "{row:?}");
+        assert_eq!(row[3], "api/login.yaml", "{row:?}");
     }
     assert_eq!(all[1][1], "&lt;b&gt;로그인&lt;/b&gt; API");
     assert_eq!(
-        all[3][3],
+        all[3][4],
         "login-api (끝나지 않음), login-page (끝나지 않음)"
     );
-    assert_eq!(all[1][3], "password-hash");
+    assert_eq!(all[1][4], "password-hash");
     assert!(!html.contains(SECRET) && !html.contains("<b>"));
 
     // 계획을 주지 않으면 창구와 base를 보지 않는다

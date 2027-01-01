@@ -85,8 +85,11 @@ fn named(plan: &Plan) -> Result<&str, String> {
 
 impl Project {
     fn read_plan(&self, file: &Path, out: &mut dyn Write) -> Result<Plan, Failure> {
-        let agents = || self.config.agent_names().map_err(|e| e.to_string());
-        read_plan(file, agents, out, &self.masker)
+        read_plan(file, || self.agent_names(), out, &self.masker)
+    }
+
+    fn agent_names(&self) -> Result<BTreeSet<String>, String> {
+        self.config.agent_names().map_err(|e| e.to_string())
     }
 
     pub(super) fn plan_apply(
@@ -154,8 +157,8 @@ impl Project {
         runs: Vec<LastRun>,
     ) -> Result<(Plan, Vec<Standing>), String> {
         let text = host::read_config(file).map_err(|e| e.to_string())?;
-        let agents = || self.config.agent_names().map_err(|e| e.to_string());
-        let plan = taskplan::check(&text, agents).map_err(|problems| problems.join("\n"))?;
+        let plan = taskplan::check(&text, || self.agent_names())
+            .map_err(|problems| problems.join("\n"))?;
         let all = self.standings(cx, &plan, || Ok(runs))?;
         let all = all.map_err(|problems| {
             let problems: Vec<&str> = problems.iter().map(Masked::as_str).collect();
