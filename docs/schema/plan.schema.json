@@ -64,6 +64,10 @@
             "description": "일감 설명(Markdown). 완료 조건과 고쳐도 되는 경로는 여기가 아니라 아래 키에 적는다",
             "type": "string"
           },
+          "agent": {
+            "description": "이 일감을 구현할 에이전트. 프로젝트 설정(factory.yaml)의 agents에 적은 이름이고 명령은 적지 않는다. 적지 않으면 설정의 agent가 한다",
+            "$ref": "#/$defs/id"
+          },
           "blocked_by": {
             "description": "먼저 끝나야 하는 일감의 id. 이 계획 안의 것만 적는다",
             "type": "array",

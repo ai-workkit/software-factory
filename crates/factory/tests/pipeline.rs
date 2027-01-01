@@ -29,8 +29,8 @@ use factory::judge::paths::DEFAULT_PROTECTED;
 use factory::judge::prompt::SECURITY_MARK;
 use factory::judge::spec;
 use factory::pipeline::{
-    clean, poll, run, scout, CheckEnd, Cycle, Deps, Log, Recorder, Results, RunError, RunResult,
-    Sink, TIMEOUT_VERIFY,
+    clean, poll, run, scout, CheckEnd, Cycle, Deps, Log, NamedAgent, Recorder, Results, RunError,
+    RunResult, Sink, TIMEOUT_VERIFY,
 };
 use factory::roles::{
     Agent, AgentAnswer, AgentError, Cancel, ChangeRequest, Context, Created, Memory, Notifier,
@@ -433,6 +433,7 @@ impl Lab {
             control: false,
             factory_version: "rs-test".into(),
             agent_program: None,
+            agents: BTreeMap::new(),
             cycle: Cycle::off(state),
         }
     }
@@ -1722,11 +1723,89 @@ fn a_contract_line_that_cannot_be_read_stops_before_the_agent() {
     }
 }
 
+/// 에이전트를 고른 계획의 일감이다.
+fn choosing(names: &[&str]) -> String {
+    let lines: String = names.iter().map(|n| format!("- 에이전트 {n}\n")).collect();
+    format!("{BODY}\n## 계획\n\n- 계획 `login`의 일감 `api`\n{lines}")
+}
+
+fn named(agent: &Arc<Bot>, program: &str) -> NamedAgent {
+    NamedAgent {
+        agent: Arc::clone(agent) as Arc<dyn Agent>,
+        program: program.into(),
+    }
+}
+
+/// 구현만 고른 에이전트가 한다. 어느 것이 했는지와 그 프로그램의 버전이 저널에 남고, 재작업도 같은 것을 부른다.
+#[test]
+fn a_task_runs_with_the_agent_it_names() {
+    let lab = Lab::plain();
+    lab.edit(|t| t.body = choosing(&["`careful`"]));
+    let (chosen, reviewer) = (writes("ok\n"), Bot::saying(&[APPROVE]));
+    let mut d = lab.deps(&no_agent(), &[]);
+    d.agent_program = Some("false".into());
+    d.reviewer = Some(Arc::clone(&reviewer) as Arc<dyn Agent>);
+    d.agents = [
+        ("careful".into(), named(&chosen, "git")),
+        ("other".into(), named(&no_agent(), "false")),
+    ]
+    .into();
+    ended(&d, Outcome::Published);
+    let accepted = "SELECT detail FROM steps WHERE name = 'accept' ORDER BY id";
+    assert_eq!(lab.journal(accepted), ["에이전트 careful"]);
+    let version = lab.journal("SELECT agent_version FROM runs");
+    assert!(version[0].starts_with("git version"), "{version:?}");
+    assert_eq!((chosen.prompts().len(), reviewer.prompts().len()), (1, 1));
+
+    lab.ask("고쳐 주세요");
+    polled(&d);
+    assert_eq!(chosen.prompts().len(), 2);
+    assert_eq!(lab.journal(accepted).len(), 2);
+
+    // 이름이 없으면 설정의 agent가 하고 저널도 전과 같다
+    let lab = Lab::plain();
+    lab.edit(|t| t.body = choosing(&[]));
+    let agent = writes("ok\n");
+    let mut d = lab.deps(&agent, &[]);
+    d.agents = [("careful".into(), named(&no_agent(), "false"))].into();
+    ended(&d, Outcome::Published);
+    assert_eq!(lab.journal(accepted), [""]);
+    assert_eq!(agent.prompts().len(), 1);
+}
+
+/// 설정에 없는 이름이나 읽지 못하는 줄이면 다른 에이전트로 대신하지 않는다.
+#[test]
+fn an_agent_that_is_not_configured_is_never_replaced() {
+    for (names, why) in [
+        (&["`slow`"][..], "설정의 agents에 없습니다: \"slow\""),
+        (&["careful"], "읽지 못합니다: - 에이전트 careful"),
+        (&["`claude -p`"], "읽지 못합니다"),
+        (&["`careful`", "`careful`"], "에이전트를 둘 이상"),
+    ] {
+        let lab = Lab::plain();
+        lab.edit(|t| t.body = choosing(names));
+        let mut d = lab.deps(&no_agent(), &[]);
+        d.agents = [("careful".into(), named(&no_agent(), "false"))].into();
+        let said = ended(&d, Outcome::Skipped);
+        assert!(said.contains(why), "{names:?}: {said}");
+        assert!(lab.end().is_empty(), "{names:?}");
+
+        // 관문을 지나지 않는 재작업
+        lab.edit(|t| t.body = BODY.into());
+        d.agent = writes("ok\n");
+        published_then(&lab, &mut d, no_agent());
+        lab.edit(|t| t.body = choosing(names));
+        let r = polled(&d).remove("T-1").unwrap();
+        assert_eq!(r.outcome, Some(Outcome::Blocked), "{names:?}: {r:?}");
+        assert!(r.detail.as_str().contains(why), "{names:?}: {r:?}");
+    }
+}
+
 /// 계획의 표시가 없는 일감에서는 같은 모양의 글이 아무 뜻도 없다.
 #[test]
-fn a_task_without_a_plan_ignores_contract_lines() {
+fn a_task_without_a_plan_ignores_the_lines() {
     let lab = contract_lab();
-    let body = pinned("f39db8e8").replace("- 계획 `login`의 일감 `api`\n", "");
+    let body = pinned("f39db8e8").replace("- 계획 `login`의 일감 `api`\n", "- 에이전트 `slow`\n");
     lab.edit(|t| t.body = body);
     let agent = Bot::new(|_, dir, _, _| {
         write(dir.join("hello.txt"), "ok\n");
@@ -3732,6 +3811,23 @@ fn run_prints_one_result() {
     let said = project.run(&["run", "T-1"]);
     let want = "오류: 일감 T-1의 상태가 review입니다 (ready만 시작)\n";
     assert_eq!((said.code, said.err.as_str()), (1, want));
+}
+
+/// 명령은 설정의 `agents`에서만 온다. 일감이 고르지 않으면 `agent`가 한다.
+#[test]
+fn a_planned_task_runs_the_configured_command() {
+    for (names, code) in [(&["`careful`"][..], 0), (&[], 1), (&["`slow`"], 11)] {
+        let project = Project::new("agent.sh", "exit 3");
+        let careful = project.dir.0.join("bin/careful.sh");
+        executable(&careful, &format!("cat >/dev/null\n{WRITE_OK}"));
+        project.add_config(&format!("agents: {{careful: [{}]}}\n", careful.display()));
+        project.task(&format!(
+            "title: 헬로\nstatus: ready\n---\n{}",
+            choosing(names)
+        ));
+        let said = project.run(&["run", "-exit-code", "T-1"]);
+        assert_eq!(said.code, code, "{names:?}: {said:?}");
+    }
 }
 
 /// `SPEC.md` §2-4의 표다. 올라가지 않은 결과를 0으로 읽지 않는다.

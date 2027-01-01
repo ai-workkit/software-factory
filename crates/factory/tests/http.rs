@@ -818,7 +818,8 @@ fn later() -> jiff::Zoned {
 
 fn login_plan() -> taskplan::Plan {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plan/login.yaml");
-    taskplan::check(&std::fs::read_to_string(path).unwrap()).unwrap()
+    let text = std::fs::read_to_string(path).unwrap();
+    taskplan::check(&text, || Ok(BTreeSet::new())).unwrap()
 }
 
 /// 만들기를 일감마다 끊고 다시 불러도 이슈가 둘 생기지 않는다. 목록이 늦으면 기다리라고 하고 만들지 않는다.

@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gocompat::gofmt::duration;
+use gocompat::gofmt::{duration, quote};
 use jiff::Zoned;
 use journal::step;
 use sha2::{Digest, Sha256};
@@ -33,7 +33,7 @@ use crate::judge::mutants::Tool;
 use crate::judge::outgoing::{context_note, Masked};
 use crate::judge::paths::{inside, outside, Rules, CONFIG_PATH};
 use crate::judge::plan::{judge_shadow, ShadowInput, ShadowVerdict};
-use crate::judge::planned::contracts;
+use crate::judge::planned::{assigned, Assigned};
 use crate::judge::prompt::{self, Implement, ReviewInput, SECURITY_MARK};
 use crate::judge::spec::{
     allowed_path_problem, allowed_paths, allows_test_deletion, criteria, spec_problem,
@@ -92,7 +92,7 @@ pub fn run(cx: &Cancel, d: &Deps, id: &str) -> Result<RunResult, RunError> {
             return refuse(Outcome::Skipped, HEAD_SKIPPED, problem);
         }
     }
-    if let Err(problem) = contracts(&task.body) {
+    if let Err(problem) = d.work(&task) {
         return refuse(Outcome::Skipped, HEAD_SKIPPED, problem);
     }
     let waiting = d.unfinished_blockers(cx, &task)?;
@@ -256,6 +256,26 @@ impl Deps {
         Ok(waiting)
     }
 
+    /// 계획이 일감에 정해 준 것을 이 프로젝트의 설정으로 푼다. 없는 이름을 다른 에이전트로 대신하지 않는다.
+    fn work(&self, task: &Task) -> Result<Work<'_>, String> {
+        let assigned = assigned(&task.body)?;
+        let (agent, program) = match &assigned.agent {
+            None => (&self.agent, self.agent_program.as_ref()),
+            Some(name) => {
+                let found = self.agents.get(name).ok_or_else(|| {
+                    let name = quote(name);
+                    format!("일감이 고른 에이전트가 프로젝트 설정의 agents에 없습니다: {name}")
+                })?;
+                (&found.agent, Some(&found.program))
+            }
+        };
+        Ok(Work {
+            agent: agent.as_ref(),
+            program,
+            assigned,
+        })
+    }
+
     /// 일감의 실행을 열고 끝까지 간다. 저널을 먼저 열어서, 그 사이에 죽어도 일감이 기록 없이 `in_progress`에 남지 않는다.
     /// 신호를 받으면 실행을 닫지 않고 둔다.
     pub(super) fn start(
@@ -288,11 +308,14 @@ impl Deps {
             }
             return Err(self.error(0, why.as_str()));
         }
-        self.step(run, 0, step::ACCEPT, &(self.now)(), true, "");
+        let work = self.work(task);
+        let named = work.as_ref().ok().and_then(|w| w.assigned.agent.as_ref());
+        let named = named.map_or(String::new(), |name| format!("에이전트 {name}"));
+        self.step(run, 0, step::ACCEPT, &(self.now)(), true, &named);
 
         let limited = cx.within(self.max_duration);
         let mut making = Making::new(self, &limited, task, run, begin.human());
-        let ended = making.implement();
+        let ended = making.implement(work);
         let (attempts, notes) = (making.attempts, making.notes());
         // 멈춘 뒤에 나온 결과는 멈춤 때문일 수 있다(설정 읽기가 끊긴 것 등). 닫지 않고 다음 실행이 이어 가게 둔다
         if Deps::signaled(cx) {
@@ -508,6 +531,14 @@ struct Verified {
     mutants: String,
 }
 
+/// 이 일감을 구현할 에이전트와 지킬 계약이다.
+struct Work<'a> {
+    agent: &'a dyn Agent,
+    /// 버전을 저널에 적을 프로그램
+    program: Option<&'a String>,
+    assigned: Assigned,
+}
+
 /// 구현 한 번. 어느 결과로 끝나든 여기 모인 것을 실행 기록과 시간 초과 뒤의 검증이 읽는다.
 struct Making<'a> {
     d: &'a Deps,
@@ -517,6 +548,8 @@ struct Making<'a> {
     run: i64,
     /// 재작업이 반영할 요청. 있으면 이미 올린 브랜치에서 잇고, 구현 전의 관문을 지나지 않는다
     human: Option<&'a str>,
+    /// 구현 에이전트. `implement`가 일감이 고른 것으로 바꾼다
+    agent: &'a dyn Agent,
     /// 버전 올리기 일감이면 그 내용. 에이전트를 부르지 않고 이 버전만 고친다
     bump: Option<Bump>,
     attempts: i64,
@@ -549,6 +582,7 @@ impl<'a> Making<'a> {
             task,
             run,
             human,
+            agent: d.agent.as_ref(),
             bump: None,
             attempts: 0,
             ws: None,
@@ -606,15 +640,16 @@ impl<'a> Making<'a> {
         }
     }
 
-    fn implement(&mut self) -> Result<Change, Exit> {
+    fn implement(&mut self, work: Result<Work<'a>, String>) -> Result<Change, Exit> {
         self.bump = bump::read_task(&self.task.title, &self.task.body).map_err(Exit::blocked)?;
         if self.bump.is_some() && self.human.is_some() {
             let why = "버전 올리기 일감은 수정 요청과 CI 실패를 스스로 반영하지 않습니다. 검토 요청의 브랜치를 사람이 고치거나 닫아 주세요.";
             return Err(Exit::blocked(why.into()));
         }
         // 새 일감은 앞의 관문이 먼저 거른다. 재작업과 처음부터 다시 하는 실행은 그 관문을 지나지 않는다
-        let contracts = contracts(&self.task.body).map_err(Exit::blocked)?;
-        self.prepare(&contracts)?;
+        let work = work.map_err(Exit::blocked)?;
+        self.agent = work.agent;
+        self.prepare(&work)?;
         let context = self.context()?;
         let mut last: Option<Retry> = None;
         // 고치는 내용이 정해져 있어 다시 해도 같다
@@ -639,7 +674,7 @@ impl<'a> Making<'a> {
     }
 
     /// 작업 폴더를 만들고 계약 파일, 명세 검사, 준비 명령, 기준선 검증을 지난다.
-    fn prepare(&mut self, contracts: &[Contract]) -> Result<(), Exit> {
+    fn prepare(&mut self, work: &Work) -> Result<(), Exit> {
         let d = self.d;
         let runner = d.runner.as_ref();
         let id = &self.task.id;
@@ -660,12 +695,9 @@ impl<'a> Making<'a> {
         if let Err(e) = d.recorder.base_sha(self.run, &ws.base_sha) {
             d.log.line(&format!("저널에 base 커밋을 적지 못함: {e}"));
         }
-        let version = d
-            .agent_program
-            .as_ref()
-            .map_or(Ok(String::new()), |program| {
-                d.agent_version(self.cx, program, &ws.scratch)
-            });
+        let version = work.program.map_or(Ok(String::new()), |program| {
+            d.agent_version(self.cx, program, &ws.scratch)
+        });
         let version = version.unwrap_or_else(|e| {
             d.log.line(&format!("에이전트 버전을 읽지 못함: {e}"));
             String::new()
@@ -674,6 +706,7 @@ impl<'a> Making<'a> {
         if let Err(e) = wrote {
             d.log.line(&format!("저널에 버전을 적지 못함: {e}"));
         }
+        let contracts = &work.assigned.contracts;
         self.check_contracts(&ws, contracts)?;
         ws.protected
             .extend(contracts.iter().map(|c| c.path.clone()));
@@ -931,7 +964,7 @@ impl<'a> Making<'a> {
             prompt::implement(self.task, options)
         };
         let call = self.call(step::AGENT, text);
-        let answered = d.agent.run(self.cx, &self.ws().tree, &call.prompt);
+        let answered = self.agent.run(self.cx, &self.ws().tree, &call.prompt);
         // 오류로 끝난 답도 마지막 답이다. 실패를 알리기 전에 적은 불일치 줄을 남긴다
         let answer = match &answered {
             Ok(answer) => answer,

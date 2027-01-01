@@ -6,6 +6,7 @@ use std::path::Path;
 
 use super::status::read_journal;
 use super::{print, Command, Ended, Failure, Project};
+use crate::config::ProjectConfig;
 use crate::io::host;
 use crate::io::state::PlanNotes;
 use crate::io::workspace::{base_contents, plan_base};
@@ -28,21 +29,38 @@ pub(super) fn read(args: &[String]) -> Result<Command, String> {
     }
 }
 
-/// `plan check`. 프로젝트 설정과 일감 창구에는 닿지 않는다.
-pub(super) fn check(args: &[String], out: &mut dyn Write, masker: &Masker) -> Result<(), Failure> {
+/// `plan check`. 일감 창구에는 닿지 않는다. 프로젝트 설정(`config`)은 일감이 에이전트를 골랐을 때만 읽는다.
+pub(super) fn check(
+    args: &[String],
+    config: &Path,
+    out: &mut dyn Write,
+    masker: &Masker,
+) -> Result<(), Failure> {
     let [path] = args else {
         return Err(Failure::Error(masker.text(USAGE)));
     };
-    let plan = read_plan(Path::new(path), out, masker)?;
+    let agents = || {
+        let text = host::read_config(config).map_err(|e| e.to_string())?;
+        let config = ProjectConfig::parse(&config.to_string_lossy(), &text);
+        config
+            .and_then(|c| c.agent_names())
+            .map_err(|e| e.to_string())
+    };
+    let plan = read_plan(Path::new(path), agents, out, masker)?;
     let (tasks, requirements) = (plan.tasks.len(), plan.requirements.len());
     let line = format!("통과\t{path}\t일감 {tasks}개, 요구사항 {requirements}개");
     print(out, &line, masker)
 }
 
 /// 계획 파일을 읽고 검사한다. 문제가 있으면 모두 찍는다.
-fn read_plan(path: &Path, out: &mut dyn Write, masker: &Masker) -> Result<Plan, Failure> {
+fn read_plan(
+    path: &Path,
+    agents: impl FnOnce() -> Result<BTreeSet<String>, String>,
+    out: &mut dyn Write,
+    masker: &Masker,
+) -> Result<Plan, Failure> {
     let text = host::read_config(path).map_err(|e| Failure::Error(masker.text(&e.to_string())))?;
-    taskplan::check(&text).or_else(|problems| refuse(path, &problems, out, masker))
+    taskplan::check(&text, agents).or_else(|problems| refuse(path, &problems, out, masker))
 }
 
 fn refuse<T>(
@@ -66,13 +84,18 @@ fn named(plan: &Plan) -> Result<&str, String> {
 }
 
 impl Project {
+    fn read_plan(&self, file: &Path, out: &mut dyn Write) -> Result<Plan, Failure> {
+        let agents = || self.config.agent_names().map_err(|e| e.to_string());
+        read_plan(file, agents, out, &self.masker)
+    }
+
     pub(super) fn plan_apply(
         &self,
         cx: &Cancel,
         file: &Path,
         out: &mut dyn Write,
     ) -> Result<(), Ended> {
-        let plan = read_plan(file, out, &self.masker)?;
+        let plan = self.read_plan(file, out)?;
         let id = named(&plan)?;
         self.checked()?;
         let tracker = self.tracker()?;
@@ -109,7 +132,7 @@ impl Project {
         file: &Path,
         out: &mut dyn Write,
     ) -> Result<(), Ended> {
-        let plan = read_plan(file, out, &self.masker)?;
+        let plan = self.read_plan(file, out)?;
         let id = named(&plan)?;
         self.checked()?;
         let tracker = self.tracker()?;

@@ -21,7 +21,12 @@ const VERSION: i64 = 1;
 static ID: LazyLock<Regex> = LazyLock::new(|| re("^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$"));
 static SHA256: LazyLock<Regex> = LazyLock::new(|| re("^[0-9a-f]{64}$"));
 
-const ID_SHAPE: &str = "영어, 숫자, -, _로 60자까지이고 첫 글자는 영어나 숫자";
+pub const ID_SHAPE: &str = "영어, 숫자, -, _로 60자까지이고 첫 글자는 영어나 숫자";
+
+/// 계획의 `id`와 에이전트 이름이 될 수 있는 글인지다.
+pub fn is_id(text: &str) -> bool {
+    ID.is_match(text)
+}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Plan {
@@ -90,6 +95,8 @@ pub struct PlannedTask {
     pub id: String,
     pub title: String,
     pub body: String,
+    /// 프로젝트 설정의 `agents`에 있는 이름. 없으면 설정의 `agent`가 구현한다
+    pub agent: Option<String>,
     /// 이 계획 안의 일감 id
     pub blocked_by: Vec<String>,
     /// 맡은 요구사항의 id
@@ -100,7 +107,11 @@ pub struct PlannedTask {
 
 /// 계획 파일의 글을 풀고 검사한다. 문제가 있으면 찾은 것을 모두 돌려준다.
 /// YAML로 읽지 못하거나 다른 판이면 나머지 규칙을 댈 수 없어 그것만 돌려준다.
-pub fn check(text: &str) -> Result<Plan, Vec<String>> {
+/// `agents`는 설정에 적힌 에이전트의 이름을 준다. 일감이 이름을 고른 계획에서만 부른다.
+pub fn check(
+    text: &str,
+    agents: impl FnOnce() -> Result<BTreeSet<String>, String>,
+) -> Result<Plan, Vec<String>> {
     let root = match yaml::parse(text) {
         Ok(Doc::Root(root)) => root,
         Ok(Doc::Empty) => return Err(vec!["파일이 비어 있습니다".into()]),
@@ -119,7 +130,14 @@ pub fn check(text: &str) -> Result<Plan, Vec<String>> {
     if version.is_none() {
         problems.push(format!("version: {VERSION}이 없습니다"));
     }
-    plan.problems(&mut problems);
+    let chosen = plan.tasks.iter().any(|t| t.agent.is_some());
+    let agents = chosen.then(agents).transpose().unwrap_or_else(|why| {
+        problems.push(format!(
+            "일감이 고른 에이전트를 설정에서 찾지 못합니다: {why}"
+        ));
+        None
+    });
+    plan.problems(agents.as_ref(), &mut problems);
     if problems.is_empty() {
         Ok(plan)
     } else {
@@ -179,8 +197,9 @@ impl Plan {
         out
     }
 
-    fn problems(&self, out: &mut Vec<String>) {
-        if let Some(id) = self.id.as_ref().filter(|id| !ID.is_match(id)) {
+    /// `agents`는 설정에 적힌 에이전트의 이름이다. 없으면 이름이 있는지는 보지 않는다.
+    fn problems(&self, agents: Option<&BTreeSet<String>>, out: &mut Vec<String>) {
+        if let Some(id) = self.id.as_ref().filter(|id| !is_id(id)) {
             let id = quote(id);
             out.push(format!("계획의 id는 {ID_SHAPE}여야 합니다: {id}"));
         }
@@ -215,7 +234,7 @@ impl Plan {
         let tasks = ids("일감", self.tasks.iter().map(|t| &t.id), out);
         for (i, task) in self.tasks.iter().enumerate() {
             let who = match task.id.as_str() {
-                id if ID.is_match(id) => format!("일감 {}", quote(id)),
+                id if is_id(id) => format!("일감 {}", quote(id)),
                 _ => format!("{}번째 일감", i + 1),
             };
             task.problems(&who, out);
@@ -241,6 +260,16 @@ impl Plan {
                 out.push(format!(
                     "{who}의 고쳐도 되는 경로에 계약 파일이 들어 있습니다: {path}"
                 ));
+            }
+            if let Some(name) = &task.agent {
+                let shown = quote(name);
+                if !is_id(name) {
+                    out.push(format!("{who}의 agent는 {ID_SHAPE}여야 합니다: {shown}"));
+                } else if agents.is_some_and(|known| !known.contains(name)) {
+                    out.push(format!(
+                        "{who}의 agent가 프로젝트 설정의 agents에 없습니다: {shown}"
+                    ));
+                }
             }
         }
         let taken: BTreeSet<&String> = self.tasks.iter().flat_map(|t| &t.requirements).collect();
@@ -317,6 +346,7 @@ impl PlannedTask {
             "id",
             "title",
             "body",
+            "agent",
             "blocked_by",
             "requirements",
             "acceptance_criteria",
@@ -327,6 +357,7 @@ impl PlannedTask {
                 "id" => return t.id = d.string(v).unwrap_or_default(),
                 "title" => return t.title = d.string(v).unwrap_or_default(),
                 "body" => return t.body = d.string(v).unwrap_or_default(),
+                "agent" => return t.agent = d.string(v),
                 "blocked_by" => &mut t.blocked_by,
                 "requirements" => &mut t.requirements,
                 "acceptance_criteria" => &mut t.acceptance_criteria,

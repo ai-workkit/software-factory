@@ -201,6 +201,8 @@ sandbox:
 agent:
   command: ["claude", "-p", "--dangerously-skip-permissions"]  # 권한 확인을 끈다. 컨테이너 안이라서 쓴다
   ask_questions: true     # 선택. 완료 조건만으로 정할 수 없는 선택이 있으면 질문을 남기고 멈추게 한다
+# agents:                 # 선택, Rust factory만. 계획 파일의 일감이 이름으로 고르는 구현 에이전트의 명령. 고르지 않은 일감은 agent가 한다 (docs/design/plan.md)
+#   careful: ["claude", "-p", "--dangerously-skip-permissions", "--model", "<다른 모델>"]
 reviewer:
   command: ["claude", "-p"]
   criteria: true          # 선택. 리뷰어가 완료 조건 항목마다 충족 여부를 답한다

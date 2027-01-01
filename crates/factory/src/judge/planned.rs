@@ -10,7 +10,7 @@ use super::blocks::prose_lines;
 use super::paths::is_one_file;
 use super::re;
 use super::spec::{allowed_paths, criteria, spec_problem, visible};
-use super::taskplan::{Contents, Contract, Plan, PlannedTask};
+use super::taskplan::{is_id, Contents, Contract, Plan, PlannedTask};
 use crate::core::{Status, Task};
 
 /// 본문에서 어느 계획의 어느 일감인지 알리는 줄이다. `mark`가 쓴다.
@@ -20,8 +20,19 @@ static MARK: LazyLock<Regex> =
 /// 그 아래에서 일감이 지킬 계약 파일을 알리는 줄이다. `contract_line`이 쓴다.
 static CONTRACT: LazyLock<Regex> =
     LazyLock::new(|| re("^- 계약 `([^`]+)`의 SHA-256 `([0-9a-f]{64})`$"));
-/// 계약을 적으려던 줄이다.
-static CONTRACT_LIKE: LazyLock<Regex> = LazyLock::new(|| re("^[\t ]*[-*+][\t ]+계약[\t ]"));
+/// 그 아래에서 구현할 에이전트를 알리는 줄이다. `body`가 쓴다.
+static AGENT: LazyLock<Regex> = LazyLock::new(|| re("^- 에이전트 `([^`]+)`$"));
+/// 계약이나 에이전트를 적으려던 줄이다.
+static ASSIGN_LIKE: LazyLock<Regex> =
+    LazyLock::new(|| re("^[\t ]*[-*+][\t ]+(?:계약|에이전트)[\t ]"));
+
+/// 계획이 일감에 정해 준 것이다. 실행은 계획 파일을 읽지 않고 일감의 본문에서 읽는다.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Assigned {
+    pub contracts: Vec<Contract>,
+    /// 설정의 `agents`에 있는 이름. 없으면 설정의 `agent`다
+    pub agent: Option<String>,
+}
 
 /// 고정하지 않은 계약은 적을 값이 없어 없음이다.
 fn contract_line(c: &Contract) -> Option<String> {
@@ -29,23 +40,35 @@ fn contract_line(c: &Contract) -> Option<String> {
     Some(format!("- 계약 `{}`의 SHA-256 `{pin}`\n", c.path))
 }
 
-/// 본문의 계획 표시 아래에 적힌 계약이다. 표시가 없으면 계획의 일감이 아니라서 비어 있다.
-/// 고치다 만 줄을 없는 것으로 읽으면 고정이 풀리므로 오류다.
-pub fn contracts(body: &str) -> Result<Vec<Contract>, String> {
+/// 본문의 계획 표시 아래에 적힌 것을 읽는다. 표시가 없으면 계획의 일감이 아니라서 비어 있다.
+/// 고치다 만 줄을 없는 것으로 읽으면 고정이 풀리거나 다른 에이전트가 돌므로 오류다.
+pub fn assigned(body: &str) -> Result<Assigned, String> {
     let lines = prose_lines(body).map(str::trim_end);
     let lines = lines.skip_while(|l| !MARK.is_match(l)).skip(1);
-    let read = |line: &str| {
-        let found = CONTRACT.captures(line)?;
-        let (path, pin) = (found.get(1)?.as_str(), found.get(2)?.as_str());
-        is_one_file(path).then(|| Contract {
-            path: path.into(),
-            sha256: Some(pin.into()),
-        })
-    };
-    let read = lines.filter(|l| CONTRACT_LIKE.is_match(l)).map(|line| {
-        read(line).ok_or_else(|| format!("일감의 `## 계획` 절의 줄을 읽지 못합니다: {line}"))
-    });
-    read.collect()
+    let mut out = Assigned::default();
+    for line in lines.filter(|l| ASSIGN_LIKE.is_match(l)) {
+        if let Some(contract) = read_contract(line) {
+            out.contracts.push(contract);
+            continue;
+        }
+        let name = AGENT.captures(line).and_then(|c| c.get(1));
+        let Some(name) = name.map(|m| m.as_str()).filter(|n| is_id(n)) else {
+            return Err(format!("일감의 `## 계획` 절의 줄을 읽지 못합니다: {line}"));
+        };
+        if out.agent.replace(name.into()).is_some() {
+            return Err("일감의 `## 계획` 절에 에이전트를 둘 이상 적었습니다".into());
+        }
+    }
+    Ok(out)
+}
+
+fn read_contract(line: &str) -> Option<Contract> {
+    let found = CONTRACT.captures(line)?;
+    let (path, pin) = (found.get(1)?.as_str(), found.get(2)?.as_str());
+    is_one_file(path).then(|| Contract {
+        path: path.into(),
+        sha256: Some(pin.into()),
+    })
 }
 
 fn mark(plan: &str, task: &str) -> String {
@@ -73,8 +96,10 @@ pub fn body(plan: &Plan, task: &PlannedTask) -> String {
     let (head, paths) = (task.body.trim(), task.allowed_paths.join("`, `"));
     let mark = mark(plan.id.as_deref().unwrap_or_default(), &task.id);
     let contracts: String = plan.contracts.iter().filter_map(contract_line).collect();
+    let agent = task.agent.as_ref();
+    let agent = agent.map_or(String::new(), |name| format!("- 에이전트 `{name}`\n"));
     let sections = format!(
-        "## 완료 조건\n\n{criteria}\n## 범위\n\n- 고쳐도 되는 경로: `{paths}`\n\n## 계획\n\n{mark}\n{contracts}"
+        "## 완료 조건\n\n{criteria}\n## 범위\n\n- 고쳐도 되는 경로: `{paths}`\n\n## 계획\n\n{mark}\n{contracts}{agent}"
     );
     if head.is_empty() {
         sections
@@ -92,6 +117,7 @@ pub fn differences(
     task: &Task,
 ) -> Vec<&'static str> {
     let read = visible(task);
+    let assigned = assigned(&read.body).ok();
     let checks = [
         ("title", read.title == planned.title),
         ("blocked_by", read.blocked_by == blocked_by),
@@ -105,7 +131,11 @@ pub fn differences(
         ),
         (
             "contracts",
-            contracts(&read.body).is_ok_and(|c| c == plan.contracts),
+            (assigned.as_ref()).is_some_and(|a| a.contracts == plan.contracts),
+        ),
+        (
+            "agent",
+            (assigned.as_ref()).is_some_and(|a| a.agent == planned.agent),
         ),
     ];
     let wrong = checks.into_iter().filter(|(_, same)| !same);
@@ -242,10 +272,12 @@ pub struct Standing {
 
 /// 일감 하나가 지켜야 하는 계약이다. 계획의 것과 일감에 적힌 것이 다르면 둘 다 본다.
 fn pins(plan: &Plan, task: Option<&Task>) -> Vec<Contract> {
-    // 읽지 못하는 계약 줄은 `differences`가 알린다
-    let written = task.and_then(|t| contracts(&visible(t).body).ok());
+    // 읽지 못하는 줄은 `differences`가 알린다
+    let written = task.and_then(|t| assigned(&visible(t).body).ok());
     let planned = plan.contracts.iter().cloned();
-    planned.chain(written.unwrap_or_default()).collect()
+    planned
+        .chain(written.unwrap_or_default().contracts)
+        .collect()
 }
 
 /// 계획의 일감들이 고정한 계약 파일의 경로다. `standings`에 줄 지금 내용을 읽을 파일이다.

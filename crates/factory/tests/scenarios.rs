@@ -658,6 +658,7 @@ fn github_deps(at: &Path, base: &str, log: Arc<Mutex<Vec<String>>>) -> Deps {
         control: false,
         factory_version: "rs-scenario".into(),
         agent_program: None,
+        agents: BTreeMap::new(),
         cycle: Cycle {
             max_ci_reworks: 1,
             notify_conflicts: true,

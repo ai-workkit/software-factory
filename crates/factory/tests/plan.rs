@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used)] // 테스트가 부르는 도움 함수에서도 바로 실패시킨다
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -13,7 +14,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 
 /// 거절하는 예제와 그 까닭. 예제 하나는 한 가지만 틀리다. 셋째는 JSON Schema도 거절하는지다.
-const REJECTED: [(&str, &str, bool); 9] = [
+const REJECTED: [(&str, &str, bool); 10] = [
     (
         "unknown-key",
         "line 13: field depends_on not found in type plan.task",
@@ -58,6 +59,11 @@ const REJECTED: [(&str, &str, bool); 9] = [
         "bad-contract-hash",
         "계약 파일의 sha256은 소문자 16진수 64자여야 합니다: \"api/login.yaml\"",
         true,
+    ),
+    (
+        "unknown-agent",
+        "일감 \"login-api\"의 agent가 프로젝트 설정의 agents에 없습니다: \"careful\"",
+        false,
     ),
 ];
 
@@ -159,13 +165,43 @@ fn valid(v: &Value) -> bool {
     fits(&schema, &schema, v)
 }
 
-/// JSON은 YAML이기도 하다.
-fn problems(plan: &Value) -> Vec<String> {
-    check(&plan.to_string()).err().unwrap_or_default()
+/// 설정의 `agents`에 이름이 하나 있다.
+fn agents() -> Result<BTreeSet<String>, String> {
+    Ok(["fast".to_string()].into())
 }
 
+/// JSON은 YAML이기도 하다.
+fn problems(plan: &Value) -> Vec<String> {
+    check(&plan.to_string(), agents).err().unwrap_or_default()
+}
+
+/// 로그인 예제의 일감 하나가 에이전트를 고른 것이다. 스키마의 모든 키가 들어 있다.
 fn login() -> Value {
-    value(&example("login.yaml"))
+    let mut plan = value(&example("login.yaml"));
+    plan["tasks"][1]["agent"] = json!("fast");
+    plan
+}
+
+/// 프로젝트 설정 파일이다. 끝나면 지운다.
+struct Config(PathBuf);
+
+impl Config {
+    fn new(name: &str, text: &str) -> Config {
+        let name = format!("factory-plan-check-{}-{name}.yaml", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        fs::write(&path, text).unwrap();
+        Config(path)
+    }
+
+    fn check(&self, plan: &str) -> Output {
+        factory(&["-c", self.0.to_str().unwrap(), "plan", "check", plan])
+    }
+}
+
+impl Drop for Config {
+    fn drop(&mut self) {
+        fs::remove_file(&self.0).unwrap();
+    }
 }
 
 #[test]
@@ -182,9 +218,10 @@ fn the_login_plan_passes() {
 
 #[test]
 fn every_rejection_has_an_example_that_fails_for_that_reason_only() {
+    let config = Config::new("reject", "agents: {fast: [claude, -p]}\n");
     for (name, why, by_schema) in REJECTED {
         let path = format!("examples/plan/reject/{name}.yaml");
-        let said = factory(&["plan", "check", &path]);
+        let said = config.check(&path);
         assert_eq!(text(&said.stdout), format!("{why}\n"), "{name}");
         assert_eq!(
             text(&said.stderr),
@@ -203,6 +240,49 @@ fn every_rejection_has_an_example_that_fails_for_that_reason_only() {
     let mut known = REJECTED.map(|(name, ..)| format!("{name}.yaml"));
     known.sort();
     assert_eq!(files, known);
+}
+
+/// 이름은 `-c`의 설정에서 찾는다. 설정을 읽지 못하거나 그 설정으로 실행할 수 없으면 이름을 본 척하지 않는다.
+#[test]
+fn an_agent_name_is_looked_up_in_the_project_config() {
+    let plan = "examples/plan/reject/unknown-agent.yaml";
+    for (agents, why) in [
+        ("{careful: [claude, -p]}", None),
+        ("{}", Some("agents에 없습니다: \"careful\"")),
+        (
+            "{careful: []}",
+            Some("agents.careful의 명령이 비어 있습니다"),
+        ),
+        (
+            "{careful: ['', -p]}",
+            Some("agents.careful의 명령이 비어 있습니다"),
+        ),
+        ("{careful: [claude], 'a b': [claude]}", Some("\"a b\"")),
+        ("[careful]", Some("cannot unmarshal")),
+    ] {
+        let config = Config::new("names", &format!("agents: {agents}\n"));
+        let said = config.check(plan);
+        let (out, code) = (text(&said.stdout), said.status.code());
+        match why {
+            None => assert_eq!((code, out.starts_with("통과\t")), (Some(0), true), "{out}"),
+            Some(why) => {
+                assert_eq!(code, Some(1), "{agents}: {out}");
+                assert!(out.contains(why), "{agents}: {out}");
+            }
+        }
+    }
+    let said = factory(&["-c", "없음.yaml", "plan", "check", plan]);
+    assert_eq!(said.status.code(), Some(1));
+    assert!(text(&said.stdout).contains("없음.yaml"));
+    // 이름을 적지 않은 계획은 설정이 없어도 된다
+    let said = factory(&[
+        "-c",
+        "없음.yaml",
+        "plan",
+        "check",
+        "examples/plan/login.yaml",
+    ]);
+    assert_eq!(said.status.code(), Some(0));
 }
 
 /// 하나를 고치고 다시 돌려야 다음 문제가 보이면 안 된다.
@@ -232,6 +312,13 @@ tasks:
     blocked_by: [c]
     acceptance_criteria: [된다]
     allowed_paths: [db/, "x`, `y"]
+    agent: 빠른
+  - id: d
+    title: 없는 에이전트를 고른 일감
+    acceptance_criteria: [된다]
+    blocked_by: [c]
+    allowed_paths: [d/]
+    agent: slow
 "###;
     let want = [
         "line 9: field owner not found in type plan",
@@ -253,10 +340,12 @@ tasks:
         "일감 \"c\"의 body에 완료 조건이나 고쳐도 되는 경로가 있습니다 (acceptance_criteria와 allowed_paths에만 적습니다)",
         "일감 \"c\"의 고쳐도 되는 경로를 읽을 수 없습니다: \"x`, `y\" (백틱이 있음)",
         "일감 \"c\"의 고쳐도 되는 경로에 계약 파일이 들어 있습니다: \"db/schema.sql\"",
+        "일감 \"c\"의 agent는 영어, 숫자, -, _로 60자까지이고 첫 글자는 영어나 숫자여야 합니다: \"빠른\"",
+        "일감 \"d\"의 agent가 프로젝트 설정의 agents에 없습니다: \"slow\"",
         "맡은 일감이 없는 요구사항입니다: \"R1\"",
         "blocked_by가 순환합니다: \"c\"",
     ];
-    assert_eq!(check(plan).unwrap_err(), want);
+    assert_eq!(check(plan, agents).unwrap_err(), want);
 }
 
 #[test]
@@ -268,9 +357,9 @@ fn a_file_that_is_not_this_version_stops_at_that() {
             "version 2를 모릅니다 (이 factory는 1만 읽습니다)",
         ),
     ] {
-        assert_eq!(check(plan).unwrap_err(), [why]);
+        assert_eq!(check(plan, agents).unwrap_err(), [why]);
     }
-    assert_eq!(check("version: [1").unwrap_err().len(), 1);
+    assert_eq!(check("version: [1", agents).unwrap_err().len(), 1);
     let said = factory(&["plan", "check", "없음.yaml"]);
     assert_eq!(said.status.code(), Some(1));
     assert!(text(&said.stderr).contains("없음.yaml"));
@@ -368,6 +457,8 @@ fn the_schema_and_the_command_agree_on_values() {
         ("/tasks/3/acceptance_criteria", json!([])),
         ("/tasks/3/acceptance_criteria", json!([""])),
         ("/tasks/3/allowed_paths", json!([])),
+        ("/tasks/1/agent", json!("")),
+        ("/tasks/1/agent", json!("claude -p")),
         ("/tasks/3/allowed_paths", json!([""])),
         ("/tasks/3/allowed_paths", json!([path])),
     ] {

@@ -3,7 +3,6 @@
 - 이슈: #193
 - 기준 커밋: `0c1aa9c`
 - 동작의 기준 문서는 `SPEC.md`임. 둘이 다르면 `SPEC.md`가 맞음
-- 지금 있는 것은 형식과 `factory plan`의 `check`, `apply`, `status`임. 「다음 조각」에 적은 것은 아직 없음
 
 ## 목표
 
@@ -52,6 +51,7 @@ tasks:
 | `contracts[].sha256` | `plan apply`에 | 계획을 정한 때의 파일 내용. 소문자 16진수 64자 |
 | `tasks[].id`, `title` | 예 | 계획 안의 이름과 일감의 제목 |
 | `tasks[].body` | 아니요 | 일감 설명(Markdown) |
+| `tasks[].agent` | 아니요 | 이 일감을 구현할 에이전트의 이름. 명령은 프로젝트 설정의 `agents`에 있음. 안 적으면 설정의 `agent` |
 | `tasks[].blocked_by` | 아니요 | 먼저 끝나야 하는 일감의 `id`. 이 계획 안의 것만 |
 | `tasks[].requirements` | 아니요 | 맡는 요구사항의 `id`. 바탕을 까는 일감은 비워 둘 수 있음 |
 | `tasks[].acceptance_criteria` | 예 | 일감 글의 `## 완료 조건` 항목 |
@@ -65,7 +65,7 @@ tasks:
 
 ## 거절
 
-`factory plan check <파일>`은 문제를 한 줄씩 모두 표준 출력에 적고 1로 끝남. 통과하면 일감과 요구사항의 수를 적고 0으로 끝남. 파일 하나만 읽으므로 프로젝트 설정이 없어도 됨.
+`factory plan check <파일>`은 문제를 한 줄씩 모두 표준 출력에 적고 1로 끝남. 통과하면 일감과 요구사항의 수를 적고 0으로 끝남. 일감이 에이전트를 고른 계획에서만 프로젝트 설정(`-c`, 안 적으면 `factory.yaml`)을 읽고, 그 밖에는 설정이 없어도 됨.
 
 | 거절하는 것 | 실패하는 예제(`examples/plan/reject/`) |
 |---|---|
@@ -78,6 +78,7 @@ tasks:
 | 맡은 일감이 없는 요구사항 | `uncovered-requirement.yaml` |
 | `allowed_paths`에 계약 파일이 든 일감 | `contract-in-scope.yaml` |
 | 64자가 아닌 계약 파일의 `sha256` | `bad-contract-hash.yaml` |
+| 프로젝트 설정의 `agents`에 없는 `agent` | `unknown-agent.yaml` |
 
 같은 까닭으로 함께 거절하는 것:
 
@@ -146,6 +147,28 @@ tasks:
 - 일감 본문을 고칠 수 있는 사람은 계약 줄을 지울 수 있음. `plan status`가 `계획과 다름: contracts`로 보임
 - Go `factory`는 본문의 계약 줄을 읽지 않음
 
+## 에이전트 고르기
+
+```yaml
+# factory.yaml
+agent:
+  command: ["claude", "-p"]
+agents:
+  careful: ["claude", "-p", "--model", "<다른 모델>"]
+```
+
+```yaml
+# 계획 파일의 일감
+- id: login-api
+  agent: careful
+```
+
+- 계획 파일과 일감 글에는 이름만 적음. 그 글을 고칠 수 있는 사람이 새 명령을 돌리게 하지 못함. 고를 수 있는 것은 사람이 설정에 적어 둔 것뿐임
+- 없는 이름을 `agent`로 대신하지 않음. 고른 것과 다른 모델이 돈 것을 아무도 모르게 됨
+- 일감을 만든 뒤 설정에서 이름을 지우면 그 일감은 실행 전에 멈춤
+- 에이전트마다 재시도나 인증을 따로 두지 않음. 모델과 프로그램을 고르는 데에는 명령이면 됨. 한 에이전트의 사용량 한도에 닿으면 전과 같이 그 `poll`은 남은 일감을 시작하지 않음
+- Go `factory`는 `agents`가 있는 설정을 모르는 키라며 읽지 않음
+
 ## 지금 보기
 
 `factory plan status <파일>`은 계획의 일감마다 창구의 상태와 가장 나중 실행의 결과, 계약이 바뀌었는지를 보임. 읽기만 함.
@@ -160,22 +183,13 @@ tasks:
 |---|---|
 | `judge/taskplan.rs` | 글을 받아 계획이나 문제 목록을 돌려줌. 파일을 모름 |
 | `judge/paths.rs`의 `overlap` | 경로 규칙 둘이 겹치는지 |
-| `judge/planned.rs` | 만들 본문을 짓고, 본문의 계약 줄을 읽고, 창구의 일감을 다시 읽어 계획과 견주고, 일감마다의 지금을 셈함. 입출력 없음 |
+| `judge/planned.rs` | 만들 본문을 짓고, 본문의 계약과 에이전트 줄을 읽고, 창구의 일감을 다시 읽어 계획과 견주고, 일감마다의 지금을 셈함. 입출력 없음 |
 | `roles.rs`의 `PlanTracker` | 계획의 일감을 만들고 찾는 선택 역할. `localmd`와 `github`만 있음 |
 | `pipeline/plan.rs` | 무엇을 어떤 차례로 만들지. 창구는 `PlanTracker`로만 부름 |
 | `cli/plan.rs` | 파일을 읽고 결과를 찍음 |
 
 - `judge/plan.rs`는 점검(`scout`)의 계획이라 다른 것임
 - 새 크레이트 의존성은 없음
-
-## 다음 조각
-
-아래는 정한 모양이고 아직 없음. 만들 때 「형식」의 판을 올릴지 함께 정함.
-
-### 에이전트 이름
-
-- `tasks[].agent`에 이름을 적고, 이름마다의 명령은 사람이 `factory.yaml`에 적음. 계획 파일에는 명령을 적을 수 없음
-- 설정에 없는 이름이면 일감을 만들지 않음. 적지 않은 일감은 지금의 `agent`를 씀
 
 ## 하지 않는 것
 

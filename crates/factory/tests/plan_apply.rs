@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used)] // 테스트가 부르는 도움 함수에서도 바로 실패시킨다
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -59,6 +59,11 @@ fn write(path: &Path, text: &str) {
 fn login() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plan/login.yaml");
     fs::read_to_string(path).unwrap()
+}
+
+/// 에이전트를 고르지 않은 계획을 읽는다.
+fn read(text: &str) -> Plan {
+    check(text, || Ok(BTreeSet::new())).unwrap()
 }
 
 /// 비밀값과 사용자의 git 설정을 물려받지 않는 명령이다. 종료 코드, 표준 출력, 표준 오류를 준다.
@@ -404,7 +409,7 @@ impl PlanTracker for Cut {
 }
 
 fn plan() -> Plan {
-    check(&login()).unwrap()
+    read(&login())
 }
 
 #[test]
@@ -450,6 +455,39 @@ fn a_cut_apply_goes_on_without_making_a_task_twice() {
             assert!(tasks.iter().all(|t| t.status == Status::Draft));
         }
     }
+}
+
+/// 고른 이름이 본문에 적히고, 설정에 없는 이름이면 하나도 만들지 않는다. 명령은 어디에도 옮기지 않는다.
+#[test]
+fn the_agent_name_goes_into_the_task() {
+    let p = Project::new();
+    p.edit(
+        "plan.yaml",
+        "  - id: login-api\n",
+        "  - id: login-api\n    agent: careful\n",
+    );
+    let why = "일감 \"login-api\"의 agent가 프로젝트 설정의 agents에 없습니다: \"careful\"";
+    assert!(p.refused().contains(why));
+
+    p.config("agents: {careful: [secret-command, -p]}\ntracker: {kind: localmd}");
+    let (code, out, err) = p.apply();
+    assert_eq!(code, 0, "{out}{err}");
+    let tasks = p.tasks();
+    for (name, text) in &tasks {
+        let named = text.ends_with("\n- 에이전트 `careful`\n");
+        assert_eq!(named, name == "CHK-2.md", "{text}");
+        assert!(!text.contains("secret-command"), "{text}");
+    }
+    let status = || p.factory(&["plan", "status", "plan.yaml"]).1;
+    assert!(!status().contains("계획과 다름"));
+    p.edit("tasks/CHK-2.md", "`careful`", "`quick`");
+    p.edit(
+        "tasks/CHK-3.md",
+        "## 계획\n",
+        "## 계획\n\n- 에이전트 `careful`\n",
+    );
+    let out = status();
+    assert_eq!(out.matches("계획과 다름: agent\t").count(), 1, "{out}");
 }
 
 /// 둘이 함께 만들지 않는다.
@@ -613,12 +651,11 @@ fn status_marks_the_tasks_whose_contract_changed() {
 /// 창구의 상태와 마지막 실행의 결과마다 자리가 정해진다.
 #[test]
 fn the_stage_follows_the_tracker_and_the_last_run() {
-    let plan = check(
+    let plan = read(
         "version: 1\nid: p\nrequirements: [{id: R, text: r}]\ntasks:\n\
          \x20 - {id: a, title: A, requirements: [R], acceptance_criteria: [x], allowed_paths: [a/]}\n\
          \x20 - {id: b, title: B, blocked_by: [a], acceptance_criteria: [x], allowed_paths: [b/]}\n",
-    )
-    .unwrap();
+    );
     let task = |id: &str, name: &str, status: Status| Task {
         id: id.into(),
         title: name.to_uppercase(),
